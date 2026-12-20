@@ -1,6 +1,7 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
@@ -60,7 +61,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     descriptionEn: 'Upload studio logo and select the primary brand theme color across the system.',
     category: 'Thương hiệu',
     categoryEn: 'Branding',
-    link: '/settings?tab=branding',
+    link: '/settings/portal',
     icon: Palette,
   },
   {
@@ -138,7 +139,7 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
     descriptionEn: 'Create unlimited memberships, class packs, or single drop-in passes with pricing.',
     category: 'Gói tập & Bảng giá',
     categoryEn: 'Offerings & Pricing',
-    link: '/offerings',
+    link: '/memberships',
     icon: Package,
   },
   {
@@ -170,9 +171,11 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
 ]
 
 export default function OnboardingPage() {
+  const router = useRouter()
   const queryClient = useQueryClient()
   const locale = useLocale()
   const isEn = locale === 'en'
+  const [toggleError, setToggleError] = useState<string | null>(null)
 
   // Query live onboarding completion from DB
   const { data } = useQuery({
@@ -198,9 +201,11 @@ export default function OnboardingPage() {
   // Toggle Step Completion Mutation with optimistic updates
   const toggleStepMutation = useMutation({
     mutationFn: async ({ stepId, markDone }: { stepId: string; markDone: boolean }) => {
+      const latest = queryClient.getQueryData<{ completedStepIds?: string[] }>(['organization-onboarding'])
+      const baseIds = latest?.completedStepIds ?? completedStepIds
       const nextCompleted = markDone
-        ? Array.from(new Set([...completedStepIds, stepId]))
-        : completedStepIds.filter((id) => id !== stepId)
+        ? Array.from(new Set([...baseIds, stepId]))
+        : baseIds.filter((id) => id !== stepId)
 
       const res = await fetch('/api/organization/onboarding', {
         method: 'POST',
@@ -211,11 +216,13 @@ export default function OnboardingPage() {
       return res.json()
     },
     onMutate: async ({ stepId, markDone }) => {
+      setToggleError(null)
       await queryClient.cancelQueries({ queryKey: ['organization-onboarding'] })
-      const previousData = queryClient.getQueryData(['organization-onboarding'])
+      const previousData = queryClient.getQueryData<{ completedStepIds?: string[] }>(['organization-onboarding'])
+      const baseIds = previousData?.completedStepIds ?? completedStepIds
       const nextCompleted = markDone
-        ? Array.from(new Set([...completedStepIds, stepId]))
-        : completedStepIds.filter((id) => id !== stepId)
+        ? Array.from(new Set([...baseIds, stepId]))
+        : baseIds.filter((id) => id !== stepId)
 
       queryClient.setQueryData(['organization-onboarding'], (old: Record<string, unknown> | undefined) => ({
         ...(old || {}),
@@ -223,10 +230,14 @@ export default function OnboardingPage() {
       }))
       return { previousData }
     },
-    onError: (_err, _vars, context) => {
+    onError: (err, _vars, context) => {
       if (context?.previousData) {
         queryClient.setQueryData(['organization-onboarding'], context.previousData)
       }
+      setToggleError(err instanceof Error ? err.message : (isEn ? 'Failed to update progress' : 'Không thể cập nhật tiến trình'))
+    },
+    onSuccess: () => {
+      router.refresh()
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['organization-onboarding'] })
@@ -243,6 +254,12 @@ export default function OnboardingPage() {
             : 'Hoàn thành 10 bước chuẩn hóa dữ liệu để sẵn sàng đón khách hàng và bán gói tập đầu tiên'
         }
       />
+
+      {toggleError && (
+        <div role="alert" className="p-3.5 rounded-xl bg-[var(--state-danger-bg)] border border-[var(--state-danger-border)] text-xs text-[var(--state-danger-text)] font-medium">
+          {toggleError}
+        </div>
+      )}
 
       {/* Progress Card */}
       <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-xs space-y-4">

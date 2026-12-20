@@ -45,7 +45,15 @@ export class CampaignExecutionService {
     const report: ExecutionReport = { campaignId, totalProcessed: 0, sentCount: 0, suppressedCount: 0, failedCount: 0, unknownCount: 0, finalStatus: 'SENDING' }
     const campaign = await withTenantContext(ctx.organizationId, tx => tx.marketingCampaign.findFirst({ where: { id: campaignId, organizationId: ctx.organizationId, deletedAt: null } }))
     if (!campaign) throw new CampaignNotFoundError()
-    if (campaign.channel !== 'EMAIL') throw new InvalidCampaignStateError('This delivery runtime supports email campaigns only')
+    if (campaign.channel === 'SMS' && !this.provider.sendSms) {
+      throw new InvalidCampaignStateError('This delivery runtime does not support SMS campaigns')
+    }
+    if (campaign.channel === 'ZALO' && !this.provider.sendZalo) {
+      throw new InvalidCampaignStateError('This delivery runtime does not support Zalo campaigns')
+    }
+    if (!['EMAIL', 'SMS', 'ZALO'].includes(campaign.channel)) {
+      throw new InvalidCampaignStateError(`Unsupported campaign channel: ${campaign.channel}`)
+    }
     if (['SENT', 'CANCELLED', 'PARTIALLY_FAILED', 'FAILED'].includes(campaign.status)) return { ...report, finalStatus: campaign.status }
     if (!['SCHEDULED', 'SENDING', 'NEEDS_RECONCILIATION'].includes(campaign.status)) throw new InvalidCampaignStateError(`Campaign in ${campaign.status} cannot be executed`)
     if (campaign.scheduleAt && campaign.scheduleAt > new Date()) return { ...report, finalStatus: campaign.status }
@@ -66,19 +74,30 @@ export class CampaignExecutionService {
           return { kind: 'SUPPRESSED' as const }
         }
         const template = freshCampaign.templateSnapshot as { subject?: string; content?: string; format?: string } | null
-        if (!template?.subject || !template.content || !['HTML', 'TEXT'].includes(template.format ?? '')) throw new InvalidCampaignStateError('Campaign template snapshot is incomplete')
+        const isEmailCampaign = freshCampaign.channel === 'EMAIL'
+        if (!template?.content || (isEmailCampaign && (!template.subject || !['HTML', 'TEXT'].includes(template.format ?? '')))) {
+          throw new InvalidCampaignStateError('Campaign template snapshot is incomplete')
+        }
         const token = randomUUID(), deliveryId = `campaign:${recipient.id}`, key = marketingDeliveryKey(ctx.organizationId, deliveryId)
         const attemptNumber = recipient.attemptCount + 1
         await tx.campaignRecipient.update({ where: { id: recipient.id }, data: { status: 'PROCESSING', lockedBy: token, lockedUntil: new Date(Date.now() + 30_000), sendStartedAt: new Date(), deliveryKey: key, attemptCount: attemptNumber } })
         const attempt = await tx.campaignDeliveryAttempt.create({ data: { organizationId: ctx.organizationId, campaignRecipientId: recipient.id, attemptNumber, provider: this.provider.providerName, status: 'PROCESSING' } })
         await tx.marketingCampaign.update({ where: { id: campaignId }, data: { status: 'SENDING' } })
-        return { kind: 'CLAIMED' as const, recipient, token, attempt, input: { recipientId: recipient.id, organizationId: ctx.organizationId, campaignId, deliveryId, idempotencyKey: key, to: recipient.destination, subject: template.subject, content: template.content, format: template.format as 'HTML' | 'TEXT' } }
+        return { kind: 'CLAIMED' as const, channel: freshCampaign.channel, recipient, token, attempt, input: { recipientId: recipient.id, organizationId: ctx.organizationId, campaignId, deliveryId, idempotencyKey: key, to: recipient.destination, subject: template.subject ?? '', content: template.content, format: (template.format as 'HTML' | 'TEXT') || 'TEXT' } }
       })
       if (!claim) continue
       report.totalProcessed++
       if (claim.kind === 'SUPPRESSED') { report.suppressedCount++; continue }
       let result: DeliveryResult
-      try { result = await this.provider.sendEmail(claim.input) }
+      try {
+        if (claim.channel === 'SMS' && this.provider.sendSms) {
+          result = await this.provider.sendSms(claim.input)
+        } else if (claim.channel === 'ZALO' && this.provider.sendZalo) {
+          result = await this.provider.sendZalo(claim.input)
+        } else {
+          result = await this.provider.sendEmail(claim.input)
+        }
+      }
       catch (error) { result = { success: false, provider: this.provider.providerName, errorCode: error instanceof ProductionProviderError ? 'PROVIDER_NOT_CONFIGURED' : 'PROVIDER_EXCEPTION', errorCategory: error instanceof ProductionProviderError ? 'PERMANENT' : 'UNCERTAIN', deliveryState: error instanceof ProductionProviderError ? 'FAILED' : 'UNKNOWN_RECONCILIATION_REQUIRED' } }
       if (result.success && !result.providerMessageId?.trim()) result = { ...result, success: false, errorCode: 'PROVIDER_ACCEPTANCE_ID_MISSING', errorCategory: 'UNCERTAIN', deliveryState: 'UNKNOWN_RECONCILIATION_REQUIRED' }
       await withTenantContext(ctx.organizationId, async tx => {

@@ -16,7 +16,7 @@ export function PublicStatsSection() {
           : 'Revenue increase on average after one year',
     },
     {
-      value: '99,94%',
+      value: locale === 'vi' ? '99,94%' : '99.94%',
       label: locale === 'vi' ? 'Thời gian uptime nền tảng' : 'Platform uptime',
     },
     {
@@ -37,7 +37,7 @@ export function PublicStatsSection() {
           : 'More active members on average after one year',
     },
     {
-      value: '3,500+',
+      value: locale === 'vi' ? '3.500+' : '3,500+',
       label: locale === 'vi' ? 'Người dùng trên toàn cầu' : 'Global users',
     },
   ]

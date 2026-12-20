@@ -95,17 +95,19 @@ export async function calculateAndPersistHealthScore(
     }
     const paymentScore = Math.round(paymentHealthRatio * 20) // up to 20 pts
 
-    // 4. Engagement Score
-    const engagementScore = 10.0 // Base engagement
+    // 4. Engagement Score (derived from recency + frequency consistency, 0..10)
+    const engagementScore = parseFloat(
+      Math.min(10, Math.max(0, (attendanceScore + recencyScore) / 7)).toFixed(1),
+    )
 
     // Total Score Calculation (0 to 100)
     const totalScore = Math.min(100, Math.max(0, Math.round(attendanceScore + recencyScore + paymentScore + engagementScore)))
 
-    // Segment Mapping
+    // Segment Mapping (aligned with growth-intelligence.worker.ts: 80/55/30)
     let segment: 'CHAMPION' | 'HEALTHY' | 'AT_RISK' | 'CHURN_RISK' = 'HEALTHY'
     if (totalScore >= 80) segment = 'CHAMPION'
-    else if (totalScore >= 60) segment = 'HEALTHY'
-    else if (totalScore >= 40) segment = 'AT_RISK'
+    else if (totalScore >= 55) segment = 'HEALTHY'
+    else if (totalScore >= 30) segment = 'AT_RISK'
     else segment = 'CHURN_RISK'
 
     // 5. AI Retention Insights Generation
@@ -176,20 +178,33 @@ export async function calculateAndPersistHealthScore(
       },
     })
 
-    // Sync Insights
-    for (const ins of insights) {
-      await tx.customerRetentionInsight.create({
-        data: {
-          organizationId,
-          customerId,
-          healthScoreId: healthRecord.id,
-          riskLevel: ins.riskLevel,
-          reason: ins.reason,
-          recommendation: ins.recommendation,
-          suggestedAction: ins.suggestedAction,
-          status: 'OPEN',
-        },
+    // Sync Insights (deduplicated; auto-resolve stale OPEN insights on recovery)
+    if (insights.length === 0) {
+      await tx.customerRetentionInsight.updateMany({
+        where: { organizationId, customerId, status: 'OPEN' },
+        data: { status: 'ACTIONED', actionedAt: new Date(), actionedBy: 'system:recovered' },
       })
+    } else {
+      const existingOpen = await tx.customerRetentionInsight.findMany({
+        where: { organizationId, customerId, status: 'OPEN' },
+        select: { suggestedAction: true },
+      })
+      const existingActions = new Set(existingOpen.map((e) => e.suggestedAction))
+      for (const ins of insights) {
+        if (existingActions.has(ins.suggestedAction)) continue
+        await tx.customerRetentionInsight.create({
+          data: {
+            organizationId,
+            customerId,
+            healthScoreId: healthRecord.id,
+            riskLevel: ins.riskLevel,
+            reason: ins.reason,
+            recommendation: ins.recommendation,
+            suggestedAction: ins.suggestedAction,
+            status: 'OPEN',
+          },
+        })
+      }
     }
 
     return {

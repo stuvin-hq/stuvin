@@ -1427,37 +1427,139 @@ export class DeveloperWebhookOperationsService {
       throw new Error(`WebhookDelivery ${deliveryId} không tồn tại`);
     }
 
+    if (delivery.channel !== "WEBHOOK") {
+      throw new Error(
+        `Bản ghi ${deliveryId} không phải kênh WEBHOOK (channel=${delivery.channel}). Từ chối phát lại.`,
+      );
+    }
+
+    if (!delivery.destination || delivery.destination.startsWith("mock://")) {
+      throw new Error(
+        "URL đích của Webhook không hợp lệ hoặc là giao thức mock:// (bị cấm ở production).",
+      );
+    }
+
+    // Strict SSRF validation before making outbound HTTP request
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(delivery.destination.trim());
+    } catch {
+      throw new Error("URL đích Webhook không đúng định dạng.");
+    }
+    if (
+      parsedUrl.protocol !== "https:" &&
+      !(process.env.NODE_ENV !== "production" && parsedUrl.protocol === "http:")
+    ) {
+      throw new Error("Webhook đích bắt buộc sử dụng giao thức HTTPS.");
+    }
+    if (parsedUrl.username || parsedUrl.password) {
+      throw new Error("Webhook đích không được phép chứa thông tin xác thực trong URL.");
+    }
+    const hostname = parsedUrl.hostname.toLowerCase().replace(/\.+$/, "");
+    const blockedHosts = new Set([
+      "localhost",
+      "localhost.localdomain",
+      "metadata.google.internal",
+      "metadata.goog",
+      "instance-data",
+      "metadata",
+      "host.docker.internal",
+    ]);
+    if (
+      blockedHosts.has(hostname) ||
+      hostname.endsWith(".localhost") ||
+      hostname.endsWith(".internal") ||
+      hostname.endsWith(".local") ||
+      hostname.endsWith(".svc")
+    ) {
+      throw new Error(`SSRF Guard: Từ chối gửi Webhook tới hostname nội bộ (${hostname}).`);
+    }
+    const dns = await import("node:dns/promises");
+    const net = await import("node:net");
+    const isPrivateIp = (raw: string): boolean => {
+      let ip = raw.trim().toLowerCase().replace(/^\[|\]$/g, "");
+      if (ip.startsWith("::ffff:")) {
+        const mapped = ip.slice(7);
+        if (net.isIPv4(mapped)) ip = mapped;
+      }
+      if (net.isIPv4(ip)) {
+        const p = ip.split(".").map(Number);
+        if (p.length !== 4 || p.some((n) => !Number.isInteger(n))) return true;
+        const [a, b] = [p[0]!, p[1]!];
+        if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        return false;
+      }
+      if (net.isIPv6(ip)) {
+        return (
+          ip === "::" ||
+          ip === "::1" ||
+          ip.startsWith("fe8") ||
+          ip.startsWith("fe9") ||
+          ip.startsWith("fea") ||
+          ip.startsWith("feb") ||
+          ip.startsWith("fc") ||
+          ip.startsWith("fd") ||
+          ip.startsWith("ff")
+        );
+      }
+      return true;
+    };
+    const bareHost = hostname.replace(/^\[|\]$/g, "");
+    if (net.isIP(bareHost)) {
+      if (isPrivateIp(bareHost)) {
+        throw new Error(`SSRF Guard: Từ chối gửi Webhook tới IP nội bộ (${bareHost}).`);
+      }
+    } else {
+      const resolved = await dns.lookup(bareHost, { all: true, verbatim: true });
+      if (resolved.length === 0 || resolved.some((r) => isPrivateIp(r.address))) {
+        throw new Error(`SSRF Guard: Tên miền Webhook phân giải về IP nội bộ/không an toàn (${bareHost}).`);
+      }
+    }
+
     const payloadData =
       (delivery.notification?.data as Record<string, unknown>) || {};
-    const secret = (payloadData.secret as string) || "stuvin_wh_secret_default";
+    const secret =
+      typeof payloadData.secret === "string" && payloadData.secret.trim().length > 0
+        ? payloadData.secret.trim()
+        : process.env.WEBHOOK_SIGNING_SECRET?.trim() || "";
+    if (!secret) {
+      throw new Error(
+        "Thiếu Webhook signing secret (fail-closed). Không thể ký X-Stuvin-Signature bằng khóa mặc định.",
+      );
+    }
     const bodyString = JSON.stringify(payloadData.payload || payloadData);
 
     const signature = createHmac("sha256", secret)
       .update(bodyString)
       .digest("hex");
 
-    let httpStatusCode = 200;
-    let status = "DELIVERED";
+    let httpStatusCode = 0;
+    let status = "FAILED";
     let lastError: string | null = null;
 
     try {
-      if (delivery.destination && !delivery.destination.startsWith("mock://")) {
-        const response = await fetch(delivery.destination, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Stuvin-Signature": signature,
-            "X-Stuvin-Event": delivery.notification?.type || "webhook",
-            "X-Stuvin-Delivery-Id": delivery.id,
-          },
-          body: bodyString,
-          signal: AbortSignal.timeout(10000),
-        });
-        httpStatusCode = response.status;
-        if (!response.ok) {
-          status = "FAILED";
-          lastError = `HTTP ${response.status} ${response.statusText}`;
-        }
+      const response = await fetch(parsedUrl.toString(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Stuvin-Signature": signature,
+          "X-Stuvin-Event": delivery.notification?.type || "webhook",
+          "X-Stuvin-Delivery-Id": delivery.id,
+        },
+        body: bodyString,
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      });
+      httpStatusCode = response.status;
+      if (response.ok) {
+        status = "DELIVERED";
+      } else {
+        status = "FAILED";
+        lastError = `HTTP ${response.status} ${response.statusText}`;
       }
     } catch (err: unknown) {
       status = "FAILED";
@@ -1644,11 +1746,18 @@ export class OperationsHealthService {
     const hasSev1 = activeIncidents.some((i) => i.severity === "SEV1");
     const hasSev2 = activeIncidents.some((i) => i.severity === "SEV2");
 
-    // 3. Failed Deliveries & Jobs
-    const failedDeliveriesCount =
-      await platformPrisma.notificationDelivery.count({
+    // 3. Failed Deliveries & Dead-letter Outbox Jobs
+    const [failedDeliveriesCount, deadLetterOutboxCount] = await Promise.all([
+      platformPrisma.notificationDelivery.count({
         where: { status: "FAILED" },
-      });
+      }),
+      platformPrisma.outboxEvent
+        .count({
+          where: { status: "DEAD_LETTER" },
+        })
+        .catch(() => 0),
+    ]);
+    const totalFailedJobsCount = failedDeliveriesCount + deadLetterOutboxCount;
 
     const unmatchedPaymentsCount =
       await platformPrisma.platformPaymentEvent.count({
@@ -1669,7 +1778,7 @@ export class OperationsHealthService {
       dbStatus === "DEGRADED" ||
       hasSev2 ||
       degradedSchedules.length > 0 ||
-      failedDeliveriesCount > 10
+      totalFailedJobsCount > 10
     ) {
       overallStatus = "DEGRADED";
     }
@@ -1685,10 +1794,11 @@ export class OperationsHealthService {
         },
       },
       counts: {
-        failedJobs: failedDeliveriesCount,
+        failedJobs: totalFailedJobsCount,
         unmatchedPayments: unmatchedPaymentsCount,
         activeIncidents: activeIncidents.length,
         degradedSchedules: degradedSchedules.length,
+        schedulesCount: schedules.length,
       },
       activeIncidents,
     };
@@ -1708,24 +1818,43 @@ export class OperationsHealthService {
       notes: string;
     }>
   > {
-    // VietQR / SePay events in last 24h
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    // Real 24h payment events across all gateways
     const paymentEvents = await platformPrisma.platformPaymentEvent.findMany({
-      take: 100,
+      where: { receivedAt: { gte: since24h } },
+      take: 500,
       orderBy: { receivedAt: "desc" },
     });
 
-    const sepayEvents = paymentEvents.filter(
-      (e) => e.provider === "SEPAY" || e.provider === "VIETQR",
-    );
-    const sepayFailures = sepayEvents.filter(
-      (e) => e.processingStatus === "FAILED",
-    ).length;
-    const sepayRate =
-      sepayEvents.length > 0 ? (sepayFailures / sepayEvents.length) * 100 : 0;
+    const summarizePaymentProvider = (providers: string[]) => {
+      const rows = paymentEvents.filter((e) => providers.includes(e.provider));
+      const failures = rows.filter((e) => e.processingStatus === "FAILED").length;
+      const rate = rows.length > 0 ? (failures / rows.length) * 100 : 0;
+      const status: "HEALTHY" | "DEGRADED" | "UNHEALTHY" | "UNKNOWN" =
+        rate > 20
+          ? "UNHEALTHY"
+          : rate > 5
+            ? "DEGRADED"
+            : rows.length > 0
+              ? "HEALTHY"
+              : "UNKNOWN";
+      return {
+        status,
+        recentVolume: rows.length,
+        recentFailureRate: Math.round(rate),
+        lastEventAt: rows[0]?.receivedAt ?? null,
+      };
+    };
 
-    // Deliveries in last 24h
+    const sepayStats = summarizePaymentProvider(["SEPAY", "VIETQR"]);
+    const stripeStats = summarizePaymentProvider(["STRIPE"]);
+    const vnpayStats = summarizePaymentProvider(["VNPAY"]);
+
+    // Real 24h messaging deliveries
     const deliveries = await platformPrisma.notificationDelivery.findMany({
-      take: 100,
+      where: { createdAt: { gte: since24h } },
+      take: 500,
       orderBy: { createdAt: "desc" },
     });
 
@@ -1751,27 +1880,20 @@ export class OperationsHealthService {
       {
         provider: "SePay / VietQR",
         category: "PAYMENT",
-        status:
-          sepayRate > 20
-            ? "UNHEALTHY"
-            : sepayRate > 5
-              ? "DEGRADED"
-              : sepayEvents.length > 0
-                ? "HEALTHY"
-                : "UNKNOWN",
-        recentVolume: sepayEvents.length,
-        recentFailureRate: Math.round(sepayRate),
-        lastEventAt: sepayEvents[0]?.receivedAt ?? null,
-        notes: "Cổng chuyển khoản ngân hàng tự động qua mã QR",
+        ...sepayStats,
+        notes: "Cổng chuyển khoản ngân hàng tự động qua mã QR (24h)",
       },
       {
         provider: "Stripe B2B",
         category: "PAYMENT",
-        status: "UNKNOWN", // No recent events in test env
-        recentVolume: 0,
-        recentFailureRate: 0,
-        lastEventAt: null,
-        notes: "Cổng thanh toán thẻ quốc tế",
+        ...stripeStats,
+        notes: "Cổng thanh toán thẻ quốc tế (24h)",
+      },
+      {
+        provider: "VNPay",
+        category: "PAYMENT",
+        ...vnpayStats,
+        notes: "Cổng thanh toán VNPay IPN nội địa (24h)",
       },
       {
         provider: "Zalo ZNS",
@@ -1787,7 +1909,7 @@ export class OperationsHealthService {
         recentVolume: zaloDeliveries.length,
         recentFailureRate: Math.round(zaloRate),
         lastEventAt: zaloDeliveries[0]?.createdAt ?? null,
-        notes: "Tin nhắn chăm sóc khách hàng qua Zalo Official Account",
+        notes: "Tin nhắn chăm sóc khách hàng qua Zalo Official Account (24h)",
       },
       {
         provider: "Resend / SMTP Email",
@@ -1803,7 +1925,7 @@ export class OperationsHealthService {
         recentVolume: emailDeliveries.length,
         recentFailureRate: Math.round(emailRate),
         lastEventAt: emailDeliveries[0]?.createdAt ?? null,
-        notes: "Hệ thống gửi Email thông báo & hóa đơn",
+        notes: "Hệ thống gửi Email thông báo & hóa đơn (24h)",
       },
     ];
   }

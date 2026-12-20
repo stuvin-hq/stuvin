@@ -16,6 +16,7 @@ interface AppShellClientProps {
   viewerUserId: string;
   orgName?: string | undefined;
   orgSlug?: string | undefined;
+  orgLogo?: string | null | undefined;
   timezone?: string | undefined;
   permissions?: string[];
   featureFlags?: Record<string, boolean>;
@@ -32,6 +33,7 @@ export function AppShellClient({
   viewerUserId,
   orgName,
   orgSlug,
+  orgLogo,
   timezone,
   permissions = [],
   featureFlags = {},
@@ -84,19 +86,26 @@ export function AppShellClient({
     if (path.startsWith("/classes")) return tNav("classes");
     if (path.startsWith("/tuition-ledgers")) return tNav("tuitionLedgers");
     if (path.startsWith("/schedule")) return tNav("schedule");
+    if (path.startsWith("/checkin")) return tNav("checkinKiosk");
     if (path.startsWith("/attendance")) return tNav("attendance");
     if (path.startsWith("/appointments")) return tNav("appointments");
     if (path.startsWith("/customers")) return tNav("customers");
+    if (path.startsWith("/customer-referrals")) return tNav("referrals");
     if (path.startsWith("/memberships")) return tNav("memberships");
     if (path.startsWith("/team")) return tNav("team");
     if (path.startsWith("/teachers")) return tNav("teachers");
+    if (path.startsWith("/tasks")) return tNav("staffTasks");
     if (path.startsWith("/marketing")) return tNav("marketing");
     if (path.startsWith("/community")) return tNav("community");
+    if (path.startsWith("/media")) return tNav("onDemandLibrary");
     if (path.startsWith("/analytics")) return tNav("analytics");
     if (path.startsWith("/financials")) return tNav("financials");
     if (path.startsWith("/finance")) return tNav("finance");
     if (path.startsWith("/payroll")) return tNav("payroll");
     if (path.startsWith("/apps")) return tNav("apps");
+    if (path.startsWith("/refer-stuvin")) return tNav("referAndEarn");
+    if (path.startsWith("/billing")) return tNav("billing");
+    if (path.startsWith("/account")) return tNav("accountInformation");
     if (path.startsWith("/notifications")) return tNav("notifications");
     if (path.startsWith("/settings")) return tNav("settings");
     return "";
@@ -112,10 +121,11 @@ export function AppShellClient({
           className="flex min-h-screen md:h-screen md:overflow-hidden flex-col bg-[var(--bg-app)] text-[var(--text-primary)] font-inter antialiased"
         >
           {/* Mobile View Header (< 768px) with full slide-over drawer */}
-          <div className="sticky top-0 z-40 block md:hidden shrink-0">
+          <div className="print:hidden sticky top-0 z-40 block md:hidden shrink-0">
             <MobileTopBar
               orgName={orgName}
               orgSlug={orgSlug}
+              orgLogo={orgLogo}
               permissions={permissions}
               featureFlags={featureFlags}
               activeApps={activeApps}
@@ -130,13 +140,14 @@ export function AppShellClient({
             className="flex flex-1 min-w-0 md:h-full md:overflow-hidden relative"
           >
             {/* Desktop (>= 1024px) & Tablet (768–1023px) Sidebar */}
-            <div className="hidden md:flex shrink-0 h-full sticky top-0 self-start z-50 overflow-visible">
+            <div className="print:hidden hidden md:flex shrink-0 h-full sticky top-0 self-start z-50 overflow-visible">
               <Sidebar
                 permissions={permissions}
                 featureFlags={featureFlags}
                 activeApps={activeApps}
                 planTier={planTier}
                 orgName={orgName}
+                orgLogo={orgLogo}
                 timezone={timezone}
                 collapsed={sidebarCollapsed}
                 onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
@@ -146,8 +157,8 @@ export function AppShellClient({
             </div>
 
             {/* Main Content Workspace */}
-            <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden relative z-1">
-              <div className="hidden md:block shrink-0">
+            <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden print:h-auto print:overflow-visible relative z-1">
+              <div className="print:hidden hidden md:block shrink-0">
                 <Topbar
                   breadcrumb={breadcrumb}
                   orgName={orgName}
@@ -159,7 +170,7 @@ export function AppShellClient({
                 />
               </div>
 
-              <main className="flex-1 p-4 md:p-6 overflow-y-auto bg-[var(--bg-app)] flex flex-col min-h-0">
+              <main className="flex-1 p-4 md:p-6 overflow-y-auto print:overflow-visible print:p-0 bg-[var(--bg-app)] flex flex-col min-h-0">
                 <div className="flex-1 pb-6 w-full max-w-[var(--content-max-width)] mx-auto">
                   {children}
                 </div>

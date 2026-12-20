@@ -5,6 +5,9 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale } from 'next-intl'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { CreateProductView } from './components/create-product-view'
+import { PosShiftsPanel } from './components/pos-shifts-panel'
+import { PosInventoryPanel } from './components/pos-inventory-panel'
+import { PosTransactionsPanel, type PosOrderRow } from './components/pos-transactions-panel'
 import {
   ShoppingCart,
   User,
@@ -61,6 +64,9 @@ export type PosCategory =
 export type PosPaymentMethodType =
   | 'MEMBERSHIP'
   | 'CASH'
+  | 'CARD_TERMINAL'
+  | 'VNPAY'
+  | 'SPLIT'
   | 'FREE'
   | 'GIFT_CARD'
   | 'OTHER'
@@ -128,6 +134,8 @@ interface InventoryItemRecord {
   barcode?: string
   retailPrice: number
   currentStock: number
+  taxRate?: number | string | null
+  locationId?: string | null
 }
 
 interface GiftCardRecord {
@@ -179,6 +187,8 @@ function PosClientContent() {
   const studioIdentity = useStudioIdentity()
 
   const isCreateProductParam = searchParams.get('action') === 'create-product' || searchParams.get('create') === 'product'
+  const activeTabParam = searchParams.get('tab')
+  const customerIdParam = searchParams.get('customerId')
   const [isCreatingProduct, setIsCreatingProduct] = useState(isCreateProductParam)
 
   useEffect(() => {
@@ -186,6 +196,28 @@ function PosClientContent() {
       setIsCreatingProduct(true)
     }
   }, [isCreateProductParam])
+
+  const { data: posOrdersHistory = [], isLoading: ordersHistoryLoading } = useQuery<
+    Array<{
+      id: string
+      orderNumber?: string | null
+      status: string
+      totalAmount: number | string
+      currency?: string
+      createdAt: string
+      customer?: { fullName?: string | null } | null
+      lines?: Array<{ itemName: string; quantity: number; unitPrice: number | string }>
+    }>
+  >({
+    queryKey: ['pos-orders-history'],
+    queryFn: async () => {
+      const res = await fetch('/api/pos/orders')
+      if (!res.ok) return []
+      const json = await res.json()
+      return json.data || []
+    },
+    enabled: activeTabParam === 'transactions',
+  })
 
   // --------------------------------------------------------------------------
   // Multi-Step Workflow State: 'CUSTOMER' | 'CART_BUILDER' | 'CHECKOUT'
@@ -299,10 +331,53 @@ function PosClientContent() {
     staleTime: 60000,
   })
 
+  // 8. Studio Locations (for multi-location POS scoping & Z-Report)
+  const { data: locationsData = [] } = useQuery<Array<{ id: string; name: string }>>({
+    queryKey: ['pos-locations'],
+    queryFn: async () => {
+      const res = await fetch('/api/locations')
+      if (!res.ok) return []
+      const json = await res.json()
+      const list = Array.isArray(json.data) ? json.data : Array.isArray(json.locations) ? json.locations : []
+      return list as Array<{ id: string; name: string }>
+    },
+    staleTime: 120000,
+  })
+  const [selectedLocationId, setSelectedLocationId] = useState<string>('')
+  const [walkInMode, setWalkInMode] = useState(false)
+
   // --------------------------------------------------------------------------
   // Customer State
   // --------------------------------------------------------------------------
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerRecord | null>(null)
+  const [preselectedCustomerApplied, setPreselectedCustomerApplied] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!customerIdParam || preselectedCustomerApplied === customerIdParam) return
+    const existing = customersData.find((c) => c.id === customerIdParam)
+    if (existing) {
+      setSelectedCustomer(existing)
+      setPreselectedCustomerApplied(customerIdParam)
+      setPosStep('CART_BUILDER')
+      return
+    }
+    let cancelled = false
+    void fetch(`/api/customers/${encodeURIComponent(customerIdParam)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled || !json) return
+        const c = (json.data || json) as CustomerRecord
+        if (c?.id) {
+          setSelectedCustomer(c)
+          setPreselectedCustomerApplied(customerIdParam)
+          setPosStep('CART_BUILDER')
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [customerIdParam, customersData, preselectedCustomerApplied])
   const [payingForSomeoneElse, setPayingForSomeoneElse] = useState(false)
   const [beneficiaryCustomer, setBeneficiaryCustomer] = useState<CustomerRecord | null>(null)
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false)
@@ -383,7 +458,7 @@ function PosClientContent() {
   // --------------------------------------------------------------------------
   // Payment & Discounts State (Step 3 - Image 6)
   // --------------------------------------------------------------------------
-  const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethodType>('PAY_LATER')
+  const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethodType>('CASH')
   const [sendEmailReceipt, setSendEmailReceipt] = useState(true)
   const [appliedDiscount, setAppliedDiscount] = useState<DiscountRecord | null>(null)
   const [discountCodeInput, setDiscountCodeInput] = useState('')
@@ -391,6 +466,14 @@ function PosClientContent() {
   const [giftCardCodeInput, setGiftCardCodeInput] = useState('')
   const [giftCardCheckResult, setGiftCardCheckResult] = useState<string | null>(null)
   const [appliedGiftCard, setAppliedGiftCard] = useState<GiftCardRecord | null>(null)
+  const [terminalReference, setTerminalReference] = useState('')
+  const [terminalName, setTerminalName] = useState('')
+  const [cardLast4, setCardLast4] = useState('')
+  const [splitCashAmount, setSplitCashAmount] = useState<number | ''>('')
+  const [splitCardAmount, setSplitCardAmount] = useState<number | ''>('')
+  const [splitCardRef, setSplitCardRef] = useState('')
+  const [splitGiftAmount, setSplitGiftAmount] = useState<number | ''>('')
+  const [splitGiftCode, setSplitGiftCode] = useState('')
 
   // Saved Cart state
   const [hasSavedCart, setHasSavedCart] = useState(false)
@@ -405,6 +488,8 @@ function PosClientContent() {
 
   // Modals & Feedback
   const [receiptData, setReceiptData] = useState<PosCheckoutResult | null>(null)
+  const [lastCompletedReceipt, setLastCompletedReceipt] = useState<PosCheckoutResult | null>(null)
+  const [posNotice, setPosNotice] = useState<{ type: 'error' | 'success'; text: string } | null>(null)
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false)
   const [editItemModal, setEditItemModal] = useState<{ id: string; price: number; quantity: number } | null>(null)
   const [addTipModalItemId, setAddTipModalItemId] = useState<string | null>(null)
@@ -494,6 +579,7 @@ function PosClientContent() {
             ]
           })
           setScannerNotification(isEn ? `✓ Added: ${found.name}` : `✓ Đã thêm: ${found.name}`)
+          if (!selectedCustomer) setWalkInMode(true)
           if (posStep === 'CUSTOMER') setPosStep('CHECKOUT')
         }
       } else {
@@ -518,33 +604,41 @@ function PosClientContent() {
   }, [cartItems])
 
   const subTotal = useMemo(() => {
-    return cartItems.reduce((acc, item) => acc + item.unitPrice * item.quantity + (item.tipAmount ?? 0), 0)
+    return cartItems.reduce((acc, item) => acc + item.unitPrice * item.quantity, 0)
   }, [cartItems])
 
   const discountAmount = useMemo(() => {
-    if (hasAnyPayLater) return 0
     if (!appliedDiscount) return 0
     if (appliedDiscount.type === 'PERCENTAGE') {
       return Math.round((subTotal * appliedDiscount.value) / 100)
     }
     return Math.min(appliedDiscount.value, subTotal)
-  }, [subTotal, appliedDiscount, hasAnyPayLater])
+  }, [subTotal, appliedDiscount])
+
+  const taxAmount = useMemo(() => {
+    const rawTax = cartItems.reduce((sum, item) => {
+      if (item.itemType !== 'PRODUCT') return sum
+      const prod = inventoryData.find((p) => p.id === item.originalId)
+      const rate = Number(prod?.taxRate ?? 0)
+      if (!rate || rate <= 0) return sum
+      return sum + Math.round((item.unitPrice * item.quantity * rate) / 100)
+    }, 0)
+    if (discountAmount > 0 && subTotal > 0) {
+      return Math.round((rawTax * (subTotal - discountAmount)) / subTotal)
+    }
+    return rawTax
+  }, [cartItems, inventoryData, discountAmount, subTotal])
 
   const giftCardDeduction = useMemo(() => {
     if (!appliedGiftCard || paymentMethod !== 'GIFT_CARD') return 0
-    const net = Math.max(0, subTotal - discountAmount)
+    const net = Math.max(0, subTotal - discountAmount + taxAmount)
     return Math.min(appliedGiftCard.currentBalance, net)
-  }, [appliedGiftCard, paymentMethod, subTotal, discountAmount])
+  }, [appliedGiftCard, paymentMethod, subTotal, discountAmount, taxAmount])
 
   const finalTotal = useMemo(() => {
-    if (hasAnyPayLater) return 0
     if (paymentMethod === 'FREE' || paymentMethod === 'MEMBERSHIP') return 0
-    const net = Math.max(0, subTotal - discountAmount)
-    if (paymentMethod === 'GIFT_CARD' && appliedGiftCard) {
-      return Math.max(0, net - giftCardDeduction)
-    }
-    return net
-  }, [subTotal, discountAmount, hasAnyPayLater, paymentMethod, appliedGiftCard, giftCardDeduction])
+    return Math.max(0, subTotal - discountAmount + taxAmount)
+  }, [subTotal, discountAmount, taxAmount, paymentMethod])
 
   const changeDue = useMemo(() => {
     if (paymentMethod !== 'CASH' || typeof cashGiven !== 'number') return 0
@@ -875,36 +969,79 @@ function PosClientContent() {
       if (cartItems.length === 0) {
         throw new Error(isEn ? 'Please add at least one item to cart' : 'Vui lòng thêm sản phẩm vào giỏ hàng')
       }
-      if (paymentMethod === 'FREE' || paymentMethod === 'MEMBERSHIP' || paymentMethod === 'GIFT_CARD') {
+      if (paymentMethod === 'FREE' || paymentMethod === 'MEMBERSHIP') {
         throw new Error(isEn ? 'Use the verified redemption or complimentary flow for this payment.' : 'Vui lòng dùng luồng xác nhận miễn phí hoặc quy đổi quyền lợi tương ứng.')
       }
 
       const isPayingLater = hasAnyPayLater || paymentMethod === 'PAY_LATER'
 
-      let effectiveMethod: 'CASH' | 'VIETQR' | 'PAY_LATER' = 'CASH'
+      let effectiveMethod: 'CASH' | 'VIETQR' | 'VNPAY' | 'CARD_TERMINAL' | 'GIFT_CARD' | 'SPLIT' | 'PAY_LATER' = 'CASH'
       if (isPayingLater) {
         effectiveMethod = 'PAY_LATER'
       } else if (paymentMethod === 'CASH') {
         effectiveMethod = 'CASH'
       } else if (paymentMethod === 'OTHER') {
         effectiveMethod = 'VIETQR'
+      } else if (paymentMethod === 'VNPAY') {
+        effectiveMethod = 'VNPAY'
+      } else if (paymentMethod === 'CARD_TERMINAL') {
+        effectiveMethod = 'CARD_TERMINAL'
+        if (terminalReference.trim().length < 3) {
+          throw new Error(isEn ? 'Enter the approval/reference code from the card terminal receipt' : 'Vui lòng nhập mã chuẩn chi / số biên lai từ máy quẹt thẻ')
+        }
+      } else if (paymentMethod === 'GIFT_CARD') {
+        effectiveMethod = 'GIFT_CARD'
+        if (!giftCardCodeInput.trim()) {
+          throw new Error(isEn ? 'Enter a gift card code to redeem' : 'Vui lòng nhập mã thẻ quà tặng')
+        }
+      } else if (paymentMethod === 'SPLIT') {
+        effectiveMethod = 'SPLIT'
       } else {
         throw new Error(isEn ? 'Payment method is unavailable.' : 'Phương thức thanh toán chưa khả dụng.')
       }
 
-      if (effectiveMethod === 'CASH' && typeof cashGiven === 'number' && cashGiven < finalTotal) {
+      const cashVal = typeof cashGiven === 'number' ? cashGiven : finalTotal
+      if (effectiveMethod === 'CASH' && cashVal < finalTotal) {
         throw new Error(isEn ? 'Cash given is less than total amount' : 'Số tiền khách đưa chưa đủ thanh toán')
       }
 
+      const splitTenders: Array<{ provider: 'CASH' | 'CARD' | 'GIFT_CARD'; amount: number; referenceCode?: string; giftCardCode?: string }> = []
+      if (effectiveMethod === 'SPLIT') {
+        if (typeof splitCashAmount === 'number' && splitCashAmount > 0) {
+          splitTenders.push({ provider: 'CASH', amount: Math.round(splitCashAmount) })
+        }
+        if (typeof splitCardAmount === 'number' && splitCardAmount > 0) {
+          if (splitCardRef.trim().length < 3) {
+            throw new Error(isEn ? 'Card terminal tender requires an approval/reference code' : 'Phần thanh toán máy quẹt thẻ cần nhập mã chuẩn chi')
+          }
+          splitTenders.push({ provider: 'CARD', amount: Math.round(splitCardAmount), referenceCode: splitCardRef.trim() })
+        }
+        if (typeof splitGiftAmount === 'number' && splitGiftAmount > 0) {
+          if (!splitGiftCode.trim()) {
+            throw new Error(isEn ? 'Gift card tender requires a gift card code' : 'Phần thanh toán thẻ quà tặng cần nhập mã thẻ')
+          }
+          splitTenders.push({ provider: 'GIFT_CARD', amount: Math.round(splitGiftAmount), giftCardCode: splitGiftCode.trim() })
+        }
+        const splitSum = splitTenders.reduce((s, t) => s + t.amount, 0)
+        if (splitTenders.length === 0 || splitSum < finalTotal) {
+          throw new Error(isEn ? 'Split tender total is below the order total' : 'Tổng các phương thức thanh toán hỗn hợp nhỏ hơn tổng đơn')
+        }
+      }
+
       const notesParts: string[] = []
+      const effectiveCustomerId =
+        payingForSomeoneElse && beneficiaryCustomer
+          ? beneficiaryCustomer.id
+          : selectedCustomer?.id || null
       if (payingForSomeoneElse && beneficiaryCustomer) {
         notesParts.push(
-          `Payer: ${selectedCustomer?.fullName} | Paid for: ${beneficiaryCustomer.fullName} (${beneficiaryCustomer.email || beneficiaryCustomer.phone || ''})`
+          `Payer: ${selectedCustomer?.fullName || 'Walk-in'} | Beneficiary: ${beneficiaryCustomer.fullName} (${beneficiaryCustomer.email || beneficiaryCustomer.phone || ''})`
         )
       }
 
       const payload = {
-        customerId: selectedCustomer?.id || null,
+        customerId: effectiveCustomerId,
+        ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
         cartItems: cartItems.map((item) => ({
           itemId: item.originalId,
           itemName: item.name,
@@ -916,14 +1053,24 @@ function PosClientContent() {
           discountAmount: 0,
         })),
         paymentMethod: effectiveMethod,
-        discountCode: !isPayingLater ? appliedDiscount?.code : undefined,
-        discountAmount: isPayingLater ? 0 : discountAmount,
+        discountCode: appliedDiscount?.code,
+        discountAmount,
         amountPaid:
-          effectiveMethod === 'CASH' && typeof cashGiven === 'number'
-            ? cashGiven
-            : isPayingLater || effectiveMethod === 'VIETQR'
-            ? 0
-            : finalTotal,
+          effectiveMethod === 'CASH'
+            ? cashVal
+            : effectiveMethod === 'PAY_LATER' || effectiveMethod === 'VIETQR' || effectiveMethod === 'VNPAY'
+              ? 0
+              : finalTotal,
+        ...(effectiveMethod === 'CARD_TERMINAL'
+          ? {
+              terminalReference: terminalReference.trim(),
+              ...(terminalName.trim() ? { terminalName: terminalName.trim() } : {}),
+              ...(cardLast4.trim() ? { cardLast4: cardLast4.trim() } : {}),
+            }
+          : {}),
+        ...(effectiveMethod === 'GIFT_CARD' ? { giftCardCode: giftCardCodeInput.trim() } : {}),
+        ...(effectiveMethod === 'SPLIT' ? { tenders: splitTenders } : {}),
+        sendEmailReceipt,
         notes: notesParts.length > 0 ? notesParts.join(' | ') : undefined,
       }
 
@@ -941,14 +1088,24 @@ function PosClientContent() {
     },
     onSuccess: (data) => {
       setReceiptData(data)
+      setLastCompletedReceipt(data)
+      setTerminalReference('')
+      setTerminalName('')
+      setCardLast4('')
+      setSplitCashAmount('')
+      setSplitCardAmount('')
+      setSplitCardRef('')
+      setSplitGiftAmount('')
+      setSplitGiftCode('')
       clearAllCart()
       queryClient.invalidateQueries({ queryKey: ['pos-customer-entitlements'] })
       queryClient.invalidateQueries({ queryKey: ['pos-inventory'] })
       queryClient.invalidateQueries({ queryKey: ['pos-gift-cards'] })
+      queryClient.invalidateQueries({ queryKey: ['pos-orders-history'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-kpis'] })
     },
     onError: (err: Error) => {
-      alert(err.message)
+      setPosNotice({ type: 'error', text: err.message })
     },
   })
 
@@ -1005,6 +1162,125 @@ function PosClientContent() {
   }, [classModalSearch, classModalDate, classModalFilter])
 
   // --------------------------------------------------------------------------
+  const posSubNav = (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] pb-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {[
+          { key: '', label: isEn ? 'POS Register' : 'Quầy bán hàng' },
+          { key: 'transactions', label: isEn ? 'Orders & Refunds' : 'Đơn hàng & Hoàn tiền' },
+          { key: 'shifts', label: isEn ? 'Cash Shift & Z-Report' : 'Ca thu ngân & Z-Report' },
+          { key: 'inventory', label: isEn ? 'Inventory & Stock' : 'Tồn kho & Nhập kho' },
+        ].map((tab) => {
+          const active = (activeTabParam || '') === tab.key
+          return (
+            <button
+              key={tab.key || 'register'}
+              type="button"
+              onClick={() => router.push(tab.key ? `/pos?tab=${tab.key}` : '/pos')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                active
+                  ? 'bg-[#5B51D8] text-white shadow-xs'
+                  : 'bg-[var(--bg-surface)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          )
+        })}
+      </div>
+      {locationsData.length > 0 && (
+        <div className="flex items-center gap-2 text-xs">
+          <MapPin size={15} className="text-[var(--text-muted)]" />
+          <select
+            value={selectedLocationId}
+            onChange={(e) => setSelectedLocationId(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium"
+          >
+            <option value="">{isEn ? 'All locations / Main' : 'Tất cả chi nhánh / Chính'}</option>
+            {locationsData.map((loc) => (
+              <option key={loc.id} value={loc.id}>
+                {loc.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+    </div>
+  )
+
+  if (activeTabParam === 'transactions') {
+    return (
+      <div className="space-y-6 font-inter max-w-6xl mx-auto pb-16 text-[var(--text-primary)]">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
+              {isEn ? 'POS Orders, Refunds & Collections' : 'Quản lý Đơn hàng POS, Thu tiền & Hoàn tiền'}
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] mt-1">
+              {isEn ? 'Collect pending orders, process cash/card/bank refunds, void unpaid orders, and resend email receipts.' : 'Thu tiền đơn trả sau, hoàn tiền mặt/thẻ/chuyển khoản, hủy đơn và gửi lại hóa đơn email.'}
+            </p>
+          </div>
+        </div>
+        {posSubNav}
+        <PosTransactionsPanel
+          orders={posOrdersHistory as unknown as PosOrderRow[]}
+          loading={ordersHistoryLoading}
+          onRefresh={() => {
+            void queryClient.invalidateQueries({ queryKey: ['pos-orders-history'] })
+            void queryClient.invalidateQueries({ queryKey: ['pos-inventory'] })
+          }}
+        />
+      </div>
+    )
+  }
+
+  if (activeTabParam === 'shifts') {
+    return (
+      <div className="space-y-6 font-inter max-w-6xl mx-auto pb-16 text-[var(--text-primary)]">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
+            {isEn ? 'POS Cash Drawer & Z-Report' : 'Ca thu ngân & Đối soát Z-Report'}
+          </h1>
+          <p className="text-xs text-[var(--text-muted)] mt-1">
+            {isEn ? 'Open register shifts, track cash pay-in/pay-out, and reconcile Cash, VietQR, VNPay, Card Terminal, and Gift Card sales.' : 'Mở/đóng ca thu ngân, kiểm soát thu chi két và đối soát doanh thu Tiền mặt, VietQR, VNPay, Máy quẹt thẻ, Gift Card.'}
+          </p>
+        </div>
+        {posSubNav}
+        <PosShiftsPanel locationId={selectedLocationId || undefined} />
+      </div>
+    )
+  }
+
+  if (activeTabParam === 'inventory') {
+    return (
+      <div className="space-y-6 font-inter max-w-6xl mx-auto pb-16 text-[var(--text-primary)]">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
+              {isEn ? 'Retail Inventory & Stock Adjustments' : 'Quản lý Tồn kho & Nhập/Kiểm kho'}
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] mt-1">
+              {isEn ? 'Track live stock levels, low-stock alerts, restock shipments, and inventory adjustments.' : 'Theo dõi tồn kho thực tế, cảnh báo sắp hết hàng, nhập kho và điều chỉnh kiểm kê.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsCreatingProduct(true)}
+            className="px-4 py-2 rounded-xl bg-[#5B51D8] hover:bg-[#4F46E5] text-white text-xs font-bold cursor-pointer"
+          >
+            + {isEn ? 'New Product' : 'Thêm sản phẩm mới'}
+          </button>
+        </div>
+        {posSubNav}
+        <PosInventoryPanel
+          onChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: ['pos-inventory'] })
+          }}
+        />
+      </div>
+    )
+  }
+
   if (isCreatingProduct) {
     return (
       <CreateProductView
@@ -1025,6 +1301,18 @@ function PosClientContent() {
   return (
     <div className="space-y-6 font-inter max-w-6xl mx-auto pb-16 text-[var(--text-primary)]">
       {/* ── 1. Top Header Row (Point of sale, Cart, Actions) ── */}
+      {posNotice && (
+        <div
+          role="alert"
+          className="px-4 py-3 rounded-xl border border-[var(--state-danger-border)] bg-[var(--state-danger-bg)] text-[var(--state-danger-text)] text-xs font-semibold flex items-center justify-between gap-2"
+        >
+          <span>{posNotice.text}</span>
+          <button type="button" onClick={() => setPosNotice(null)} className="underline cursor-pointer">
+            {isEn ? 'Dismiss' : 'Đóng'}
+          </button>
+        </div>
+      )}
+      {posSubNav}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
           {isEn ? 'Point of sale' : 'Bán hàng tại quầy (POS)'}
@@ -1096,11 +1384,15 @@ function PosClientContent() {
                   </button>
                 )}
 
-                {receiptData && (
+                {(receiptData || lastCompletedReceipt) && (
                   <button
                     type="button"
                     onClick={() => {
+                      if (!receiptData && lastCompletedReceipt) {
+                        setReceiptData(lastCompletedReceipt)
+                      }
                       setIsActionsMenuOpen(false)
+                      setTimeout(() => window.print(), 250)
                     }}
                     className="w-full px-4 py-2.5 text-left hover:bg-[var(--bg-surface-hover)] flex items-center gap-2 cursor-pointer"
                   >
@@ -1418,19 +1710,30 @@ function PosClientContent() {
         )}
       </div>
 
-      {/* ── STEP 1 GATE: If no customer selected yet, STOP here (do not show subsequent steps) ── */}
-      {(!selectedCustomer || posStep === 'CUSTOMER') && (
-        <div className="p-8 text-center bg-[var(--bg-surface-muted)] border border-dashed border-[var(--border-default)] rounded-2xl">
+      {/* ── STEP 1 GATE: Allow either selected customer OR Walk-in Guest quick retail ── */}
+      {!selectedCustomer && !walkInMode && posStep === 'CUSTOMER' && (
+        <div className="p-8 text-center bg-[var(--bg-surface-muted)] border border-dashed border-[var(--border-default)] rounded-2xl space-y-3">
           <p className="text-xs text-[var(--text-muted)]">
             {isEn
-              ? 'Please select or create a customer above to proceed with adding items and checkout.'
-              : 'Vui lòng chọn hoặc thêm khách hàng ở trên để tiếp tục chọn sản phẩm và thanh toán.'}
+              ? 'Select or create a customer above for memberships/packs, or continue as Walk-in Guest for quick retail sales & barcode scanning.'
+              : 'Chọn hoặc thêm khách hàng ở trên để bán gói tập, hoặc tiếp tục với Khách vãng lai để bán lẻ / quét mã vạch nhanh.'}
           </p>
+          <button
+            type="button"
+            onClick={() => {
+              setWalkInMode(true)
+              setSelectedCategory('PRODUCT')
+              setPosStep('CART_BUILDER')
+            }}
+            className="px-4 py-2 rounded-xl bg-[#5B51D8] hover:bg-[#4F46E5] text-white text-xs font-semibold cursor-pointer"
+          >
+            {isEn ? 'Continue as Walk-in Guest (Retail / Gift Card)' : 'Bán nhanh Khách vãng lai (Bán lẻ / Thẻ quà tặng)'}
+          </button>
         </div>
       )}
 
       {/* ── STEP 2: CART BUILDER (Image Parity) ── */}
-      {selectedCustomer && posStep === 'CART_BUILDER' && (
+      {(selectedCustomer || walkInMode) && posStep === 'CART_BUILDER' && (
         <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] shadow-xs animate-in fade-in overflow-hidden">
           {/* Card Header: 'Cart' */}
           <div className="px-5 py-4 border-b border-[var(--border-subtle)]">
@@ -1560,11 +1863,13 @@ function PosClientContent() {
                           onChange={(e) => setSelectedOfferingId(e.target.value)}
                           className="flex-1 px-3.5 py-2.5 text-xs sm:text-sm rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] focus:outline-none focus:ring-1 focus:ring-[#5B51D8] text-[var(--text-primary)]"
                         >
-                          {offeringsData.map((off) => (
-                            <option key={off.id} value={off.id}>
-                              {off.name} — {formatMoney(off.prices?.[0]?.amount ? Number(off.prices[0].amount) : 2200000, 'VND')}
-                            </option>
-                          ))}
+                          {offeringsData
+                            .filter((off) => ['MEMBERSHIP', 'CREDIT_PACK'].includes(off.type))
+                            .map((off) => (
+                              <option key={off.id} value={off.id}>
+                                {off.name} — {formatMoney(off.prices?.[0]?.amount ? Number(off.prices[0].amount) : 0, 'VND')}
+                              </option>
+                            ))}
                         </select>
                       )}
 
@@ -1887,7 +2192,7 @@ function PosClientContent() {
       )}
 
       {/* ── STEP 3: CHECKOUT / PAYMENT (Image 6 Parity) ── */}
-      {selectedCustomer && posStep === 'CHECKOUT' && (
+      {(selectedCustomer || walkInMode) && posStep === 'CHECKOUT' && (
         <div className="space-y-6 animate-in fade-in">
           {/* Light Blue Cross-Sell Banner (STUVIN Standard) */}
           {hasScheduledSession && (
@@ -2105,6 +2410,12 @@ function PosClientContent() {
                   </div>
                 )}
 
+                {taxAmount > 0 && (
+                  <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                    <span>{isEn ? 'Tax (VAT)' : 'Thuế VAT'}</span>
+                    <span>{formatMoney(taxAmount, 'VND')}</span>
+                  </div>
+                )}
                 <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-sm font-bold text-[var(--text-primary)]">
                   <span>{isEn ? 'Total' : 'Tổng thanh toán'}</span>
                   <span className="text-base text-[var(--text-primary)] font-extrabold">
@@ -2115,7 +2426,7 @@ function PosClientContent() {
             </div>
           </div>
 
-          {/* Payment Card (Image 6 Parity) */}
+          {/* Payment Card */}
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-5 shadow-xs space-y-5">
             <div>
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -2123,12 +2434,16 @@ function PosClientContent() {
               </h3>
             </div>
 
-            {/* 6 Payment Method Chips (Image 6) */}
+            {/* Payment Method Chips: Cash, VietQR, VNPay, Card Terminal, Gift Card, Split, Pay Later */}
             <div className="space-y-3">
               <div className="flex flex-wrap gap-2">
                 {[
                   { key: 'CASH', label: isEn ? 'Cash' : 'Tiền mặt' },
-                  { key: 'OTHER', label: 'VietQR' },
+                  { key: 'OTHER', label: 'VietQR (SePay)' },
+                  { key: 'VNPAY', label: 'VNPay' },
+                  { key: 'CARD_TERMINAL', label: isEn ? 'Card Terminal (EDC/mPOS)' : 'Máy quẹt thẻ (EDC/mPOS)' },
+                  { key: 'GIFT_CARD', label: isEn ? 'Gift Card' : 'Thẻ quà tặng' },
+                  { key: 'SPLIT', label: isEn ? 'Split Payment' : 'Thanh toán hỗn hợp' },
                   { key: 'PAY_LATER', label: isEn ? 'Pay later' : 'Trả sau' },
                 ].map((m) => {
                   const isActive = paymentMethod === m.key
@@ -2149,6 +2464,140 @@ function PosClientContent() {
                   )
                 })}
               </div>
+
+              {/* VNPay Info */}
+              {paymentMethod === 'VNPAY' && (
+                <div className="space-y-2 p-4 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-default)] max-w-md animate-in fade-in">
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">
+                    {isEn ? 'VNPay QR / ATM / Banking Gateway' : 'Cổng thanh toán VNPay (QR / ATM / Thẻ quốc tế)'}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {isEn
+                      ? 'Create the order to generate a signed VNPay 2.1.0 payment link. Order settles automatically upon VNPay IPN confirmation.'
+                      : 'Tạo đơn để xuất link/QR VNPay 2.1.0 chính thức. Đơn hàng tự động hoàn tất và cấp gói ngay khi nhận IPN từ VNPay.'}
+                  </p>
+                </div>
+              )}
+
+              {/* External Card Terminal (EDC / mPOS) Input */}
+              {paymentMethod === 'CARD_TERMINAL' && (
+                <div className="space-y-3 p-4 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-default)] max-w-md animate-in fade-in">
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">
+                    {isEn ? 'External Card Terminal (EDC / mPOS)' : 'Ghi nhận thanh toán máy quẹt thẻ ngoài (EDC / mPOS)'}
+                  </p>
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
+                      {isEn ? 'Approval / Reference Code (Required):' : 'Mã chuẩn chi / Số biên lai (Bắt buộc):'}
+                    </label>
+                    <input
+                      type="text"
+                      value={terminalReference}
+                      onChange={(e) => setTerminalReference(e.target.value)}
+                      placeholder={isEn ? 'e.g. AUTH-884120 / TRACE 00142' : 'VD: AUTH-884120 / TRACE 00142'}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[11px] font-semibold text-[var(--text-secondary)] block mb-1">
+                        {isEn ? 'Terminal Name' : 'Tên máy POS'}
+                      </label>
+                      <input
+                        type="text"
+                        value={terminalName}
+                        onChange={(e) => setTerminalName(e.target.value)}
+                        placeholder="mPOS / VCB EDC"
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-semibold text-[var(--text-secondary)] block mb-1">
+                        {isEn ? 'Card Last 4 Digits' : '4 số cuối thẻ'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={4}
+                        value={cardLast4}
+                        onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        placeholder="4242"
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-[var(--text-primary)]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Split Payment Builder */}
+              {paymentMethod === 'SPLIT' && (
+                <div className="space-y-3 p-4 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-default)] max-w-lg animate-in fade-in text-xs">
+                  <p className="font-semibold text-[var(--text-primary)]">
+                    {isEn ? 'Split Tender (Combine Cash + Card Terminal + Gift Card)' : 'Thanh toán hỗn hợp (Kết hợp Tiền mặt + Quẹt thẻ + Gift Card)'}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">{isEn ? 'Cash Amount (VND)' : 'Tiền mặt (VNĐ)'}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={splitCashAmount}
+                        onChange={(e) => setSplitCashAmount(e.target.value === '' ? '' : Number(e.target.value))}
+                        placeholder="0"
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">{isEn ? 'Card Terminal Amount (VND)' : 'Quẹt thẻ EDC (VNĐ)'}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={splitCardAmount}
+                        onChange={(e) => setSplitCardAmount(e.target.value === '' ? '' : Number(e.target.value))}
+                        placeholder="0"
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    {typeof splitCardAmount === 'number' && splitCardAmount > 0 && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] text-[var(--text-secondary)] mb-1">{isEn ? 'Card Terminal Approval Ref (Required)' : 'Mã chuẩn chi máy quẹt thẻ (Bắt buộc)'}</label>
+                        <input
+                          type="text"
+                          value={splitCardRef}
+                          onChange={(e) => setSplitCardRef(e.target.value)}
+                          placeholder="AUTH-123456"
+                          className="w-full px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">{isEn ? 'Gift Card Amount (VND)' : 'Thẻ quà tặng (VNĐ)'}</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={splitGiftAmount}
+                        onChange={(e) => setSplitGiftAmount(e.target.value === '' ? '' : Number(e.target.value))}
+                        placeholder="0"
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">{isEn ? 'Gift Card Code' : 'Mã thẻ quà tặng'}</label>
+                      <input
+                        type="text"
+                        value={splitGiftCode}
+                        onChange={(e) => setSplitGiftCode(e.target.value)}
+                        placeholder="GC-..."
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono uppercase"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-[var(--border-default)] font-semibold">
+                    <span>{isEn ? 'Split Total vs Order Total:' : 'Tổng đã chia / Tổng đơn:'}</span>
+                    <span>
+                      {formatMoney((Number(splitCashAmount) || 0) + (Number(splitCardAmount) || 0) + (Number(splitGiftAmount) || 0), 'VND')} / {formatMoney(finalTotal, 'VND')}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Contextual Payment Form Inputs */}
               {paymentMethod === 'CASH' && (

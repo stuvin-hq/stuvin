@@ -46,3 +46,4 @@ export type {
   ClaimOptions,
   FailureOptions,
 } from './outbox'
+export { seedPlatformRbac } from './seed-platform-rbac'

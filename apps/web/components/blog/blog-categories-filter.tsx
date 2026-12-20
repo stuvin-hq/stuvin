@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useLocale } from 'next-intl'
-import { localizeCategoryName } from '@/lib/blog-localization'
+import { isPublicBlogCategory, localizeCategoryName } from '@/lib/blog-localization'
 
 interface Category {
   id: string
@@ -35,7 +35,10 @@ export function BlogCategoriesFilter({
   }
 
   const cleanCategories = [...categories].filter(
-    (c) => !c.name.includes('178893') && !c.name.includes('New Category')
+    (c) =>
+      isPublicBlogCategory(c.slug) &&
+      !c.name.includes('178893') &&
+      !c.name.includes('New Category')
   )
 
   return (

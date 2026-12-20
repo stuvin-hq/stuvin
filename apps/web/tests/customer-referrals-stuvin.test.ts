@@ -110,8 +110,8 @@ describe('STUVIN Customer Referrals — STUVIN Parity & Zero Loyalty Points Cert
       expect(content).toContain('I just joined this new studio!')
       expect(content).toContain('you get 100.000 ₫ in credits!')
       expect(content).toContain("I've been meaning to get back into a routine")
-      expect(content).toContain('See you there! 🔥🔥🔥')
-      expect(content).toContain('Agreed! 👌')
+      expect(content).toContain('See you there!')
+      expect(content).toContain('Agreed!')
 
       // The 4 STUVIN key features
       expect(content).toContain('Your Existing Members with Customer Referrals!')

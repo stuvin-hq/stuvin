@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import { useLocale } from 'next-intl'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient, type CreateClassScheduleInput } from '@stuvin/api-client'
@@ -43,11 +43,15 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [teacherId, setTeacherId] = useState('')
-  const [roomName, setRoomName] = useState(isEn ? 'Group Reformer Studio 01' : 'Phòng Group Reformer 01')
+  const [locationId, setLocationId] = useState('')
+  const [roomId, setRoomId] = useState('')
   const [maxCapacity, setMaxCapacity] = useState('12')
   const [enrollmentFeeAmount, setEnrollmentFeeAmount] = useState('350000')
   const [description, setDescription] = useState('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const formatLocalDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
   // Recurrence Mode: 'SINGLE' | 'RECURRING'
   const [scheduleType, setScheduleType] = useState<'SINGLE' | 'RECURRING'>('RECURRING')
@@ -57,13 +61,13 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
     const d = new Date()
     d.setDate(d.getDate() + 1)
     d.setHours(18, 0, 0, 0)
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T18:00`
+    return `${formatLocalDate(d)}T18:00`
   })
   const [singleEndAt, setSingleEndAt] = useState(() => {
     const d = new Date()
     d.setDate(d.getDate() + 1)
     d.setHours(19, 0, 0, 0)
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T19:00`
+    return `${formatLocalDate(d)}T19:00`
   })
 
   // Recurring mode state
@@ -71,12 +75,12 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
   const [startDate, setStartDate] = useState(() => {
     const d = new Date()
     d.setDate(d.getDate() + 1)
-    return d.toISOString().slice(0, 10)
+    return formatLocalDate(d)
   })
   const [endDate, setEndDate] = useState(() => {
     const d = new Date()
     d.setDate(d.getDate() + 30)
-    return d.toISOString().slice(0, 10)
+    return formatLocalDate(d)
   })
 
   // Uniform time
@@ -98,6 +102,32 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
     enabled: isOpen,
   })
   const activeTeachers = teachersRes?.data ?? []
+
+  // Fetch real studio locations & rooms from PostgreSQL
+  const { data: locationsRes } = useQuery<{
+    data: Array<{ id: string; name: string; rooms: Array<{ id: string; name: string }> }>
+  }>({
+    queryKey: ['locations', 'with-rooms'],
+    queryFn: async () => {
+      const res = await fetch('/api/locations')
+      if (!res.ok) return { data: [] }
+      return res.json()
+    },
+    enabled: isOpen,
+  })
+  const locations = locationsRes?.data ?? []
+  const selectedLocation = locations.find((loc) => loc.id === locationId) || null
+  const availableRooms = selectedLocation ? selectedLocation.rooms : locations.flatMap((loc) => loc.rooms.map((r) => ({ ...r, locationId: loc.id, locationName: loc.name })))
+
+  // Close on Escape key
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
 
   // Toggle Day
   const handleToggleDay = (day: number) => {
@@ -204,6 +234,8 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
         teacherId,
         startAt: new Date(singleStartAt).toISOString(),
         endAt: new Date(singleEndAt).toISOString(),
+        locationId: locationId || undefined,
+        roomId: roomId || undefined,
         maxCapacity: maxCapacity ? parseInt(maxCapacity, 10) : undefined,
         enrollmentFeeAmount: enrollmentFeeAmount ? enrollmentFeeAmount.trim() : undefined,
         description: description.trim() || undefined,
@@ -248,6 +280,8 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
         teacherId,
         startAt: startIso,
         endAt: endIso,
+        locationId: locationId || undefined,
+        roomId: roomId || undefined,
         recurringRule,
         maxCapacity: maxCapacity ? parseInt(maxCapacity, 10) : undefined,
         enrollmentFeeAmount: enrollmentFeeAmount ? enrollmentFeeAmount.trim() : undefined,
@@ -258,8 +292,19 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div
+      className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEn ? 'Set Up Class & Recurrence Schedule' : 'Thiết lập lớp học & Lịch định kỳ'}
+        className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Modal Header */}
         <div className="p-5 border-b border-[var(--border-default)] flex items-center justify-between">
           <div>
@@ -324,20 +369,55 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-semibold block mb-1">{isEn ? 'Studio Location' : 'Cơ sở Studio'}</label>
+                <select
+                  value={locationId}
+                  onChange={(e) => {
+                    setLocationId(e.target.value)
+                    setRoomId('')
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                >
+                  <option value="">{isEn ? '-- Select location (optional) --' : '-- Chọn cơ sở (tùy chọn) --'}</option>
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label className="font-semibold block mb-1">{isEn ? 'Studio Room' : 'Phòng học'}</label>
-                <input
-                  type="text"
-                  value={roomName}
-                  onChange={(e) => setRoomName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]"
-                />
+                <select
+                  value={roomId}
+                  onChange={(e) => {
+                    const nextRoomId = e.target.value
+                    setRoomId(nextRoomId)
+                    if (!locationId && nextRoomId) {
+                      const parentLoc = locations.find((loc) => loc.rooms.some((r) => r.id === nextRoomId))
+                      if (parentLoc) setLocationId(parentLoc.id)
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                >
+                  <option value="">{isEn ? '-- Select room (optional) --' : '-- Chọn phòng tập (tùy chọn) --'}</option>
+                  {availableRooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="font-semibold block mb-1">{isEn ? 'Max Capacity (Students)' : 'Sức chứa tối đa (Học viên)'}</label>
                 <input
                   type="number"
+                  min={1}
                   value={maxCapacity}
                   onChange={(e) => setMaxCapacity(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]"
@@ -347,6 +427,7 @@ export function CreateClassModal({ isOpen, onClose }: CreateClassModalProps) {
                 <label className="font-semibold block mb-1">{isEn ? 'Fee / Session (VND)' : 'Học phí / Buổi (VND)'}</label>
                 <input
                   type="number"
+                  min={0}
                   value={enrollmentFeeAmount}
                   onChange={(e) => setEnrollmentFeeAmount(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] font-bold text-[var(--brand-primary)]"

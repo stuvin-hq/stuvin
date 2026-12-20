@@ -1,16 +1,16 @@
 /**
  * apps/web/app/api/messaging-config/email-status/route.ts
  *
- * Reports transactional email configuration readiness without claiming live delivery.
- * Keys are NEVER returned — only configured/not-configured status.
+ * Reports transactional email configuration readiness across Resend, Brevo, and SMTP
+ * for both STUVIN Cloud and self-hosted STUVIN Community without leaking secrets.
  */
 
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { auth, requirePermission } from "@stuvin/auth";
+import { auth, isCommunityEdition, requirePermission } from "@stuvin/auth";
 import { requireTenant } from "@/lib/tenant";
 import { handleApiError } from "@/lib/api-response";
-import { emailPayloadKeys } from "@stuvin/notification";
+import { resolveEmailProviderReadiness } from "@/lib/email-delivery-service";
 
 export async function GET(): Promise<Response> {
   try {
@@ -26,24 +26,17 @@ export async function GET(): Promise<Response> {
       "org.settings.read",
     );
 
-    let keyReady = false;
-    try {
-      emailPayloadKeys();
-      keyReady = true;
-    } catch {
-      /* Report configuration readiness without returning secrets. */
-    }
-    const from = process.env.EMAIL_FROM?.trim() || null;
-    const configured = Boolean(
-      keyReady &&
-      from &&
-      process.env.RESEND_API_KEY?.trim() &&
-      (process.env.EMAIL_PROVIDER ?? "resend").toLowerCase() === "resend",
-    );
+    const readiness = resolveEmailProviderReadiness(process.env);
     return NextResponse.json(
       {
-        resend: { configured, from: configured ? from : null },
-        brevo: { configured: false, from: null, available: false },
+        edition: isCommunityEdition() ? "community" : "cloud",
+        configuredProvider: readiness.configuredProvider,
+        activeProvider: readiness.activeProvider,
+        payloadEncryptionReady: readiness.payloadEncryptionReady,
+        webhookSecretConfigured: readiness.webhookSecretConfigured,
+        resend: readiness.resend,
+        brevo: readiness.brevo,
+        smtp: readiness.smtp,
         deliveryVerified: false,
       },
       { headers: { "Cache-Control": "private, no-store" } },

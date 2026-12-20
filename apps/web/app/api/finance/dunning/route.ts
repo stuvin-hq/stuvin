@@ -5,6 +5,7 @@ import { auth, requirePermission } from '@stuvin/auth'
 import { withTenantContext, type Prisma } from '@stuvin/db'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
+import { retryInvoiceCollection } from '@/lib/invoice-retry-collection'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,13 +19,14 @@ async function authorize(permission: 'finance.read' | 'finance.write') {
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) return null
   await requirePermission(session.user.id, tenant.organizationId, permission)
-  return tenant.organizationId
+  return { organizationId: tenant.organizationId, userId: session.user.id }
 }
 
 export async function GET(req: NextRequest): Promise<Response> {
   try {
-    const organizationId = await authorize('finance.read')
-    if (!organizationId) return Response.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 })
+    const authCtx = await authorize('finance.read')
+    if (!authCtx) return Response.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 })
+    const { organizationId } = authCtx
 
     const status = req.nextUrl.searchParams.get('status') || 'ALL'
     if (!['ALL', 'FAILED', 'OVERDUE', 'PENDING'].includes(status)) {
@@ -99,8 +101,9 @@ export async function GET(req: NextRequest): Promise<Response> {
 
 export async function POST(req: NextRequest): Promise<Response> {
   try {
-    const organizationId = await authorize('finance.write')
-    if (!organizationId) return Response.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 })
+    const authCtx = await authorize('finance.write')
+    if (!authCtx) return Response.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 })
+    const { organizationId, userId } = authCtx
     const body: unknown = await req.clone().json().catch(() => null)
     if (body && typeof body === 'object' && 'action' in body && body.action === 'SEND_REMINDER') return (await import('@/lib/invoice-reminder-api')).createInvoiceReminderRoute()(req)
     const parsed = actionSchema.parse(body)
@@ -116,12 +119,25 @@ export async function POST(req: NextRequest): Promise<Response> {
         code: 'PAYMENT_CONFIRMATION_REQUIRED',
       }, { status: 409 })
     }
+
+    const result = await retryInvoiceCollection({
+      organizationId,
+      invoiceId: invoice.id,
+      actorUserId: userId,
+    })
+
+    if (result.outcome === 'NO_PROVIDER_CONFIGURED') {
+      return Response.json(
+        { error: result.message, code: result.errorCode },
+        { status: 422 },
+      )
+    }
+
     return Response.json({
-      error: parsed.action === 'RETRY_PAYMENT'
-        ? 'No verified payment retry provider is configured for this action.'
-        : 'No verified reminder delivery was performed.',
-      code: 'ACTION_NOT_AVAILABLE',
-    }, { status: 501 })
+      success: result.outcome === 'PAID_OFF_SESSION' || result.outcome === 'VIETQR_REISSUED',
+      data: result,
+      message: result.message,
+    })
   } catch (err) {
     return handleApiError(err)
   }

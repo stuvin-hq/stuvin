@@ -121,6 +121,18 @@ export default function CustomerClassesPage() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!bookingTarget && !cancelingBooking) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setBookingTarget(null);
+        setCancelingBooking(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [bookingTarget, cancelingBooking]);
+
   // 0. Fetch customer's enrolled studios
   const {
     data: studiosData,
@@ -133,7 +145,12 @@ export default function CustomerClassesPage() {
     enabled: Boolean(actorId),
     queryFn: async ({ signal }) => {
       const res = await fetch("/api/customer/studios", { signal });
-      if (!res.ok) throw new Error("Không thể tải studio. Vui lòng thử lại.");
+      if (!res.ok)
+        throw new Error(
+          locale === "vi"
+            ? "Không thể tải studio. Vui lòng thử lại."
+            : "Unable to load studios. Please try again.",
+        );
       return res.json();
     },
     staleTime: 0,
@@ -569,7 +586,7 @@ export default function CustomerClassesPage() {
               }}
               className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-lg px-2.5 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)]"
             >
-              <option value="all">Tất cả studios</option>
+              <option value="all">{locale === "vi" ? "Tất cả studios" : "All studios"}</option>
               {studios.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -766,7 +783,11 @@ export default function CustomerClassesPage() {
                             : "bg-[var(--bg-surface-muted)] text-[var(--text-muted)]"
                         }`}
                       >
-                        {customerBookingStatusLabel(cls.displayStatus, locale)}
+                        {cls.displayStatus === "ACTIVE" || cls.displayStatus === "CONFIRMED"
+                          ? locale === "vi"
+                            ? "Đã diễn ra"
+                            : "Completed"
+                          : customerBookingStatusLabel(cls.displayStatus, locale)}
                       </span>
                     </div>
                   ))}
@@ -985,7 +1006,8 @@ export default function CustomerClassesPage() {
                           )}
                           {cls.studio?.name && (
                             <span className="text-[10px] text-[var(--text-muted)] font-medium">
-                              &bull; {cls.studio.name}
+                              {(isPrivateClass || (cls.discipline && cls.discipline !== "general")) ? "• " : ""}
+                              {cls.studio.name}
                             </span>
                           )}
                         </div>
@@ -1204,7 +1226,7 @@ export default function CustomerClassesPage() {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={t("cancelModalTitle")}
+            aria-label={t("bookModalTitle")}
             className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150"
           >
             <div className="flex items-start gap-3.5">
@@ -1276,7 +1298,7 @@ export default function CustomerClassesPage() {
 
               <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between font-medium">
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  Chi phí:
+                  {locale === "vi" ? "Chi phí:" : "Price:"}
                 </span>
                 <span className="font-bold text-[var(--brand-primary)] font-manrope">
                   {formatPrice(bookingTarget)}

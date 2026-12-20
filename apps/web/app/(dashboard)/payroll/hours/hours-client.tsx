@@ -121,6 +121,31 @@ function HoursContent() {
   })
 
   // Delete Staff Hour
+  const updateStatusMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: 'APPROVED' | 'REJECTED' }) => {
+      const res = await fetch('/api/payroll/hours', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, status }),
+      })
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}))
+        throw new Error(json.error || (isEn ? 'Status update failed' : 'Không thể cập nhật trạng thái'))
+      }
+      return res.json()
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['payroll-hours'] })
+      setToastMessage({
+        type: 'success',
+        message: isEn ? 'Shift status updated!' : 'Đã cập nhật trạng thái giờ làm!',
+      })
+    },
+    onError: (err: Error) => {
+      setToastMessage({ type: 'error', message: err.message })
+    },
+  })
+
   const deleteHourMutation = useMutation({
     mutationFn: async (id: string) => {
       const res = await fetch(`/api/payroll/hours?id=${id}`, {
@@ -326,19 +351,41 @@ function HoursContent() {
                       </span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <button
-                        id={`btn-delete-hour-${hr.id}`}
-                        type="button"
-                        onClick={() => {
-                          if (confirm(isEn ? 'Delete this hour record?' : 'Xác nhận xóa bản ghi giờ làm này?')) {
-                            deleteHourMutation.mutate(hr.id)
-                          }
-                        }}
-                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                        title={isEn ? 'Delete' : 'Xóa'}
-                      >
-                        <Trash size={15} />
-                      </button>
+                      <div className="inline-flex items-center gap-1.5 justify-end">
+                        {hr.status === 'PENDING' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={updateStatusMutation.isPending}
+                              onClick={() => updateStatusMutation.mutate({ id: hr.id, status: 'APPROVED' })}
+                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              {isEn ? 'Approve' : 'Duyệt'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={updateStatusMutation.isPending}
+                              onClick={() => updateStatusMutation.mutate({ id: hr.id, status: 'REJECTED' })}
+                              className="px-2 py-1 rounded-lg border border-rose-500/40 text-rose-600 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              {isEn ? 'Reject' : 'Từ chối'}
+                            </button>
+                          </>
+                        )}
+                        <button
+                          id={`btn-delete-hour-${hr.id}`}
+                          type="button"
+                          onClick={() => {
+                            if (confirm(isEn ? 'Delete this hour record?' : 'Xác nhận xóa bản ghi giờ làm này?')) {
+                              deleteHourMutation.mutate(hr.id)
+                            }
+                          }}
+                          className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                          title={isEn ? 'Delete' : 'Xóa'}
+                        >
+                          <Trash size={15} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

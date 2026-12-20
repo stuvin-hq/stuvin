@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { useLocale } from 'next-intl'
 import { useQuery } from '@tanstack/react-query'
 import { MagnifyingGlass } from '@phosphor-icons/react'
@@ -14,6 +16,8 @@ interface StaffCustomer {
   passName: string | null
   passStatus: string | null
   remainingCredits: number | null
+  unpaidInvoicesCount?: number
+  unsignedWaiversCount?: number
 }
 
 interface CustomerResult {
@@ -26,9 +30,19 @@ interface CustomerResult {
 export default function StaffCustomersPage() {
   const locale = useLocale()
   const isVi = locale !== 'en'
-  const [query, setQuery] = useState('')
-  const [search, setSearch] = useState('')
+  const searchParams = useSearchParams()
+  const initialQ = searchParams.get('q') ?? ''
+  const [query, setQuery] = useState(initialQ)
+  const [search, setSearch] = useState(initialQ)
   const [page, setPage] = useState(1)
+
+  useEffect(() => {
+    const paramQ = searchParams.get('q') ?? ''
+    if (paramQ) {
+      setQuery(paramQ)
+      setSearch(paramQ)
+    }
+  }, [searchParams])
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query.trim()), 300)
@@ -86,6 +100,7 @@ export default function StaffCustomersPage() {
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">{isVi ? 'Gói tập còn hiệu lực' : 'Active pass'}</th>
                   <th className="py-3 px-4 text-center">{isVi ? 'Trạng thái gói' : 'Pass status'}</th>
+                  <th className="py-3 px-4 text-right">{isVi ? 'Thao tác quầy' : 'Front desk'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-slate-200">
@@ -96,6 +111,16 @@ export default function StaffCustomersPage() {
                         {customer.fullName.charAt(0)}
                       </span>
                       {customer.fullName}
+                      {customer.unpaidInvoicesCount ? (
+                        <span className="ml-2 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">
+                          {isVi ? `${customer.unpaidInvoicesCount} HĐ nợ` : `${customer.unpaidInvoicesCount} unpaid`}
+                        </span>
+                      ) : null}
+                      {customer.unsignedWaiversCount ? (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+                          {isVi ? 'Chưa ký miễn trừ' : 'Waiver pending'}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-slate-300">{customer.phone ?? '—'}</td>
                     <td className="py-3.5 px-4 text-slate-400">{customer.email ?? '—'}</td>
@@ -104,6 +129,20 @@ export default function StaffCustomersPage() {
                       {customer.remainingCredits !== null ? (isVi ? ` · Còn ${customer.remainingCredits} lượt` : ` · ${customer.remainingCredits} left`) : ''}
                     </td>
                     <td className="py-3.5 px-4 text-center">{customer.passStatus ?? '—'}</td>
+                    <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
+                      <Link
+                        href={`/customers/${customer.id}`}
+                        className="inline-block px-2.5 py-1 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-200 font-semibold"
+                      >
+                        {isVi ? 'Hồ sơ' : 'Profile'}
+                      </Link>
+                      <Link
+                        href={`/pos?customerId=${encodeURIComponent(customer.id)}`}
+                        className="inline-block px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-semibold"
+                      >
+                        {isVi ? 'Mở POS' : 'Open POS'}
+                      </Link>
+                    </td>
                   </tr>
                 ))}
               </tbody>

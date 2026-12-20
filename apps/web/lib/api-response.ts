@@ -78,6 +78,37 @@ export function handleApiError(err: unknown): Response {
     return Response.json({ error: err.message, code: 'PAYMENT_AMOUNT_MISMATCH' }, { status: 409 })
   }
 
+  if (err instanceof Error && err.name === 'AppInactiveError') {
+    return Response.json(
+      {
+        error: err.message,
+        code: 'APP_INACTIVE',
+        appId: 'appId' in err ? (err as { appId: string }).appId : undefined,
+      },
+      { status: 403 },
+    )
+  }
+
+  if (err instanceof Error && err.name === 'AppPlanRequiredError') {
+    return Response.json(
+      {
+        error: err.message,
+        code: 'APP_PLAN_REQUIRED',
+        appId: 'appId' in err ? (err as { appId: string }).appId : undefined,
+        requiredPlan: 'requiredPlan' in err ? (err as { requiredPlan: string }).requiredPlan : undefined,
+        currentPlan: 'currentPlan' in err ? (err as { currentPlan: string }).currentPlan : undefined,
+      },
+      { status: 402 },
+    )
+  }
+
+  if (err instanceof Error && err.name === 'UnsafeOutboundUrlError') {
+    return Response.json(
+      { error: err.message, code: 'UNSAFE_OUTBOUND_URL' },
+      { status: 400 },
+    )
+  }
+
   if (err instanceof ForbiddenError) {
     return Response.json(
       { error: 'Forbidden', code: 'FORBIDDEN' },

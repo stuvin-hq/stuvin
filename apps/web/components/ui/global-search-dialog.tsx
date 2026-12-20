@@ -47,10 +47,13 @@ export function GlobalSearchDialog() {
   const [isLoading, setIsLoading] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState(0)
 
-  // Listen for Cmd+K / Ctrl+K shortcut and custom event
+  // Listen for Cmd+K / Ctrl+K shortcut on mobile (desktop uses Topbar inline search) and explicit open event
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+          return
+        }
         e.preventDefault()
         setIsOpen((prev) => !prev)
       }
@@ -58,7 +61,12 @@ export function GlobalSearchDialog() {
         setIsOpen(false)
       }
     }
-    const handleOpenEvent = () => setIsOpen(true)
+    const handleOpenEvent = () => {
+      if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+        return
+      }
+      setIsOpen(true)
+    }
 
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('open-global-search', handleOpenEvent)
@@ -119,8 +127,14 @@ export function GlobalSearchDialog() {
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/50 backdrop-blur-xs p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/50 backdrop-blur-xs p-4"
+      onClick={() => setIsOpen(false)}
+    >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isVi ? 'Tìm kiếm nhanh STUVIN' : 'STUVIN Global Search'}
         className="w-full max-w-2xl bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden flex flex-col max-h-[80vh]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -149,9 +163,13 @@ export function GlobalSearchDialog() {
               <X size={16} />
             </button>
           )}
-          <kbd className="px-2 py-0.5 text-xs font-semibold text-zinc-500 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-md">
+          <button
+            type="button"
+            onClick={() => setIsOpen(false)}
+            className="px-2 py-0.5 text-xs font-semibold text-zinc-500 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-md cursor-pointer hover:bg-zinc-200 dark:hover:bg-zinc-700"
+          >
             ESC
-          </kbd>
+          </button>
         </div>
 
         {/* Results List */}

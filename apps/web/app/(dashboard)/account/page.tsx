@@ -157,6 +157,17 @@ export default function UserAccountPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  // Scroll to security section when arriving via /account?tab=security
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('tab') === 'security') {
+      setTimeout(() => {
+        document.getElementById('account-security-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 150)
+    }
+  }, [])
+
   // 1. Fetch Profile Data
   const { data: profileData } = useQuery({
     queryKey: ['user-profile'],
@@ -1409,6 +1420,7 @@ export default function UserAccountPage() {
       {/* BOTTOM: Two-step Verification setup Card */}
       {/* ============================================================ */}
       <div
+        id="account-security-section"
         style={{
           marginTop: '24px',
           backgroundColor: 'var(--color-surface, #FFFFFF)',
@@ -1545,9 +1557,52 @@ export default function UserAccountPage() {
 
             <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-secondary, #64748B)', lineHeight: 1.5 }}>
               {isEn
-                ? 'Scan the code or enter the Secret Key into Google Authenticator or Authy to activate 2FA.'
-                : 'Quét mã hoặc nhập Secret Key vào ứng dụng Google Authenticator hoặc Authy để kích hoạt 2FA.'}
+                ? 'Open your authenticator app (Google Authenticator, 1Password, Authy) using the link below or enter the Secret Key manually, then save your recovery backup codes.'
+                : 'Mở ứng dụng xác thực (Google Authenticator, 1Password, Authy) bằng liên kết bên dưới hoặc nhập Secret Key thủ công, sau đó lưu lại các mã khôi phục dự phòng.'}
             </p>
+
+            {/* Direct Authenticator URI Link */}
+            {twoFactorSetupData.otpauthUrl && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                <a
+                  href={twoFactorSetupData.otpauthUrl}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--brand-surface, #EEF2FF)',
+                    color: 'var(--brand-text, #4F46E5)',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                  }}
+                >
+                  <Key size={14} weight="bold" />
+                  <span>{isEn ? 'Open in Authenticator App' : 'Mở trong ứng dụng Authenticator'}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(twoFactorSetupData.otpauthUrl)
+                    showToast(isEn ? 'Copied otpauth URI!' : 'Đã sao chép đường dẫn otpauth!')
+                  }}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: 'var(--color-surface)',
+                    color: 'var(--color-text-secondary)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {isEn ? 'Copy URI' : 'Sao chép URI'}
+                </button>
+              </div>
+            )}
 
             {/* Secret Key Display */}
             <div
@@ -1559,13 +1614,14 @@ export default function UserAccountPage() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: '8px',
               }}
             >
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <span style={{ display: 'block', fontSize: '11px', color: '#94A3B8', textTransform: 'uppercase', fontWeight: 600 }}>
                   Secret Key
                 </span>
-                <span style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.05em', color: '#0F172A' }}>
+                <span style={{ fontSize: '14px', fontWeight: 700, letterSpacing: '0.05em', color: 'var(--color-text-primary)', wordBreak: 'break-all', fontFamily: 'monospace' }}>
                   {twoFactorSetupData.secret}
                 </span>
               </div>
@@ -1586,12 +1642,99 @@ export default function UserAccountPage() {
                   backgroundColor: 'var(--color-surface, #FFFFFF)',
                   fontSize: '12px',
                   cursor: 'pointer',
+                  flexShrink: 0,
                 }}
               >
                 {copiedSecret ? <Check size={13} color="#16A34A" /> : <Copy size={13} />}
                 <span>{copiedSecret ? (isEn ? 'Copied' : 'Đã chép') : (isEn ? 'Copy' : 'Sao chép')}</span>
               </button>
             </div>
+
+            {/* Backup Recovery Codes */}
+            {Array.isArray(twoFactorSetupData.backupCodes) && twoFactorSetupData.backupCodes.length > 0 && (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  backgroundColor: 'var(--color-surface-raised, #F8FAFC)',
+                  border: '1px solid var(--color-border, #E2E8F0)',
+                  borderRadius: '8px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                    {isEn ? 'Recovery Backup Codes (Save securely)' : 'Mã khôi phục dự phòng (Lưu giữ an toàn)'}
+                  </span>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(twoFactorSetupData.backupCodes.join('\n'))
+                        showToast(isEn ? 'Backup codes copied!' : 'Đã sao chép danh sách mã dự phòng!')
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-surface)',
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {isEn ? 'Copy all' : 'Sao chép tất cả'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const content = `STUVIN 2FA Backup Recovery Codes\nGenerated: ${new Date().toISOString()}\n\n${twoFactorSetupData.backupCodes.join('\n')}\n`
+                        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+                        const url = window.URL.createObjectURL(blob)
+                        const a = document.createElement('a')
+                        a.href = url
+                        a.download = 'stuvin-2fa-backup-codes.txt'
+                        document.body.appendChild(a)
+                        a.click()
+                        window.URL.revokeObjectURL(url)
+                        document.body.removeChild(a)
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-surface)',
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {isEn ? 'Download .txt' : 'Tải xuống .txt'}
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '6px' }}>
+                  {twoFactorSetupData.backupCodes.map((code) => (
+                    <code
+                      key={code}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '6px',
+                        backgroundColor: 'var(--color-surface)',
+                        border: '1px solid var(--color-border)',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        textAlign: 'center',
+                        letterSpacing: '0.06em',
+                      }}
+                    >
+                      {code}
+                    </code>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Verification Code Input */}
             <div>

@@ -12,8 +12,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     title: isVi
-      ? 'Chính Sách Bảo Mật & Báo Cáo Lỗ Hổng | STUVIN'
-      : 'Security Policy & Vulnerability Disclosure | STUVIN',
+      ? 'Chính Sách Bảo Mật & Báo Cáo Lỗ Hổng'
+      : 'Security Policy & Vulnerability Disclosure',
     description: isVi
       ? 'Chính sách bảo mật, kiến trúc PostgreSQL FORCE RLS và quy trình báo cáo lỗ hổng có trách nhiệm của STUVIN qua security@stuvin.com.'
       : 'STUVIN security architecture, PostgreSQL FORCE RLS isolation, and responsible vulnerability disclosure policy via security@stuvin.com.',

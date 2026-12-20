@@ -341,9 +341,11 @@ export function createMarketingCampaignService(organizationId: string): Marketin
   return new MarketingCampaignService(db)
 }
 
+import { OmnichannelMarketingDeliveryProvider } from './omnichannel-marketing-delivery'
+
 export function createCampaignExecutionService(organizationId: string): CampaignExecutionService {
   const db = createTenantDb(organizationId)
-  return new CampaignExecutionService(db)
+  return new CampaignExecutionService(db, new OmnichannelMarketingDeliveryProvider())
 }
 
 export function createMarketingSuppressionService(organizationId: string): MarketingSuppressionService {
@@ -367,7 +369,7 @@ export function createAutomationTriggerService(organizationId: string): Automati
 
 export function createAutomationExecutionService(organizationId: string): AutomationExecutionService {
   const db = createTenantDb(organizationId)
-  return new AutomationExecutionService(db)
+  return new AutomationExecutionService(db, new OmnichannelMarketingDeliveryProvider())
 }
 
 // ----------------------------------------------------------------

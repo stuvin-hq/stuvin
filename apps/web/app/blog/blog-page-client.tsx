@@ -1,10 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { useLocale } from 'next-intl'
 import { Plus, SpinnerGap } from '@phosphor-icons/react'
 import { BlogCard, type BlogCardPost } from '@/components/blog/blog-card'
-import { localizeCategoryName } from '@/lib/blog-localization'
+import { isPublicBlogCategory, localizeCategoryName } from '@/lib/blog-localization'
 
 interface Category {
   id: string
@@ -33,27 +34,42 @@ export function BlogPageClient({
   initialCategorySlug = null,
   initialSearchQuery = '',
 }: BlogPageClientProps) {
+  const router = useRouter()
   const locale = useLocale()
   const isVi = locale === 'vi'
 
   const [posts, setPosts] = useState<BlogCardPost[]>(initialPosts)
   const [selectedCategory, setSelectedCategory] = useState<string | null>(initialCategorySlug)
+  const [activeSearchQuery, setActiveSearchQuery] = useState<string>(initialSearchQuery)
   const [page, setPage] = useState<number>(initialPagination.page || 1)
   const [hasMore, setHasMore] = useState<boolean>(initialPagination.hasMore)
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false)
   const [isFiltering, setIsFiltering] = useState<boolean>(false)
 
+  useEffect(() => {
+    setPosts(initialPosts)
+    setSelectedCategory(initialCategorySlug)
+    setActiveSearchQuery(initialSearchQuery)
+    setPage(initialPagination.page || 1)
+    setHasMore(initialPagination.hasMore)
+  }, [initialPosts, initialCategorySlug, initialSearchQuery, initialPagination.page, initialPagination.hasMore])
+
   // Handle Category Filter Selection (in-place)
-  const handleSelectCategory = async (slug: string | null) => {
+  const handleSelectCategory = async (slug: string | null, clearSearch = false) => {
+    const nextSearch = clearSearch ? '' : activeSearchQuery
     setSelectedCategory(slug)
+    if (clearSearch) {
+      setActiveSearchQuery('')
+    }
     setIsFiltering(true)
 
     try {
       const params = new URLSearchParams()
       if (slug) params.set('category', slug)
-      if (initialSearchQuery) params.set('search', initialSearchQuery)
+      if (nextSearch) params.set('search', nextSearch)
       params.set('page', '1')
       params.set('limit', '9')
+      params.set('locale', locale)
 
       const res = await fetch(`/api/blog/posts?${params.toString()}`)
       if (!res.ok) throw new Error('Failed to fetch posts')
@@ -63,11 +79,16 @@ export function BlogPageClient({
       setPage(1)
       setHasMore(data.pagination?.hasMore ?? false)
 
-      // Update URL silently without reload
-      const newUrl = slug
-        ? `/blog?category=${slug}${initialSearchQuery ? `&q=${initialSearchQuery}` : ''}`
-        : `/blog${initialSearchQuery ? `?q=${initialSearchQuery}` : ''}`
-      window.history.replaceState(null, '', newUrl)
+      const urlParams = new URLSearchParams()
+      if (slug) urlParams.set('category', slug)
+      if (nextSearch) urlParams.set('q', nextSearch)
+      const qs = urlParams.toString()
+      const newUrl = qs ? `/blog?${qs}` : '/blog'
+      if (clearSearch) {
+        router.replace(newUrl)
+      } else {
+        window.history.replaceState(null, '', newUrl)
+      }
     } catch (err) {
       console.error('Error filtering category:', err)
     } finally {
@@ -85,9 +106,10 @@ export function BlogPageClient({
     try {
       const params = new URLSearchParams()
       if (selectedCategory) params.set('category', selectedCategory)
-      if (initialSearchQuery) params.set('search', initialSearchQuery)
+      if (activeSearchQuery) params.set('search', activeSearchQuery)
       params.set('page', String(nextPage))
       params.set('limit', '9')
+      params.set('locale', locale)
 
       const res = await fetch(`/api/blog/posts?${params.toString()}`)
       if (!res.ok) throw new Error('Failed to load more posts')
@@ -110,9 +132,13 @@ export function BlogPageClient({
     }
   }
 
-  // Filter and sort categories
-  const cleanCategories = [...categories]
-    .filter((c) => !c.name.includes('178893') && !c.name.includes('New Category'))
+  // Filter and sort public blog categories (excluding Customer Stories & test fixtures)
+  const cleanCategories = [...categories].filter(
+    (c) =>
+      isPublicBlogCategory(c.slug) &&
+      !c.name.includes('178893') &&
+      !c.name.includes('New Category')
+  )
 
   return (
     <section className="pt-6 sm:pt-8 space-y-8 md:space-y-10">
@@ -223,7 +249,7 @@ export function BlogPageClient({
           </p>
           <button
             type="button"
-            onClick={() => handleSelectCategory(null)}
+            onClick={() => handleSelectCategory(null, true)}
             className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-full text-sm font-semibold transition cursor-pointer"
           >
             {isVi ? 'Xem tất cả bài viết' : 'View all articles'}
@@ -232,7 +258,7 @@ export function BlogPageClient({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 sm:gap-10">
           {posts.map((post) => (
-            <BlogCard key={post.id} post={post} />
+            <BlogCard key={post.id} post={post} locale={locale} />
           ))}
         </div>
       )}

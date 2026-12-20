@@ -171,6 +171,7 @@ export const PayrollComponentType = {
   BASE_SALARY: 'BASE_SALARY',
   PER_SESSION: 'PER_SESSION',
   ALLOWANCE:   'ALLOWANCE',
+  COMMISSION:  'COMMISSION',
 } as const
 export type PayrollComponentType = typeof PayrollComponentType[keyof typeof PayrollComponentType]
 
@@ -339,7 +340,7 @@ export interface PayConfigSnapshot {
 }
 
 export interface ComponentDraft {
-  type: 'BASE_SALARY' | 'PER_SESSION' | 'ALLOWANCE'
+  type: 'BASE_SALARY' | 'PER_SESSION' | 'ALLOWANCE' | 'COMMISSION'
   amount: number
   sessionCount?: number
   ratePerSession?: number

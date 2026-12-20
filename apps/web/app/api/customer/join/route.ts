@@ -31,11 +31,15 @@ export async function POST(req: NextRequest): Promise<Response> {
       )
     }
 
-    // 1. Resolve Target Studio
+    if (organizationId === 'system' || slug === 'system-platform') {
+      return Response.json({ error: 'Không tìm thấy studio yêu cầu' }, { status: 404 })
+    }
+
+    // 1. Resolve Target Studio (exclude internal system organization)
     const org = await prisma.organization.findFirst({
       where: {
-        ...(organizationId ? { id: organizationId } : {}),
-        ...(slug ? { slug } : {}),
+        ...(organizationId ? { id: organizationId } : { id: { not: 'system' } }),
+        ...(slug ? { slug } : { slug: { not: 'system-platform' } }),
         deletedAt: null,
       },
       select: {
@@ -102,12 +106,34 @@ export async function POST(req: NextRequest): Promise<Response> {
           organizationId: org.id,
           userId: session.user.id,
           fullName: session.user.name || 'Học viên',
-          email: session.user.email || `member_${session.user.id}@stuvin.local`,
-          phone: '0900000000',
+          email: session.user.email || null,
+          phone: null,
           status: 'ACTIVE',
         },
       })
     }
+
+    // 5. Grant active CustomerPortalAccess so studio appears in /api/customer/studios and portal routes
+    await prisma.customerPortalAccess.upsert({
+      where: {
+        organizationId_userId_customerProfileId: {
+          organizationId: org.id,
+          userId: session.user.id,
+          customerProfileId: customerProfile.id,
+        },
+      },
+      create: {
+        organizationId: org.id,
+        userId: session.user.id,
+        customerProfileId: customerProfile.id,
+        accessRole: 'SELF',
+        status: 'ACTIVE',
+      },
+      update: {
+        status: 'ACTIVE',
+        deletedAt: null,
+      },
+    })
 
     return Response.json({
       success: true,

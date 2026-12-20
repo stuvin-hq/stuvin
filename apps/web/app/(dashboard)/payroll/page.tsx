@@ -132,7 +132,7 @@ function PayrollContent() {
   })
 
   const filteredPeriods = allPeriods.filter((p) => {
-    const isLocked = p.status === 'LOCKED' || p.status === 'PROCESSED'
+    const isLocked = p.status === 'LOCKED'
     if (periodStatusTab === 'PENDING' && isLocked) return false
     if (periodStatusTab === 'LOCKED' && !isLocked) return false
     if (searchTerm) {
@@ -313,7 +313,9 @@ function PayrollContent() {
                 </tr>
               ) : (
                 filteredPeriods.map((period) => {
-                  const isLocked = period.status === 'LOCKED' || period.status === 'PROCESSED'
+                  const isLocked = period.status === 'LOCKED'
+                  const canApprove = period.status === 'PROCESSED'
+                  const staffCount = (period as { staffCount?: number }).staffCount ?? period.lines?.length ?? 0
                   return (
                     <tr key={period.id} className="hover:bg-[var(--bg-surface-muted)]/50">
                       <td className="p-3.5 font-bold font-manrope text-[var(--text-primary)]">{period.period}</td>
@@ -321,14 +323,20 @@ function PayrollContent() {
                         {formatMoney(Number(period.totalAmount) || 0, period.currency || 'VND')}
                       </td>
                       <td className="p-3.5 font-semibold">
-                        {period.lines?.length || 4} {isEn ? 'staff' : 'nhân sự'}
+                        {staffCount} {isEn ? 'staff' : 'nhân sự'}
                       </td>
                       <td className="p-3.5">
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold border ${isLocked ? 'bg-[var(--state-success-bg)] text-[var(--state-success-text)] border-[var(--state-success-border)]' : 'bg-[var(--state-warning-bg)] text-[var(--state-warning-text)] border-[var(--state-warning-border)]'}`}
                         >
                           {isLocked ? <Lock size={12} weight="bold" /> : <LockOpen size={12} weight="bold" />}
-                          <span>{isLocked ? (isEn ? 'Locked' : 'Đã duyệt & Khóa') : isEn ? 'Open' : 'Đang mở'}</span>
+                          <span>
+                            {isLocked
+                              ? (isEn ? 'Locked' : 'Đã duyệt & Khóa')
+                              : period.status === 'PROCESSED'
+                                ? (isEn ? 'Ready to Approve' : 'Chờ duyệt')
+                                : (isEn ? 'Draft' : 'Bản nháp')}
+                          </span>
                         </span>
                       </td>
                       <td className="p-3.5 text-[var(--text-muted)]">
@@ -343,7 +351,7 @@ function PayrollContent() {
                           >
                             {isEn ? 'Details' : 'Chi tiết'}
                           </button>
-                          {!isLocked && (
+                          {canApprove && (
                             <button
                               type="button"
                               onClick={() => {

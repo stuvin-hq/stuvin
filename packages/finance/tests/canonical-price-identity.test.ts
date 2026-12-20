@@ -66,7 +66,7 @@ describe('Canonical Plan Price Identity & Immutability Certification', () => {
     // 1. Plan + Interval + Currency resolves canonical price definition
     const canonicalDef = getPlatformPlanPrice('STARTER', 'MONTHLY', 'AUD')
     expect(canonicalDef.canonicalPriceId).toBe('starter_monthly_aud')
-    expect(canonicalDef.amount.format()).toBe('AUD 49.00')
+    expect(canonicalDef.amount.format()).toBe('AUD 29.00')
 
     // 2. Link canonical price definition to external provider price in ProviderPriceMapping
     const mapping = await prisma.providerPriceMapping.upsert({
@@ -98,7 +98,7 @@ describe('Canonical Plan Price Identity & Immutability Certification', () => {
     })
 
     const canonicalDefAfter = getPlatformPlanPrice('STARTER', 'MONTHLY', 'AUD')
-    expect(canonicalDefAfter.amount.format()).toBe('AUD 49.00')
+    expect(canonicalDefAfter.amount.format()).toBe('AUD 29.00')
     expect(canonicalDefAfter.canonicalPriceId).toBe(buildCanonicalPriceId('STARTER', 'MONTHLY', 'AUD'))
   })
 

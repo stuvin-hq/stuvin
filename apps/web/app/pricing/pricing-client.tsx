@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
+import Image from 'next/image'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import {
@@ -27,6 +28,40 @@ import { PublicFooter } from '@/components/marketing/footer'
 import { PublicPreFooterCTA } from '@/components/marketing/pre-footer-cta'
 import { GitHubStarPill } from '@/components/marketing/github-star-pill'
 import { getDocsLink } from '@/lib/open-source'
+import {
+  CANONICAL_ADDON_CATALOG,
+  CANONICAL_PLAN_CATALOG_V1,
+} from '@stuvin/auth/platform-commercial-catalog'
+
+// ============================================================================
+// CANONICAL COMMERCIAL CATALOG DERIVATION (SINGLE SOURCE OF TRUTH)
+// ============================================================================
+
+const FREE_PLAN = CANONICAL_PLAN_CATALOG_V1.FREE
+const STARTER_PLAN = CANONICAL_PLAN_CATALOG_V1.STARTER
+const PRO_PLAN = CANONICAL_PLAN_CATALOG_V1.PRO
+const SCALE_PLAN = CANONICAL_PLAN_CATALOG_V1.SCALE
+
+const EXTRA_LOCATION_ADDON = CANONICAL_ADDON_CATALOG.addon_extra_location!
+const AI_ASSISTANT_ADDON = CANONICAL_ADDON_CATALOG.addon_ai_assistant!
+const WHITE_LABEL_ADDON = CANONICAL_ADDON_CATALOG.addon_white_label!
+
+function formatVnd(amount: number): string {
+  return `${amount.toLocaleString('vi-VN')}đ`
+}
+
+function getAnnualMonthly(annualTotal: number): number {
+  return Math.round(annualTotal / 12)
+}
+
+function getAnnualSavings(monthly: number, annualTotal: number): number {
+  return Math.max(0, monthly * 12 - annualTotal)
+}
+
+function getDiscountPercent(monthly: number, annualTotal: number): number {
+  if (monthly <= 0) return 0
+  return Math.round(((monthly * 12 - annualTotal) / (monthly * 12)) * 100)
+}
 
 // ============================================================================
 // DATA DEFINITIONS: 4 OFFICIAL STUVIN PRICING TIERS
@@ -64,256 +99,295 @@ export interface OfficialPricingTier {
   ctaHref: string
 }
 
-const OFFICIAL_TIERS: OfficialPricingTier[] = [
-  {
-    id: 'free',
-    dbTier: 'FREE',
-    name: 'FREE',
-    taglineVi: 'STUVIN Cloud Miễn phí · HLV cá nhân & nhóm nhỏ',
-    taglineEn: 'Free Cloud · Solo instructors & small teams',
-    descriptionVi: 'Dành cho HLV cá nhân, CLB nhỏ, lớp yoga/dance tự do và dùng thử toàn bộ quy trình đặt lịch.',
-    descriptionEn: 'For solo instructors, clubs, and trying out STUVIN Cloud booking & check-in workflows.',
-    targetVi: '≤ 50 học viên • 1 cơ sở • Miễn phí mãi mãi',
-    targetEn: '≤ 50 active members • 1 location • Free forever',
-    icon: Storefront,
-    isPopular: false,
-    priceMonthly: 0,
-    priceAnnualMonthly: 0,
-    annualBilled: 0,
-    priceMonthlyUSD: 0,
-    priceAnnualMonthlyUSD: 0,
-    annualBilledUSD: 0,
-    annualSavingsVi: '0đ',
-    annualSavingsEn: '$0',
-    locations: '1 cơ sở',
-    locationsEn: '1 location',
-    activeMembers: '≤ 50 học viên',
-    staffLimit: '≤ 2 GV & nhân sự',
-    transactionFee: '0% phí giao dịch',
-    featuresVi: [
-      'Hội viên hoạt động: ≤ 50 người',
-      'Lớp học: ≤ 30 lớp / tháng (đủ dạy mỗi ngày)',
-      '1 cơ sở · ≤ 2 giáo viên / nhân sự',
-      'Gói thẻ tập: ≤ 3 loại thẻ',
-      'Trang đặt lịch: yourstudio.stuvin.com',
-      'Hồ sơ học viên cơ bản & Điểm danh QR',
-      'Ghi nhận thanh toán thủ công',
-      'Phí giao dịch nền tảng: 0%',
-      'Hiển thị nhãn Powered by STUVIN',
-    ],
-    featuresEn: [
-      'Active members: ≤ 50',
-      'Class sessions: ≤ 30 / month',
-      '1 location · ≤ 2 instructors / staff',
-      'Memberships: ≤ 3 plan types',
-      'Booking page: yourstudio.stuvin.com',
-      'Basic member CRM & QR check-in',
-      'Manual payment recording',
-      'Platform transaction fee: 0%',
-      'Includes Powered by STUVIN badge',
-    ],
-    ctaHref: '/register?plan=free',
-  },
-  {
-    id: 'starter',
-    dbTier: 'STARTER',
-    name: 'STARTER',
-    taglineVi: 'Dành cho studio 1 cơ sở chuyên nghiệp',
-    taglineEn: 'For single-location boutique studios',
-    descriptionVi: 'Dành cho studio 1 cơ sở muốn tự động hóa đặt lịch, hàng chờ và thu phí 0% phí nền tảng.',
-    descriptionEn: 'For boutique studios automating bookings, waitlists, and 0%-fee direct payments.',
-    targetVi: '1 cơ sở • Không giới hạn học viên',
-    targetEn: '1 location • Unlimited members',
-    icon: RocketLaunch,
-    isPopular: false,
-    priceMonthly: 249000,
-    priceAnnualMonthly: 199000,
-    annualBilled: 2388000,
-    priceMonthlyUSD: 19,
-    priceAnnualMonthlyUSD: 15,
-    annualBilledUSD: 180,
-    annualSavingsVi: 'Tiết kiệm 600,000đ/năm (-20%)',
-    annualSavingsEn: 'Save $48/year (-20%)',
-    locations: '1 cơ sở',
-    locationsEn: '1 location',
-    activeMembers: 'Không giới hạn',
-    staffLimit: '≤ 5 GV & nhân sự',
-    transactionFee: '0% phí giao dịch',
-    featuresVi: [
-      'Tất cả tính năng Free, cộng thêm:',
-      'Không giới hạn học viên, lớp học & gói thẻ tập',
-      '1 cơ sở (mua thêm cơ sở chỉ 149,000đ/tháng)',
-      'Tài khoản nhân sự & giáo viên: ≤ 5 người',
-      'Hàng chờ thông minh tự động (Waitlist)',
-      'Thanh toán tự động qua Stripe / SePay & VietQR',
-      'Kết nối tên miền riêng của studio',
-      'Quy trình tự động hóa — 3 quy trình',
-      'Nhắc lịch qua Email / Zalo ZNS',
-      'Báo cáo doanh thu cơ bản (tuần/tháng)',
-      'Tùy chọn Add-on Gỡ thương hiệu STUVIN (99k/th)',
-    ],
-    featuresEn: [
-      'Everything in Free, plus:',
-      'Unlimited members, classes & memberships',
-      '1 location (add extra locations at $10/mo)',
-      'Instructors & staff accounts: up to 5',
-      'Smart automated waitlists',
-      'Automated Stripe / VietQR direct payments',
-      'Custom studio domain connection',
-      'Automation workflows — up to 3',
-      'Email / Zalo ZNS reminders',
-      'Weekly & monthly revenue reports',
-      'Optional White-label Add-on ($9/mo)',
-    ],
-    ctaHref: '/register?plan=starter',
-  },
-  {
-    id: 'pro',
-    dbTier: 'PRO',
-    name: 'PRO',
-    taglineVi: 'Dành cho studio tăng trưởng & vận hành toàn diện',
-    taglineEn: 'For growing studios (≤ 3 locations)',
-    descriptionVi: 'Dành cho studio cần POS bán lẻ, Marketing, Leads CRM, Lương HLV và gỡ bỏ thương hiệu STUVIN.',
-    descriptionEn: 'For studios needing front-desk POS, Marketing, CRM, Payroll & full White-label.',
-    targetVi: '≤ 3 cơ sở • White-label miễn phí',
-    targetEn: '≤ 3 locations • White-label included',
-    icon: Crown,
-    isPopular: true,
-    popularBadgeVi: 'Phổ biến nhất',
-    popularBadgeEn: 'Most Popular',
-    priceMonthly: 599000,
-    priceAnnualMonthly: 479000,
-    annualBilled: 5748000,
-    priceMonthlyUSD: 49,
-    priceAnnualMonthlyUSD: 39,
-    annualBilledUSD: 468,
-    annualSavingsVi: 'Tiết kiệm 1,440,000đ/năm (-20%)',
-    annualSavingsEn: 'Save $120/year (-20%)',
-    locations: '≤ 3 cơ sở',
-    locationsEn: '≤ 3 locations',
-    activeMembers: 'Không giới hạn',
-    staffLimit: '≤ 15 nhân sự · GV không giới hạn',
-    transactionFee: '0% phí giao dịch',
-    featuresVi: [
-      'Tất cả tính năng Starter, cộng thêm:',
-      'Hoạt động đến 3 cơ sở (thêm cơ sở 149,000đ/th)',
-      'Gỡ hoàn toàn thương hiệu STUVIN (White-label)',
-      'Bán lẻ tại quầy lễ tân (POS sản phẩm & tồn kho)',
-      'Công cụ tiếp thị: Mã giảm giá, Thẻ quà tặng, Giới thiệu, Tích điểm',
-      'Leads CRM, Hộp thư hợp nhất & Đánh giá 5 sao tự động',
-      'Quy trình tự động hóa không giới hạn',
-      'Tính lương & hoa hồng HLV không giới hạn số giáo viên',
-      'Phân tích giữ chân học viên & hiệu suất nâng cao',
-      'Tích hợp Meta Pixel & Google Analytics',
-      'Hỗ trợ ưu tiên (phản hồi trong 4 giờ)',
-    ],
-    featuresEn: [
-      'Everything in Starter, plus:',
-      'Up to 3 locations (add extra at $10/mo)',
-      'Remove STUVIN branding (White-label included)',
-      'Front-desk retail POS & inventory checkout',
-      'Marketing suite: Promos, Gift cards, Referrals, Loyalty',
-      'Leads CRM, Unified Inbox & automated Google Reviews',
-      'Unlimited email & lifecycle automations',
-      'Unlimited instructor payroll & commissions',
-      'Advanced retention & coach revenue analytics',
-      'Meta Pixel & Google Analytics integration',
-      'Priority support (4-hour SLA)',
-    ],
-    ctaHref: '/register?plan=pro',
-  },
-  {
-    id: 'scale',
-    dbTier: 'SCALE',
-    name: 'SCALE',
-    taglineVi: 'Dành cho chuỗi studio & hệ thống franchise',
-    taglineEn: 'For multi-location chains & franchises',
-    descriptionVi: 'Dành cho chuỗi đa cơ sở cần quản trị tập trung, thẻ liên chi nhánh, Open API và hỗ trợ riêng.',
-    descriptionEn: 'For multi-branch chains needing All-Access passes, consolidated reports, Open API & 1h SLA.',
-    targetVi: '≤ 10 cơ sở • Open API & SLA 1h',
-    targetEn: '≤ 10 locations • Open API & 1h SLA',
-    icon: Buildings,
-    isPopular: false,
-    priceMonthly: 1199000,
-    priceAnnualMonthly: 959000,
-    annualBilled: 11508000,
-    priceMonthlyUSD: 99,
-    priceAnnualMonthlyUSD: 79,
-    annualBilledUSD: 948,
-    annualSavingsVi: 'Tiết kiệm 2,880,000đ/năm (-20%)',
-    annualSavingsEn: 'Save $240/year (-20%)',
-    locations: '≤ 10 cơ sở',
-    locationsEn: '≤ 10 locations',
-    activeMembers: 'Không giới hạn',
-    staffLimit: 'Không giới hạn',
-    transactionFee: '0% phí giao dịch',
-    featuresVi: [
-      'Tất cả tính năng Pro, cộng thêm:',
-      'Vận hành đa chi nhánh (10 cơ sở bao gồm)',
-      'Không giới hạn tài khoản nhân sự & giáo viên',
-      'Thẻ tập liên chi nhánh (All-Access Pass)',
-      'Báo cáo so sánh doanh thu & hiệu suất giữa các cơ sở',
-      'Cổng kết nối Open API & Webhooks tích hợp kế toán',
-      'Nhật ký kiểm toán (Audit Log) & phân quyền nâng cao',
-      'Đào tạo hướng dẫn 1-1 & Chuyên viên hỗ trợ riêng',
-      'Cam kết phản hồi trong 1 giờ hành chính (SLA 1h)',
-      'Mở rộng thêm cơ sở linh hoạt chỉ 149,000đ/cơ sở/tháng',
-    ],
-    featuresEn: [
-      'Everything in Pro, plus:',
-      'Multi-branch operations (10 locations included)',
-      'Unlimited staff & instructor accounts',
-      'Cross-location All-Access membership passes',
-      'Consolidated multi-branch comparison reports',
-      'Full Open API & Webhooks integration access',
-      'Advanced audit logs & enterprise permissions',
-      '1-on-1 onboarding & Dedicated Account Manager',
-      '1-hour business hours SLA response guarantee',
-      'Add extra locations flexibly at $10/location/mo',
-    ],
-    ctaHref: '/register?plan=scale',
-  },
-]
+function getOfficialTiers(billingCycle: 'monthly' | 'annual'): OfficialPricingTier[] {
+  const extraLocVnd =
+    billingCycle === 'annual'
+      ? formatVnd(getAnnualMonthly(EXTRA_LOCATION_ADDON.annualPrice))
+      : formatVnd(EXTRA_LOCATION_ADDON.monthlyPrice)
+  const extraLocUsd =
+    billingCycle === 'annual'
+      ? `$${getAnnualMonthly(EXTRA_LOCATION_ADDON.annualPriceUSD)}`
+      : `$${EXTRA_LOCATION_ADDON.monthlyPriceUSD}`
+  const whiteLabelVnd =
+    billingCycle === 'annual'
+      ? formatVnd(getAnnualMonthly(WHITE_LABEL_ADDON.annualPrice))
+      : formatVnd(WHITE_LABEL_ADDON.monthlyPrice)
+  const whiteLabelUsd =
+    billingCycle === 'annual'
+      ? `$${getAnnualMonthly(WHITE_LABEL_ADDON.annualPriceUSD)}`
+      : `$${WHITE_LABEL_ADDON.monthlyPriceUSD}`
+
+  return [
+    {
+      id: 'free',
+      dbTier: 'FREE',
+      name: 'FREE',
+      taglineVi: 'STUVIN Cloud Miễn phí · HLV cá nhân & nhóm nhỏ',
+      taglineEn: 'Free Cloud · Solo instructors & small teams',
+      descriptionVi: 'Dành cho HLV cá nhân, CLB nhỏ và lớp yoga/dance tự do vận hành miễn phí trọn đời với đầy đủ quy trình đặt lịch.',
+      descriptionEn: 'For solo instructors and small clubs running free forever with full booking & check-in workflows.',
+      targetVi: `≤ ${FREE_PLAN.quotas.active_students} học viên • ${FREE_PLAN.quotas.locations} cơ sở • Miễn phí mãi mãi`,
+      targetEn: `≤ ${FREE_PLAN.quotas.active_students} active members • ${FREE_PLAN.quotas.locations} location • Free forever`,
+      icon: Storefront,
+      isPopular: false,
+      priceMonthly: FREE_PLAN.monthlyPrice,
+      priceAnnualMonthly: 0,
+      annualBilled: FREE_PLAN.annualPrice,
+      priceMonthlyUSD: FREE_PLAN.monthlyPriceUSD,
+      priceAnnualMonthlyUSD: 0,
+      annualBilledUSD: FREE_PLAN.annualPriceUSD,
+      annualSavingsVi: '0đ',
+      annualSavingsEn: '$0',
+      locations: `${FREE_PLAN.quotas.locations} cơ sở`,
+      locationsEn: `${FREE_PLAN.quotas.locations} location`,
+      activeMembers: `≤ ${FREE_PLAN.quotas.active_students} học viên`,
+      staffLimit: `≤ ${FREE_PLAN.quotas.instructors} GV & ≤ ${FREE_PLAN.quotas.staff_accounts} nhân sự`,
+      transactionFee: '0% phí giao dịch nền tảng',
+      featuresVi: [
+        `Hội viên hoạt động: ≤ ${FREE_PLAN.quotas.active_students} người`,
+        `Lớp học: ≤ ${FREE_PLAN.quotas.classes_per_month} lớp / tháng & Lịch hẹn 1:1`,
+        `${FREE_PLAN.quotas.locations} cơ sở · ≤ ${FREE_PLAN.quotas.instructors} giáo viên & ≤ ${FREE_PLAN.quotas.staff_accounts} nhân sự quản trị`,
+        `Gói thẻ tập: ≤ ${FREE_PLAN.quotas.membership_types} loại thẻ`,
+        'Trang đặt lịch: yourstudio.stuvin.com & Kiosk điểm danh QR',
+        'Hồ sơ học viên cơ bản & Ghi nhận thanh toán thủ công',
+        'Phí giao dịch nền tảng STUVIN: 0%',
+        'Hiển thị nhãn Powered by STUVIN',
+      ],
+      featuresEn: [
+        `Active members: ≤ ${FREE_PLAN.quotas.active_students}`,
+        `Class sessions: ≤ ${FREE_PLAN.quotas.classes_per_month} / month & 1:1 Appointments`,
+        `${FREE_PLAN.quotas.locations} location · ≤ ${FREE_PLAN.quotas.instructors} instructors & ≤ ${FREE_PLAN.quotas.staff_accounts} staff`,
+        `Memberships: ≤ ${FREE_PLAN.quotas.membership_types} plan types`,
+        'Booking page: yourstudio.stuvin.com & QR Self Check-in Kiosk',
+        'Basic member CRM & Manual payment recording',
+        'STUVIN platform transaction fee: 0%',
+        'Includes Powered by STUVIN badge',
+      ],
+      ctaHref: '/register?plan=free',
+    },
+    {
+      id: 'starter',
+      dbTier: 'STARTER',
+      name: 'STARTER',
+      taglineVi: 'Dành cho studio 1 cơ sở chuyên nghiệp',
+      taglineEn: 'For single-location boutique studios',
+      descriptionVi: 'Dành cho studio 1 cơ sở muốn tự động hóa đặt lịch, hàng chờ và thu phí với 0% phí nền tảng.',
+      descriptionEn: 'For boutique studios automating bookings, waitlists, and 0%-platform-fee direct payments.',
+      targetVi: `${STARTER_PLAN.quotas.locations} cơ sở • Không giới hạn học viên`,
+      targetEn: `${STARTER_PLAN.quotas.locations} location • Unlimited members`,
+      icon: RocketLaunch,
+      isPopular: false,
+      priceMonthly: STARTER_PLAN.monthlyPrice,
+      priceAnnualMonthly: getAnnualMonthly(STARTER_PLAN.annualPrice),
+      annualBilled: STARTER_PLAN.annualPrice,
+      priceMonthlyUSD: STARTER_PLAN.monthlyPriceUSD,
+      priceAnnualMonthlyUSD: getAnnualMonthly(STARTER_PLAN.annualPriceUSD),
+      annualBilledUSD: STARTER_PLAN.annualPriceUSD,
+      annualSavingsVi: `Tiết kiệm ${formatVnd(getAnnualSavings(STARTER_PLAN.monthlyPrice, STARTER_PLAN.annualPrice))}/năm (-${getDiscountPercent(STARTER_PLAN.monthlyPrice, STARTER_PLAN.annualPrice)}%)`,
+      annualSavingsEn: `Save $${getAnnualSavings(STARTER_PLAN.monthlyPriceUSD, STARTER_PLAN.annualPriceUSD)}/year (-${getDiscountPercent(STARTER_PLAN.monthlyPriceUSD, STARTER_PLAN.annualPriceUSD)}%)`,
+      locations: `${STARTER_PLAN.quotas.locations} cơ sở`,
+      locationsEn: `${STARTER_PLAN.quotas.locations} location`,
+      activeMembers: 'Không giới hạn',
+      staffLimit: `≤ ${STARTER_PLAN.quotas.instructors} GV & ≤ ${STARTER_PLAN.quotas.staff_accounts} nhân sự`,
+      transactionFee: '0% phí giao dịch nền tảng',
+      featuresVi: [
+        'Tất cả tính năng Free, cộng thêm:',
+        'Không giới hạn học viên, lớp học & gói thẻ tập',
+        `${STARTER_PLAN.quotas.locations} cơ sở (mua thêm: ${extraLocVnd}/cơ sở/tháng)`,
+        `≤ ${STARTER_PLAN.quotas.instructors} giáo viên & ≤ ${STARTER_PLAN.quotas.staff_accounts} tài khoản nhân sự quản trị`,
+        'Bán hàng tại quầy cơ bản (POS sản phẩm)',
+        'Hàng chờ thông minh tự động (Waitlist)',
+        'Thanh toán trực tiếp qua Stripe / SePay & VietQR',
+        'Kết nối tên miền riêng của studio',
+        `Quy trình tự động hóa — ${STARTER_PLAN.quotas.automation_workflows} quy trình`,
+        'Nhắc lịch qua Email / Zalo ZNS',
+        'Báo cáo doanh thu cơ bản (tuần/tháng)',
+        `Tùy chọn Add-on Gỡ thương hiệu STUVIN (${whiteLabelVnd}/tháng)`,
+      ],
+      featuresEn: [
+        'Everything in Free, plus:',
+        'Unlimited members, classes & memberships',
+        `${STARTER_PLAN.quotas.locations} location (add extra: ${extraLocUsd}/location/mo)`,
+        `Up to ${STARTER_PLAN.quotas.instructors} instructors & ${STARTER_PLAN.quotas.staff_accounts} staff accounts`,
+        'Basic front-desk product POS',
+        'Smart automated waitlists',
+        'Automated Stripe / SePay & VietQR direct payments',
+        'Custom studio domain connection',
+        `Automation workflows — up to ${STARTER_PLAN.quotas.automation_workflows}`,
+        'Email / Zalo ZNS (VN) reminders',
+        'Weekly & monthly revenue reports',
+        `Optional White-label Add-on (${whiteLabelUsd}/mo)`,
+      ],
+      ctaHref: '/register?plan=starter',
+    },
+    {
+      id: 'pro',
+      dbTier: 'PRO',
+      name: 'PRO',
+      taglineVi: 'Dành cho studio tăng trưởng & vận hành toàn diện',
+      taglineEn: 'For growing studios (≤ 3 locations)',
+      descriptionVi: 'Dành cho studio cần POS nâng cao, Marketing, Leads CRM, Lương HLV và gỡ bỏ thương hiệu STUVIN.',
+      descriptionEn: 'For studios needing full retail POS, Marketing, CRM, Payroll & full White-label.',
+      targetVi: `≤ ${PRO_PLAN.quotas.locations} cơ sở • White-label miễn phí`,
+      targetEn: `≤ ${PRO_PLAN.quotas.locations} locations • White-label included`,
+      icon: Crown,
+      isPopular: true,
+      popularBadgeVi: 'Phổ biến nhất',
+      popularBadgeEn: 'Most Popular',
+      priceMonthly: PRO_PLAN.monthlyPrice,
+      priceAnnualMonthly: getAnnualMonthly(PRO_PLAN.annualPrice),
+      annualBilled: PRO_PLAN.annualPrice,
+      priceMonthlyUSD: PRO_PLAN.monthlyPriceUSD,
+      priceAnnualMonthlyUSD: getAnnualMonthly(PRO_PLAN.annualPriceUSD),
+      annualBilledUSD: PRO_PLAN.annualPriceUSD,
+      annualSavingsVi: `Tiết kiệm ${formatVnd(getAnnualSavings(PRO_PLAN.monthlyPrice, PRO_PLAN.annualPrice))}/năm (-${getDiscountPercent(PRO_PLAN.monthlyPrice, PRO_PLAN.annualPrice)}%)`,
+      annualSavingsEn: `Save $${getAnnualSavings(PRO_PLAN.monthlyPriceUSD, PRO_PLAN.annualPriceUSD)}/year (-${getDiscountPercent(PRO_PLAN.monthlyPriceUSD, PRO_PLAN.annualPriceUSD)}%)`,
+      locations: `≤ ${PRO_PLAN.quotas.locations} cơ sở`,
+      locationsEn: `≤ ${PRO_PLAN.quotas.locations} locations`,
+      activeMembers: 'Không giới hạn',
+      staffLimit: `≤ ${PRO_PLAN.quotas.staff_accounts} nhân sự · GV không giới hạn`,
+      transactionFee: '0% phí giao dịch nền tảng',
+      featuresVi: [
+        'Tất cả tính năng Starter, cộng thêm:',
+        `Hoạt động đến ${PRO_PLAN.quotas.locations} cơ sở (thêm cơ sở: ${extraLocVnd}/cơ sở/tháng)`,
+        `Không giới hạn giáo viên · ≤ ${PRO_PLAN.quotas.staff_accounts} tài khoản nhân sự quản trị`,
+        'Gỡ hoàn toàn thương hiệu STUVIN (White-label)',
+        'POS bán lẻ nâng cao (Mã giảm giá, ưu đãi & tồn kho)',
+        'Công cụ tiếp thị: Mã giảm giá, Thẻ quà tặng, Giới thiệu, Tích điểm',
+        'Leads CRM, Hộp thư hợp nhất & Đánh giá 5 sao tự động',
+        'Quy trình tự động hóa không giới hạn',
+        'Tính lương & hoa hồng HLV không giới hạn số giáo viên',
+        'Phân tích giữ chân học viên & hiệu suất nâng cao',
+        'Tích hợp Meta Pixel & Google Analytics',
+        'Hỗ trợ ưu tiên (phản hồi trong 4 giờ)',
+      ],
+      featuresEn: [
+        'Everything in Starter, plus:',
+        `Up to ${PRO_PLAN.quotas.locations} locations (add extra: ${extraLocUsd}/location/mo)`,
+        `Unlimited instructors · up to ${PRO_PLAN.quotas.staff_accounts} staff accounts`,
+        'Remove STUVIN branding (White-label included)',
+        'Full retail POS (Discounts, promos & inventory)',
+        'Marketing suite: Promos, Gift cards, Referrals, Loyalty',
+        'Leads CRM, Unified Inbox & automated Google Reviews',
+        'Unlimited email & lifecycle automations',
+        'Unlimited instructor payroll & commissions',
+        'Advanced retention & coach revenue analytics',
+        'Meta Pixel & Google Analytics integration',
+        'Priority support (4-hour SLA)',
+      ],
+      ctaHref: '/register?plan=pro',
+    },
+    {
+      id: 'scale',
+      dbTier: 'SCALE',
+      name: 'SCALE',
+      taglineVi: 'Dành cho chuỗi studio & hệ thống franchise',
+      taglineEn: 'For multi-location chains & franchises',
+      descriptionVi: 'Dành cho chuỗi đa cơ sở cần quản trị tập trung, thẻ liên chi nhánh, Open API và hỗ trợ riêng.',
+      descriptionEn: 'For multi-branch chains needing All-Access passes, consolidated reports, Open API & 1h SLA.',
+      targetVi: `≤ ${SCALE_PLAN.quotas.locations} cơ sở • Open API & SLA 1h`,
+      targetEn: `≤ ${SCALE_PLAN.quotas.locations} locations • Open API & 1h SLA`,
+      icon: Buildings,
+      isPopular: false,
+      priceMonthly: SCALE_PLAN.monthlyPrice,
+      priceAnnualMonthly: getAnnualMonthly(SCALE_PLAN.annualPrice),
+      annualBilled: SCALE_PLAN.annualPrice,
+      priceMonthlyUSD: SCALE_PLAN.monthlyPriceUSD,
+      priceAnnualMonthlyUSD: getAnnualMonthly(SCALE_PLAN.annualPriceUSD),
+      annualBilledUSD: SCALE_PLAN.annualPriceUSD,
+      annualSavingsVi: `Tiết kiệm ${formatVnd(getAnnualSavings(SCALE_PLAN.monthlyPrice, SCALE_PLAN.annualPrice))}/năm (-${getDiscountPercent(SCALE_PLAN.monthlyPrice, SCALE_PLAN.annualPrice)}%)`,
+      annualSavingsEn: `Save $${getAnnualSavings(SCALE_PLAN.monthlyPriceUSD, SCALE_PLAN.annualPriceUSD)}/year (-${getDiscountPercent(SCALE_PLAN.monthlyPriceUSD, SCALE_PLAN.annualPriceUSD)}%)`,
+      locations: `≤ ${SCALE_PLAN.quotas.locations} cơ sở`,
+      locationsEn: `≤ ${SCALE_PLAN.quotas.locations} locations`,
+      activeMembers: 'Không giới hạn',
+      staffLimit: 'Không giới hạn',
+      transactionFee: '0% phí giao dịch nền tảng',
+      featuresVi: [
+        'Tất cả tính năng Pro, cộng thêm:',
+        `Vận hành đa chi nhánh (${SCALE_PLAN.quotas.locations} cơ sở bao gồm)`,
+        'Không giới hạn tài khoản nhân sự & giáo viên',
+        'Thẻ tập liên chi nhánh (All-Access Pass)',
+        'Báo cáo so sánh doanh thu & hiệu suất giữa các cơ sở',
+        'Cổng kết nối Open API & Webhooks tích hợp kế toán',
+        'Nhật ký kiểm toán (Audit Log) & phân quyền nâng cao',
+        'Đào tạo hướng dẫn 1-1 & Chuyên viên hỗ trợ riêng',
+        'Cam kết phản hồi trong 1 giờ hành chính (SLA 1h)',
+        `Mở rộng thêm cơ sở linh hoạt: ${extraLocVnd}/cơ sở/tháng`,
+      ],
+      featuresEn: [
+        'Everything in Pro, plus:',
+        `Multi-branch operations (${SCALE_PLAN.quotas.locations} locations included)`,
+        'Unlimited staff & instructor accounts',
+        'Cross-location All-Access membership passes',
+        'Consolidated multi-branch comparison reports',
+        'Full Open API & Webhooks integration access',
+        'Advanced audit logs & enterprise permissions',
+        '1-on-1 onboarding & Dedicated Account Manager',
+        '1-hour business hours SLA response guarantee',
+        `Add extra locations flexibly at ${extraLocUsd}/location/mo`,
+      ],
+      ctaHref: '/register?plan=scale',
+    },
+  ]
+}
 
 // ============================================================================
-// ADD-ON STORE DATA
+// ADD-ON STORE DATA (DERIVED FROM CANONICAL_ADDON_CATALOG)
 // ============================================================================
 
 const ADD_ONS = [
   {
     id: 'extra-location',
-    name: '+1 Cơ sở bổ sung',
-    nameEn: '+1 Extra Location',
-    price: '149,000đ',
-    priceEn: '$10',
+    name: EXTRA_LOCATION_ADDON.name,
+    nameEn: EXTRA_LOCATION_ADDON.nameEn,
+    price: formatVnd(EXTRA_LOCATION_ADDON.monthlyPrice),
+    annualPrice: formatVnd(getAnnualMonthly(EXTRA_LOCATION_ADDON.annualPrice)),
+    annualBilledVi: formatVnd(EXTRA_LOCATION_ADDON.annualPrice),
+    discountPctVi: getDiscountPercent(EXTRA_LOCATION_ADDON.monthlyPrice, EXTRA_LOCATION_ADDON.annualPrice),
+    priceEn: `$${EXTRA_LOCATION_ADDON.monthlyPriceUSD}`,
+    annualPriceEn: `$${getAnnualMonthly(EXTRA_LOCATION_ADDON.annualPriceUSD)}`,
+    annualBilledEn: `$${EXTRA_LOCATION_ADDON.annualPriceUSD}`,
+    discountPctEn: getDiscountPercent(EXTRA_LOCATION_ADDON.monthlyPriceUSD, EXTRA_LOCATION_ADDON.annualPriceUSD),
     period: '/cơ sở/tháng',
     periodEn: '/location/mo',
-    description: 'Mở rộng thêm chi nhánh linh hoạt cho các gói Starter, Pro hoặc Scale (trả năm chỉ 119,000đ / $8 mỗi cơ sở/tháng).',
-    descriptionEn: 'Add extra branches flexibly to Starter, Pro, or Scale plans (only $8/location/mo billed annually).',
+    description: EXTRA_LOCATION_ADDON.description,
+    descriptionEn: EXTRA_LOCATION_ADDON.descriptionEn,
     icon: MapPin,
   },
   {
     id: 'ai-assistant',
-    name: 'Trợ lý AI & Chatbot Studio',
-    nameEn: 'AI Studio Assistant & Chatbot',
-    price: '149,000đ',
-    priceEn: '$12',
+    name: AI_ASSISTANT_ADDON.name,
+    nameEn: AI_ASSISTANT_ADDON.nameEn,
+    price: formatVnd(AI_ASSISTANT_ADDON.monthlyPrice),
+    annualPrice: formatVnd(getAnnualMonthly(AI_ASSISTANT_ADDON.annualPrice)),
+    annualBilledVi: formatVnd(AI_ASSISTANT_ADDON.annualPrice),
+    discountPctVi: getDiscountPercent(AI_ASSISTANT_ADDON.monthlyPrice, AI_ASSISTANT_ADDON.annualPrice),
+    priceEn: `$${AI_ASSISTANT_ADDON.monthlyPriceUSD}`,
+    annualPriceEn: `$${getAnnualMonthly(AI_ASSISTANT_ADDON.annualPriceUSD)}`,
+    annualBilledEn: `$${AI_ASSISTANT_ADDON.annualPriceUSD}`,
+    discountPctEn: getDiscountPercent(AI_ASSISTANT_ADDON.monthlyPriceUSD, AI_ASSISTANT_ADDON.annualPriceUSD),
     period: '/tháng',
     periodEn: '/mo',
-    description: 'Trợ lý AI tư vấn 24/7 trên khung chat website, Zalo OA (VN) hoặc WhatsApp (Quốc tế) và tự động đặt lịch học thử.',
-    descriptionEn: '24/7 AI assistant on your website chat, Zalo OA, or WhatsApp that answers FAQs and books trial classes automatically.',
+    description: AI_ASSISTANT_ADDON.description,
+    descriptionEn: AI_ASSISTANT_ADDON.descriptionEn,
     icon: ChatCircleDots,
   },
   {
     id: 'white-label',
-    name: 'Gỡ thương hiệu STUVIN (White-label)',
-    nameEn: 'Remove STUVIN Branding (White-label)',
-    price: '99,000đ',
-    priceEn: '$9',
+    name: WHITE_LABEL_ADDON.name,
+    nameEn: WHITE_LABEL_ADDON.nameEn,
+    price: formatVnd(WHITE_LABEL_ADDON.monthlyPrice),
+    annualPrice: formatVnd(getAnnualMonthly(WHITE_LABEL_ADDON.annualPrice)),
+    annualBilledVi: formatVnd(WHITE_LABEL_ADDON.annualPrice),
+    discountPctVi: getDiscountPercent(WHITE_LABEL_ADDON.monthlyPrice, WHITE_LABEL_ADDON.annualPrice),
+    priceEn: `$${WHITE_LABEL_ADDON.monthlyPriceUSD}`,
+    annualPriceEn: `$${getAnnualMonthly(WHITE_LABEL_ADDON.annualPriceUSD)}`,
+    annualBilledEn: `$${WHITE_LABEL_ADDON.annualPriceUSD}`,
+    discountPctEn: getDiscountPercent(WHITE_LABEL_ADDON.monthlyPriceUSD, WHITE_LABEL_ADDON.annualPriceUSD),
     period: '/tháng',
     periodEn: '/mo',
-    description: 'Tùy chọn ẩn hoàn toàn nhãn STUVIN trên trang đặt lịch & email cho gói Starter (đã bao gồm miễn phí từ gói Pro trở lên).',
-    descriptionEn: 'Optional branding removal on booking pages & emails for Starter studios (already included free on Pro & Scale).',
+    description: WHITE_LABEL_ADDON.description,
+    descriptionEn: WHITE_LABEL_ADDON.descriptionEn,
     icon: Sparkle,
   },
 ]
@@ -355,7 +429,8 @@ const COMPARISON_DATA: ComparisonCategory[] = [
     categoryVi: '2. Đặt lịch & Trải nghiệm Học viên',
     categoryEn: '2. Booking & Member Experience',
     rows: [
-      { featureVi: 'Cổng đặt lịch & Điểm danh QR', featureEn: 'Booking portal & QR check-in', free: true, starter: true, pro: true, scale: true },
+      { featureVi: 'Cổng đặt lịch lớp học, Lịch hẹn 1:1 & Điểm danh QR', featureEn: 'Class booking, 1:1 Appointments & QR check-in', free: true, starter: true, pro: true, scale: true },
+      { featureVi: 'Cộng đồng nội bộ, Biểu mẫu tiếp nhận & Theo dõi cấp đai', featureEn: 'Community board, Intake forms & Belt tracking', free: false, starter: true, pro: true, scale: true },
       { featureVi: 'Hàng chờ thông minh tự động', featureEn: 'Smart automated waitlists', free: false, starter: true, pro: true, scale: true },
       { featureVi: 'Thanh toán trực tiếp Stripe / SePay & VietQR', featureEn: 'Direct Stripe / SePay & VietQR payments', free: false, starter: true, pro: true, scale: true },
       { featureVi: 'Tên miền riêng của studio', featureEn: 'Custom studio domain', free: false, starter: true, pro: true, scale: true },
@@ -370,7 +445,8 @@ const COMPARISON_DATA: ComparisonCategory[] = [
       { featureVi: 'Quy trình tự động hóa', featureEn: 'Automation workflows', free: false, starter: '3 workflows', pro: 'Không giới hạn', scale: 'Không giới hạn' },
       { featureVi: 'Công cụ tiếp thị (Ưu đãi, Thẻ quà, Giới thiệu, Tích điểm)', featureEn: 'Marketing suite (Promos, Gift cards, Referrals, Loyalty)', free: false, starter: false, pro: true, scale: true },
       { featureVi: 'Leads CRM, Hộp thư hợp nhất & Đánh giá 5 sao', featureEn: 'Leads CRM, Unified Inbox & Google Reviews', free: false, starter: false, pro: true, scale: true },
-      { featureVi: 'Bán lẻ tại quầy lễ tân (POS)', featureEn: 'Front-desk retail POS', free: false, starter: false, pro: true, scale: true },
+      { featureVi: 'Bán lẻ tại quầy lễ tân (POS)', featureEn: 'Front-desk retail POS', free: false, starter: 'Cơ bản', pro: 'Đầy đủ', scale: 'Đầy đủ' },
+      { featureVi: 'Thư viện video theo yêu cầu (On-Demand) & Kế toán tự động', featureEn: 'On-Demand Video Library & Automated Bookkeeping', free: false, starter: false, pro: true, scale: true },
       { featureVi: 'Phân tích nâng cao & Tỷ lệ giữ chân', featureEn: 'Advanced retention analytics', free: false, starter: 'Cơ bản', pro: 'Chuyên sâu', scale: 'Chuyên sâu' },
     ],
   },
@@ -387,7 +463,7 @@ const COMPARISON_DATA: ComparisonCategory[] = [
   },
 ]
 
-function localizeCellValue(val: string, isVi: boolean): string {
+function localizeCellValue(val: string, isVi: boolean, billingCycle: 'monthly' | 'annual'): string {
   if (val === 'Không giới hạn') return isVi ? 'Không giới hạn' : 'Unlimited'
   if (val === '1 (+ Add-on)') return isVi ? '1 (+ Add-on)' : '1 (+ Add-on)'
   if (val === '≤ 3 (+ Add-on)') return isVi ? '≤ 3 (+ Add-on)' : '≤ 3 (+ Add-on)'
@@ -396,8 +472,19 @@ function localizeCellValue(val: string, isVi: boolean): string {
   if (val === '≤ 3 loại') return isVi ? '≤ 3 loại' : '≤ 3 types'
   if (val === '3 workflows') return isVi ? '3 quy trình' : '3 workflows'
   if (val === 'Cơ bản') return isVi ? 'Cơ bản' : 'Basic'
+  if (val === 'Đầy đủ') return isVi ? 'Đầy đủ' : 'Full'
   if (val === 'Chuyên sâu') return isVi ? 'Chuyên sâu' : 'Advanced'
-  if (val === 'Add-on 99k / $9') return isVi ? 'Add-on 99k/th' : 'Add-on $9/mo'
+  if (val === 'Add-on 99k / $9') {
+    const wlVnd =
+      billingCycle === 'annual'
+        ? formatVnd(getAnnualMonthly(WHITE_LABEL_ADDON.annualPrice))
+        : formatVnd(WHITE_LABEL_ADDON.monthlyPrice)
+    const wlUsd =
+      billingCycle === 'annual'
+        ? `$${getAnnualMonthly(WHITE_LABEL_ADDON.annualPriceUSD)}`
+        : `$${WHITE_LABEL_ADDON.monthlyPriceUSD}`
+    return isVi ? `Add-on ${wlVnd}/th` : `Add-on ${wlUsd}/mo`
+  }
   return val
 }
 
@@ -427,9 +514,9 @@ const FAQS_LEFT: FaqItem[] = [
     questionVi: 'STUVIN có thu phí trên mỗi giao dịch của học viên không?',
     questionEn: 'Does STUVIN charge transaction fees on student payments?',
     answerVi:
-      'Tuyệt đối 0%. Khác với các nền tảng quốc tế (thường thu 2.5% phí trên mọi giao dịch), STUVIN cam kết 0% transaction fee trọn đời. Toàn bộ 100% học phí của học viên được chuyển thẳng vào tài khoản ngân hàng VietQR của bạn.',
+      'Tuyệt đối 0% phí giao dịch nền tảng STUVIN. Khác với nhiều nền tảng quốc tế (thường thu thêm 2.5% trên mọi giao dịch), với chuyển khoản VietQR/SePay toàn bộ 100% học phí về thẳng tài khoản ngân hàng của bạn; nếu bật thanh toán thẻ quốc tế qua Stripe, bạn chỉ trả phí xử lý thẻ tiêu chuẩn của cổng thanh toán và STUVIN không thu thêm bất kỳ khoản nào.',
     answerEn:
-      'Strictly 0%. Unlike international platforms (which take 2.5% on every checkout), STUVIN charges 0% transaction fee. 100% of member payments flow directly to your bank account.',
+      'Strictly 0% STUVIN platform transaction fees. Unlike legacy platforms that add 2.5% on every checkout, direct VietQR/SePay bank transfers flow 100% straight to your bank account; if you enable card payments via Stripe, only standard Stripe card-processing fees apply and STUVIN takes 0%.',
   },
   {
     id: 'faq-2',
@@ -466,9 +553,9 @@ const FAQS_RIGHT: FaqItem[] = [
     questionVi: 'STUVIN có giá rẻ hơn các nền tảng quốc tế như thế nào?',
     questionEn: 'How does STUVIN compare to international platforms?',
     answerVi:
-      'STUVIN rẻ hơn từ 3 đến 4 lần so với các phần mềm studio quốc tế. Gói Starter chỉ 249,000đ/tháng ($19/mo), gói Pro chỉ 599,000đ/tháng ($49/mo), gói Scale chỉ 1,199,000đ/tháng ($99/mo) kèm 0% phí giao dịch và hỗ trợ cả Stripe quốc tế lẫn VietQR / Zalo ZNS tại Việt Nam.',
+      `STUVIN rẻ hơn từ 3 đến 4 lần so với các phần mềm studio quốc tế. Giá thanh toán theo tháng cho Starter chỉ ${formatVnd(STARTER_PLAN.monthlyPrice)}/tháng ($${STARTER_PLAN.monthlyPriceUSD}/mo), Pro chỉ ${formatVnd(PRO_PLAN.monthlyPrice)}/tháng ($${PRO_PLAN.monthlyPriceUSD}/mo), Scale chỉ ${formatVnd(SCALE_PLAN.monthlyPrice)}/tháng ($${SCALE_PLAN.monthlyPriceUSD}/mo) — và giảm thêm 20% khi thanh toán theo năm (chỉ từ ${formatVnd(getAnnualMonthly(STARTER_PLAN.annualPrice))}/tháng / $${getAnnualMonthly(STARTER_PLAN.annualPriceUSD)}/mo), kèm 0% phí giao dịch nền tảng và hỗ trợ Stripe, SePay & VietQR.`,
     answerEn:
-      'STUVIN is 3x to 4x more affordable than legacy studio platforms like Mindbody or Momence. Starter is $19/mo, Pro is $49/mo, and Scale is $99/mo with 0% platform transaction fees and open-core transparency.',
+      `STUVIN is 3x to 4x more affordable than legacy studio platforms like Mindbody or Momence. Monthly billing is $${STARTER_PLAN.monthlyPriceUSD}/mo for Starter, $${PRO_PLAN.monthlyPriceUSD}/mo for Pro, and $${SCALE_PLAN.monthlyPriceUSD}/mo for Scale — or save 20% with annual billing ($${getAnnualMonthly(STARTER_PLAN.annualPriceUSD)} / $${getAnnualMonthly(PRO_PLAN.annualPriceUSD)} / $${getAnnualMonthly(SCALE_PLAN.annualPriceUSD)} per mo) with 0% platform transaction fees and open-core transparency.`,
   },
   {
     id: 'faq-5',
@@ -484,9 +571,9 @@ const FAQS_RIGHT: FaqItem[] = [
     questionVi: 'Studio có nhiều chi nhánh nên chọn gói nào?',
     questionEn: 'Which plan should multi-location studios choose?',
     answerVi:
-      'Gói Starter phù hợp cho 1 cơ sở, gói Pro bao gồm sẵn đến 3 cơ sở và gói Scale (1,199,000đ/tháng) bao gồm đến 10 cơ sở cùng thẻ tập All-Access liên chi nhánh, báo cáo so sánh và Open API. Bạn có thể mua thêm Add-on cơ sở bổ sung linh hoạt chỉ 149,000đ/cơ sở/tháng cho mọi gói trả phí.',
+      `Gói Starter phù hợp cho ${STARTER_PLAN.quotas.locations} cơ sở, gói Pro bao gồm sẵn đến ${PRO_PLAN.quotas.locations} cơ sở và gói Scale (${formatVnd(SCALE_PLAN.monthlyPrice)}/tháng theo tháng, hoặc ${formatVnd(getAnnualMonthly(SCALE_PLAN.annualPrice))}/tháng khi trả năm) bao gồm đến ${SCALE_PLAN.quotas.locations} cơ sở cùng thẻ tập All-Access liên chi nhánh, báo cáo so sánh và Open API. Bạn có thể mua thêm Add-on cơ sở bổ sung linh hoạt ${formatVnd(EXTRA_LOCATION_ADDON.monthlyPrice)}/cơ sở/tháng (chỉ ${formatVnd(getAnnualMonthly(EXTRA_LOCATION_ADDON.annualPrice))}/cơ sở/tháng khi trả năm) cho mọi gói trả phí.`,
     answerEn:
-      'Starter covers 1 location, Pro includes up to 3 locations, and Scale ($99/mo) includes up to 10 locations with cross-branch All-Access passes, consolidated reporting, and Open API. Extra locations can be added to any paid plan for just $10/location/mo.',
+      `Starter covers ${STARTER_PLAN.quotas.locations} location, Pro includes up to ${PRO_PLAN.quotas.locations} locations, and Scale ($${SCALE_PLAN.monthlyPriceUSD}/mo monthly, or $${getAnnualMonthly(SCALE_PLAN.annualPriceUSD)}/mo billed annually) includes up to ${SCALE_PLAN.quotas.locations} locations with cross-branch All-Access passes, consolidated reporting, and Open API. Extra locations can be added to any paid plan for $${EXTRA_LOCATION_ADDON.monthlyPriceUSD}/location/mo billed monthly, or $${getAnnualMonthly(EXTRA_LOCATION_ADDON.annualPriceUSD)}/location/mo billed annually.`,
   },
   {
     id: 'faq-8',
@@ -505,16 +592,26 @@ const FAQS_RIGHT: FaqItem[] = [
 
 export function PricingClient() {
   const locale = useLocale()
-  const isVi = locale === 'vi'
+  const isVi = locale !== 'en'
 
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('annual')
+  const officialTiers = getOfficialTiers(billingCycle)
   const [openFaqIds, setOpenFaqIds] = useState<string[]>(['faq-1', 'faq-4'])
   const [quoteModalPlan, setQuoteModalPlan] = useState<string | null>(null)
   const [quoteFormSubmitted, setQuoteFormSubmitted] = useState(false)
+  const [quoteSubmitting, setQuoteSubmitting] = useState(false)
+  const [quoteError, setQuoteError] = useState<string | null>(null)
   const [quoteName, setQuoteName] = useState('')
   const [quotePhone, setQuotePhone] = useState('')
   const [quoteStudio, setQuoteStudio] = useState('')
   const [quoteMembers, setQuoteMembers] = useState('')
+  const quoteCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (quoteCloseTimerRef.current) clearTimeout(quoteCloseTimerRef.current)
+    }
+  }, [])
 
   const toggleFaq = (id: string) => {
     setOpenFaqIds((prev) =>
@@ -524,29 +621,49 @@ export function PricingClient() {
 
   const handleQuoteSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (quoteSubmitting) return
+    if (quotePhone.trim().length < 8) {
+      setQuoteError(isVi ? 'Số điện thoại phải có ít nhất 8 chữ số.' : 'Phone number must be at least 8 characters.')
+      return
+    }
+    setQuoteSubmitting(true)
+    setQuoteError(null)
     try {
-      await fetch('/api/public/webchat/lead', {
+      const res = await fetch('/api/public/webchat/lead', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studioSlug: 'stuvin-platform',
-          name: quoteName.trim() || 'Pricing Quote Lead',
-          phone: quotePhone.trim() || '0900000000',
+          name: quoteName.trim(),
+          phone: quotePhone.trim(),
           message: `[Pricing Plan: ${quoteModalPlan || 'Custom'}] ${quoteStudio.trim()} (${quoteMembers.trim()})`,
         }),
       })
+      const json = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok) {
+        setQuoteError(
+          json.error ||
+            (isVi ? 'Không thể gửi yêu cầu lúc này. Vui lòng thử lại.' : 'Unable to submit request right now. Please try again.'),
+        )
+        return
+      }
+      setQuoteFormSubmitted(true)
+      setQuoteName('')
+      setQuotePhone('')
+      setQuoteStudio('')
+      setQuoteMembers('')
+      if (quoteCloseTimerRef.current) clearTimeout(quoteCloseTimerRef.current)
+      quoteCloseTimerRef.current = setTimeout(() => {
+        setQuoteModalPlan(null)
+        setQuoteFormSubmitted(false)
+      }, 2800)
     } catch {
-      // Non-fatal fallback
+      setQuoteError(
+        isVi ? 'Lỗi kết nối mạng. Vui lòng thử lại.' : 'Network error. Please try again.',
+      )
+    } finally {
+      setQuoteSubmitting(false)
     }
-    setQuoteFormSubmitted(true)
-    setQuoteName('')
-    setQuotePhone('')
-    setQuoteStudio('')
-    setQuoteMembers('')
-    setTimeout(() => {
-      setQuoteModalPlan(null)
-      setQuoteFormSubmitted(false)
-    }, 2800)
   }
 
   return (
@@ -749,7 +866,7 @@ export function PricingClient() {
               textAlign: 'left',
             }}
           >
-            {OFFICIAL_TIERS.map((tier) => {
+            {officialTiers.map((tier) => {
               const Icon = tier.icon
               const isDark = tier.isPopular
               const currentPrice =
@@ -1256,14 +1373,13 @@ export function PricingClient() {
                 boxShadow: '0 16px 36px -10px rgba(0, 0, 0, 0.12)',
               }}
             >
-              <img
+              <Image
                 src="/images/2-pilates.jpg"
                 alt="STUVIN Studio Onboarding & Migration"
+                fill
+                sizes="(max-width: 1100px) 100vw, 45vw"
                 style={{
-                  width: '100%',
-                  height: '100%',
                   objectFit: 'cover',
-                  display: 'block',
                 }}
               />
               <div
@@ -1379,7 +1495,7 @@ export function PricingClient() {
                     isVi ? 'Chuyển đổi chuẩn xác từ file Excel, Google Sheets, KiotViet, Mindbody' : 'Seamless data import from Excel, Google Sheets, Mindbody, or KiotViet',
                     isVi ? 'Thiết lập phòng tập, gói thẻ, quy định bảo lưu và lịch học trong 24 giờ' : 'Full studio setup, pricing tiers, and class schedules ready in 24 hours',
                     isVi ? 'Đào tạo trực tiếp 1-1 cho chủ studio, nhân sự lễ tân và đội ngũ giáo viên' : '1-on-1 personalized training for studio owners, front-desk & instructors',
-                    isVi ? 'Cam kết 0% phí giao dịch — 100% học phí chuyển thẳng vào VietQR của bạn' : 'Strictly 0% transaction fee — 100% of revenue flows straight to your bank',
+                    isVi ? 'Cam kết 0% phí giao dịch nền tảng — hỗ trợ chuyển khoản VietQR về thẳng ngân hàng, SePay & Stripe' : 'Strictly 0% platform transaction fee — direct VietQR/SePay bank transfers & Stripe support',
                   ].map((item, idx) => (
                     <div
                       key={idx}
@@ -1551,7 +1667,7 @@ export function PricingClient() {
                       {isVi ? addon.name : addon.nameEn}
                     </h4>
 
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', marginBottom: '4px' }}>
                       <span
                         style={{
                           fontFamily: 'var(--font-manrope)',
@@ -1560,9 +1676,21 @@ export function PricingClient() {
                           color: '#0D9488',
                         }}
                       >
-                        {isVi ? addon.price : addon.priceEn}
+                        {billingCycle === 'annual'
+                          ? (isVi ? addon.annualPrice : addon.annualPriceEn)
+                          : (isVi ? addon.price : addon.priceEn)}
                       </span>
                       <span style={{ fontSize: '11.5px', color: '#64748B' }}>{isVi ? addon.period : addon.periodEn}</span>
+                    </div>
+
+                    <div style={{ fontSize: '11.5px', color: '#0F766E', fontWeight: 600, marginBottom: '10px' }}>
+                      {billingCycle === 'annual'
+                        ? (isVi
+                            ? `Thanh toán năm (${addon.annualBilledVi}/năm) • Giảm ${addon.discountPctVi}%`
+                            : `Billed annually (${addon.annualBilledEn}/yr) • Save ${addon.discountPctEn}%`)
+                        : (isVi
+                            ? `Thanh toán theo tháng • Trả năm chỉ ${addon.annualPrice}${addon.period}`
+                            : `Monthly billing • ${addon.annualPriceEn}${addon.periodEn} billed annually`)}
                     </div>
 
                     <p style={{ fontSize: '12.5px', color: '#64748B', lineHeight: 1.5, margin: 0 }}>
@@ -1669,28 +1797,28 @@ export function PricingClient() {
                           {typeof row.free === 'boolean' ? (
                             row.free ? <Check size={16} weight="bold" color="#0D9488" style={{ margin: '0 auto' }} /> : <X size={15} color="#CBD5E1" style={{ margin: '0 auto' }} />
                           ) : (
-                            <span style={{ fontWeight: 600 }}>{localizeCellValue(row.free, isVi)}</span>
+                            <span style={{ fontWeight: 600 }}>{localizeCellValue(row.free, isVi, billingCycle)}</span>
                           )}
                         </td>
                         <td style={{ padding: '14px 16px', fontSize: '13px', textAlign: 'center', color: '#475569' }}>
                           {typeof row.starter === 'boolean' ? (
                             row.starter ? <Check size={16} weight="bold" color="#0D9488" style={{ margin: '0 auto' }} /> : <X size={15} color="#CBD5E1" style={{ margin: '0 auto' }} />
                           ) : (
-                            <span style={{ fontWeight: 600 }}>{localizeCellValue(row.starter, isVi)}</span>
+                            <span style={{ fontWeight: 600 }}>{localizeCellValue(row.starter, isVi, billingCycle)}</span>
                           )}
                         </td>
                         <td style={{ padding: '14px 16px', fontSize: '13px', textAlign: 'center', color: '#0D9488', backgroundColor: '#F0FDFA' }}>
                           {typeof row.pro === 'boolean' ? (
                             row.pro ? <Check size={16} weight="bold" color="#0D9488" style={{ margin: '0 auto' }} /> : <X size={15} color="#CBD5E1" style={{ margin: '0 auto' }} />
                           ) : (
-                            <span style={{ fontWeight: 700 }}>{localizeCellValue(row.pro, isVi)}</span>
+                            <span style={{ fontWeight: 700 }}>{localizeCellValue(row.pro, isVi, billingCycle)}</span>
                           )}
                         </td>
                         <td style={{ padding: '14px 16px', fontSize: '13px', textAlign: 'center', color: '#475569' }}>
                           {typeof row.scale === 'boolean' ? (
                             row.scale ? <Check size={16} weight="bold" color="#0D9488" style={{ margin: '0 auto' }} /> : <X size={15} color="#CBD5E1" style={{ margin: '0 auto' }} />
                           ) : (
-                            <span style={{ fontWeight: 600 }}>{localizeCellValue(row.scale, isVi)}</span>
+                            <span style={{ fontWeight: 600 }}>{localizeCellValue(row.scale, isVi, billingCycle)}</span>
                           )}
                         </td>
                       </tr>
@@ -2030,6 +2158,8 @@ export function PricingClient() {
             onClick={(e) => e.stopPropagation()}
           >
             <button
+              type="button"
+              aria-label={isVi ? 'Đóng' : 'Close'}
               onClick={() => setQuoteModalPlan(null)}
               style={{
                 position: 'absolute',
@@ -2058,8 +2188,8 @@ export function PricingClient() {
                 </h3>
                 <p style={{ fontSize: '14px', color: '#64748B', lineHeight: 1.6 }}>
                   {isVi
-                    ? 'Chuyên viên tư vấn giải pháp STUVIN sẽ liên hệ lại qua Zalo/Điện thoại trong vòng 15 phút làm việc để đồng hành cùng bạn.'
-                    : 'A STUVIN specialist will contact you via Phone/Email within 15 minutes to assist your studio.'}
+                    ? 'Chuyên viên tư vấn giải pháp STUVIN sẽ liên hệ lại qua Zalo/Điện thoại trong vòng 2 giờ làm việc để đồng hành cùng bạn.'
+                    : 'A STUVIN specialist will contact you via Phone/Email within 2 business hours to assist your studio.'}
                 </p>
               </div>
             ) : (
@@ -2072,9 +2202,27 @@ export function PricingClient() {
                 </h3>
                 <p style={{ fontSize: '13.5px', color: '#64748B', margin: '0 0 24px 0', lineHeight: 1.5 }}>
                   {isVi
-                    ? 'Điền thông tin bên dưới, chuyên viên kỹ thuật STUVIN sẽ liên hệ hỗ trợ studio của bạn trong vòng 15 phút làm việc.'
-                    : 'Provide your details below and a STUVIN specialist will contact your studio within 15 minutes.'}
+                    ? 'Điền thông tin bên dưới, chuyên viên kỹ thuật STUVIN sẽ liên hệ hỗ trợ studio của bạn trong vòng 2 giờ làm việc.'
+                    : 'Provide your details below and a STUVIN specialist will contact your studio within 2 business hours.'}
                 </p>
+
+                {quoteError && (
+                  <div
+                    role="alert"
+                    style={{
+                      marginBottom: '16px',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      backgroundColor: '#FEF2F2',
+                      border: '1px solid #FECACA',
+                      color: '#991B1B',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {quoteError}
+                  </div>
+                )}
 
                 <form onSubmit={handleQuoteSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                   <div>
@@ -2107,6 +2255,7 @@ export function PricingClient() {
                     </label>
                     <input
                       required
+                      minLength={8}
                       type="tel"
                       name="phone"
                       value={quotePhone}
@@ -2174,6 +2323,7 @@ export function PricingClient() {
 
                   <button
                     type="submit"
+                    disabled={quoteSubmitting}
                     style={{
                       marginTop: '8px',
                       padding: '13px',
@@ -2183,7 +2333,8 @@ export function PricingClient() {
                       fontSize: '14px',
                       fontWeight: 800,
                       border: 'none',
-                      cursor: 'pointer',
+                      cursor: quoteSubmitting ? 'not-allowed' : 'pointer',
+                      opacity: quoteSubmitting ? 0.65 : 1,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -2192,7 +2343,11 @@ export function PricingClient() {
                       fontFamily: 'var(--font-inter)',
                     }}
                   >
-                    <span>{isVi ? 'Gửi thông tin bắt đầu' : 'Submit & Get Started'}</span>
+                    <span>
+                      {quoteSubmitting
+                        ? (isVi ? 'Đang gửi...' : 'Submitting...')
+                        : (isVi ? 'Gửi thông tin bắt đầu' : 'Submit & Get Started')}
+                    </span>
                     <ArrowRight size={16} weight="bold" />
                   </button>
                 </form>

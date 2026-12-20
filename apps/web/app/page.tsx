@@ -10,9 +10,11 @@ import { PublicOpenSourceSection } from '@/components/marketing/open-source-sect
 import { PublicSolutionsGrid } from '@/components/marketing/solutions-grid'
 import { PublicPricingSection } from '@/components/marketing/pricing-section'
 import { PublicFooter } from '@/components/marketing/footer'
-import { PublicStudioPage } from '@/components/public/public-studio-page'
+import { PublicStudioPage, type PublicStudioData } from '@/components/public/public-studio-page'
 import { prisma, withTenantContext } from '@stuvin/db'
 import { listBlogPosts } from '@stuvin/blog'
+import { EXCLUDED_BLOG_CATEGORY_SLUGS } from '@/lib/blog-localization'
+import { isPublicStripeCheckoutAvailable } from '@/lib/public-stripe-availability'
 
 export const dynamic = 'force-dynamic'
 
@@ -69,7 +71,6 @@ export default async function HomePage() {
           monthDotsRaw,
           rawOfferings,
           allStudioSchedules,
-          customerTags,
         ] = await Promise.all([
           tx.instructorProfile.findMany({
             where: { organizationId: org.id, deletedAt: null },
@@ -126,11 +127,11 @@ export default async function HomePage() {
               deletedAt: null,
               status: { not: 'CANCELLED' },
               startsAt: {
-                gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-                lte: new Date(new Date().getFullYear(), new Date().getMonth() + 3, 0),
+                gte: new Date(targetMid.getTime() - 45 * 24 * 3600 * 1000),
+                lte: new Date(targetMid.getTime() + 90 * 24 * 3600 * 1000),
               },
             },
-            select: { startsAt: true },
+            select: { startsAt: true, classScheduleId: true },
           }),
           tx.offering.findMany({
             where: { organizationId: org.id, status: 'ACTIVE', deletedAt: null },
@@ -144,14 +145,17 @@ export default async function HomePage() {
             orderBy: { createdAt: 'asc' },
           }),
           tx.classSchedule.findMany({
-            where: { organizationId: org.id, deletedAt: null },
+            where: {
+              organizationId: org.id,
+              deletedAt: null,
+              isPrivate: false,
+              classType: { not: 'PRIVATE_CLASS' },
+            },
             select: { id: true, classType: true, tags: true },
           }),
-          tx.customerTagDefinition.findMany({
-            where: { organizationId: org.id, status: 'ACTIVE', deletedAt: null },
-            select: { name: true },
-          }),
         ])
+
+        const publicScheduleIdSet = new Set(allStudioSchedules.map((s) => s.id))
 
         const availableClassTypes = Array.from(
           new Set(allStudioSchedules.map((s) => s.classType || 'CLASS')),
@@ -159,10 +163,9 @@ export default async function HomePage() {
 
         const allTags = Array.from(
           new Set(
-            [
-              ...customerTags.map((t) => t.name.trim()),
-              ...allStudioSchedules.flatMap((s) => (Array.isArray(s.tags) ? s.tags : []).map((t) => t.trim())),
-            ].filter(Boolean),
+            allStudioSchedules
+              .flatMap((s) => (Array.isArray(s.tags) ? s.tags : []).map((t) => t.trim()))
+              .filter(Boolean),
           ),
         )
 
@@ -207,12 +210,19 @@ export default async function HomePage() {
           fullName: i.staffProfile?.fullName ?? (isVi ? 'Huấn luyện viên' : 'Instructor'),
           avatarUrl: i.staffProfile?.avatarUrl ?? null,
           specialties: i.specialties,
+          bio: i.bio ?? null,
         }))
         const teacherMap = new Map(teachers.map((t) => [t.id, t]))
 
         const orgSettings = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>
         const businessInfo = (typeof orgSettings.business === 'object' && orgSettings.business !== null ? orgSettings.business : {}) as Record<string, unknown>
         const brandInfo = (typeof orgSettings.brand === 'object' && orgSettings.brand !== null ? orgSettings.brand : {}) as Record<string, unknown>
+        const storefrontInfo = (typeof orgSettings.storefront === 'object' && orgSettings.storefront !== null ? orgSettings.storefront : {}) as Record<string, unknown>
+        const policiesInfo = (typeof orgSettings.policies === 'object' && orgSettings.policies !== null ? orgSettings.policies : {}) as Record<string, unknown>
+        const waiversInfo = (typeof orgSettings.waivers === 'object' && orgSettings.waivers !== null ? orgSettings.waivers : {}) as Record<string, unknown>
+        const taxInfo = (typeof orgSettings.taxAndTipping === 'object' && orgSettings.taxAndTipping !== null ? orgSettings.taxAndTipping : {}) as Record<string, unknown>
+        const offeringsCfg = (typeof orgSettings.offerings === 'object' && orgSettings.offerings !== null ? orgSettings.offerings : {}) as Record<string, unknown>
+        const showShopProducts = storefrontInfo.showShopProducts === true
         const removeBrandingConfigured = brandInfo.removeBranding === true
         const canRemoveBranding = org.planTier === 'SCALE' || org.planTier === 'PRO' || org.planTier === 'ENTERPRISE' || org.planTier === 'PROFESSIONAL'
         const hideBranding = Boolean(removeBrandingConfigured && canRemoveBranding)
@@ -221,14 +231,19 @@ export default async function HomePage() {
           const schedule = scheduleMap.get(session.classScheduleId)
           if (!schedule) return null
 
-          const teacherId = session.overrideInstructorProfileId || schedule.instructorProfileId || (session as any).overrideTeacherId || (schedule as any).teacherId
+          // STUVIN specification: Private classes do not show on the public schedule
+          if (schedule.isPrivate || schedule.classType === 'PRIVATE_CLASS') {
+            return null
+          }
+
+          const teacherId = session.overrideInstructorProfileId || schedule.instructorProfileId || ''
           const teacher = teacherId ? teacherMap.get(teacherId) : null
           const teacherName = teacher?.fullName || (isVi ? 'Đội ngũ Huấn luyện viên' : 'Instructor Team')
           const teacherAvatar = teacher?.avatarUrl || null
 
           const maxCap = schedule.maxCapacity ?? 15
           const confirmedCount = session.enrollments?.length ?? 0
-          const holdCount = (session as any).checkoutSessions?.length ?? 0
+          const holdCount = session.checkoutSessions?.length ?? 0
           const enrolledCount = confirmedCount + holdCount
           const spotsLeft = Math.max(0, maxCap - enrolledCount)
 
@@ -251,7 +266,7 @@ export default async function HomePage() {
             teacherId,
             teacherName,
             teacherAvatar,
-            teacherBio: teacher?.specialties ? teacher.specialties.join(', ') : null,
+            teacherBio: teacher?.bio || null,
             locationId: schedule.locationId || null,
             locationName: schedule.location?.name || (isVi ? 'Studio chính' : 'Main Studio'),
             locationAddress: schedule.location?.address || (businessInfo.address as string | undefined) || '',
@@ -263,7 +278,7 @@ export default async function HomePage() {
             status: session.status,
             classType: schedule.classType || 'CLASS',
             tags: Array.isArray(schedule.tags) ? schedule.tags : [],
-            bannerImageUrl: (schedule as any).bannerImageUrl || null,
+            bannerImageUrl: schedule.bannerImageUrl || null,
           }
         }
 
@@ -274,7 +289,11 @@ export default async function HomePage() {
         const formattedUpcoming = upcomingFiltered.map(formatSession).filter(Boolean)
 
         const datesWithSessions = Array.from(
-          new Set(monthDotsRaw.map((s) => formatLocalDate(s.startsAt))),
+          new Set(
+            monthDotsRaw
+              .filter((s) => publicScheduleIdSet.has(s.classScheduleId))
+              .map((s) => formatLocalDate(s.startsAt)),
+          ),
         )
 
         const offerings = rawOfferings.map((off) => ({
@@ -344,6 +363,22 @@ export default async function HomePage() {
             locale: org.locale || 'vi-VN',
             currency: org.currency || 'VND',
             hideBranding,
+            showShopProducts,
+            stripeEnabled: isPublicStripeCheckoutAvailable(orgSettings).enabled,
+            advanceBookingDays: typeof offeringsCfg.advanceBookingDays === 'number' && offeringsCfg.advanceBookingDays > 0
+              ? offeringsCfg.advanceBookingDays
+              : 14,
+            waiver: {
+              required: waiversInfo.required === true || policiesInfo.waiverRequired === true,
+              title: typeof waiversInfo.title === 'string' && waiversInfo.title.trim() ? waiversInfo.title.trim() : '',
+              text: typeof waiversInfo.waiverText === 'string' && waiversInfo.waiverText.trim() ? waiversInfo.waiverText.trim() : '',
+            },
+            taxConfig: {
+              salesTaxIncluded: taxInfo.salesTaxIncluded !== false,
+              defaultTaxRatePercent: typeof taxInfo.defaultTaxRatePercent === 'number' && Number.isFinite(taxInfo.defaultTaxRatePercent)
+                ? Math.max(0, Math.min(100, taxInfo.defaultTaxRatePercent))
+                : 0,
+            },
           },
           selectedDate: todayStr,
           teachers,
@@ -358,11 +393,11 @@ export default async function HomePage() {
         }
       })
 
-      return <PublicStudioPage initialData={initialData as any} slug={tenant.slug} />
+      return <PublicStudioPage initialData={initialData as unknown as PublicStudioData} slug={tenant.slug} />
     }
   }
 
-  // Preload latest 3 posts from Guides & Tools for the solutions grid
+  // Preload 3 featured/latest playbooks (1 from each public blog category) for Resources & Studio Playbooks
   let latestGuides: Array<{
     id: string
     title: string
@@ -374,13 +409,40 @@ export default async function HomePage() {
   }> = []
 
   try {
-    const { posts } = await listBlogPosts({
-      categorySlug: 'guides-tools',
-      limit: 3,
-      page: 1,
-      status: 'PUBLISHED',
-    })
-    latestGuides = posts.map((p) => ({
+    const blogLocale = isVi ? 'vi' : 'en'
+    const featuredCategorySlugs = ['quan-tri-studio', 'tang-truong-giu-chan', 'huong-dan-stuvin'] as const
+    const perCategoryResults = await Promise.all(
+      featuredCategorySlugs.map((categorySlug) =>
+        listBlogPosts({
+          categorySlug,
+          limit: 1,
+          page: 1,
+          status: 'PUBLISHED',
+          locale: blogLocale,
+        })
+      )
+    )
+
+    const pickedPosts = perCategoryResults.flatMap((res) => res.posts).filter(Boolean)
+
+    if (pickedPosts.length < 3) {
+      const fallbackRes = await listBlogPosts({
+        excludeCategorySlugs: [...EXCLUDED_BLOG_CATEGORY_SLUGS],
+        limit: 3,
+        page: 1,
+        status: 'PUBLISHED',
+        locale: blogLocale,
+      })
+      const existingIds = new Set(pickedPosts.map((p) => p.id))
+      for (const p of fallbackRes.posts) {
+        if (!existingIds.has(p.id) && pickedPosts.length < 3) {
+          pickedPosts.push(p)
+          existingIds.add(p.id)
+        }
+      }
+    }
+
+    latestGuides = pickedPosts.slice(0, 3).map((p) => ({
       id: p.id,
       title: p.title,
       slug: p.slug,

@@ -1366,14 +1366,18 @@ model ClassSchedule {
 }
 
 model ClassReview {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
   organizationId    String
   classScheduleId   String
   customerProfileId String
   rating            Int // 1 to 5
-  comment           String?  @db.VarChar(1000)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  comment           String?   @db.VarChar(1000)
+  isPublished       Boolean   @default(true)
+  studioReply       String?   @db.VarChar(1000)
+  repliedAt         DateTime?
+  repliedByUserId   String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   classSchedule   ClassSchedule   @relation(fields: [classScheduleId], references: [id], onDelete: Cascade)
   customerProfile CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Cascade)
@@ -1765,7 +1769,7 @@ enum PayrollComponentType {
   BASE_SALARY // Lương cứng cố định mỗi kỳ
   PER_SESSION // Lương theo số buổi dạy thực tế (ClassSession.status = COMPLETED)
   ALLOWANCE // Phụ cấp (xăng xe, điện thoại, ...) — thêm thủ công hoặc từ config
-  // COMMISSION — Phase 2 (theo số học viên PRESENT, cần join AttendanceRecord)
+  COMMISSION // Hoa hồng (% doanh thu / thưởng sĩ số bậc thang)
 }
 
 // ============================================================
@@ -3957,9 +3961,15 @@ enum StepActionType {
   WAIT_DURATION
   WAIT_UNTIL_LOCAL_TIME
   SEND_EMAIL
+  SEND_SMS
+  SEND_ZALO
+  SEND_PUSH
   ADD_CUSTOMER_TAG
   REMOVE_CUSTOMER_TAG
   CREATE_STAFF_TASK
+  ISSUE_DISCOUNT
+  UPDATE_LEAD_STAGE
+  CALL_WEBHOOK
 }
 
 enum StepExecutionResult {
@@ -4851,11 +4861,14 @@ model MediaCollection {
 }
 
 model MediaCollectionItem {
-  id             String @id @default(cuid())
-  organizationId String
-  collectionId   String
-  assetId        String
-  sortOrder      Int
+  id                        String    @id @default(cuid())
+  organizationId            String
+  collectionId              String
+  assetId                   String
+  sortOrder                 Int
+  unlockDelayDays           Int?
+  unlockAt                  DateTime?
+  requirePreviousCompletion Boolean   @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -8358,4 +8371,247 @@ model NetworkPurchaseCommand {
   @@unique([id, issuerOrganizationId])
   @@index([issuerOrganizationId, actorId, recordedAt, id])
   @@map("network_purchase_commands")
+}
+
+// ============================================================
+// DOMAIN: BELT & LEVEL TRACKING (app-belt-tracking)
+// ============================================================
+
+model ProgressionTrack {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String    @db.VarChar(120)
+  discipline     String?   @db.VarChar(80)
+  description    String?   @db.Text
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+  deletedBy      String?
+
+  levels     BeltLevel[]
+  progresses CustomerLevelProgress[]
+  promotions PromotionEvent[]
+
+  @@index([organizationId])
+  @@index([organizationId, isActive])
+  @@map("progression_tracks")
+}
+
+model BeltLevel {
+  id                 String    @id @default(cuid())
+  organizationId     String
+  trackId            String
+  track              ProgressionTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  name               String    @db.VarChar(100)
+  colorHex           String    @default("#6366F1") @db.VarChar(20)
+  orderIndex         Int
+  minClassesRequired Int       @default(0)
+  minMonthsRequired  Int       @default(0)
+  description        String?   @db.Text
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  currentHolders CustomerLevelProgress[]
+
+  @@unique([trackId, orderIndex])
+  @@index([organizationId, trackId])
+  @@map("belt_levels")
+}
+
+model CustomerLevelProgress {
+  id                      String           @id @default(cuid())
+  organizationId          String
+  customerId              String
+  trackId                 String
+  track                   ProgressionTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  currentLevelId          String
+  currentLevel            BeltLevel        @relation(fields: [currentLevelId], references: [id], onDelete: Restrict)
+  classesCompletedAtLevel Int              @default(0)
+  promotedAt              DateTime         @default(now())
+  eligibleForNext         Boolean          @default(false)
+  notes                   String?          @db.Text
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  @@unique([organizationId, customerId, trackId])
+  @@index([organizationId, trackId])
+  @@index([organizationId, customerId])
+  @@map("customer_level_progress")
+}
+
+model PromotionEvent {
+  id               String           @id @default(cuid())
+  organizationId   String
+  customerId       String
+  trackId          String
+  track            ProgressionTrack @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  fromLevelId      String?
+  toLevelId        String
+  approvedByUserId String
+  promotedAt       DateTime         @default(now())
+  notes            String?          @db.Text
+  createdAt        DateTime         @default(now())
+
+  @@index([organizationId, customerId])
+  @@index([organizationId, trackId])
+  @@map("promotion_events")
+}
+
+// ============================================================
+// DOMAIN: AUTOMATED BOOKKEEPING — STUDIO EXPENSES (app-automated-bookkeeping)
+// ============================================================
+
+model StudioExpense {
+  id              String    @id @default(cuid())
+  organizationId  String
+  category        String    @db.VarChar(60) // RENT | UTILITIES | MARKETING | EQUIPMENT | SOFTWARE | SUPPLIES | OTHER
+  title           String    @db.VarChar(200)
+  amount          Decimal   @db.Decimal(19, 4)
+  currency        String    @default("VND") @db.VarChar(3)
+  expenseDate     DateTime
+  vendor          String?   @db.VarChar(150)
+  receiptUrl      String?   @db.Text
+  notes           String?   @db.Text
+  createdByUserId String
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+  deletedBy       String?
+
+  @@index([organizationId, expenseDate])
+  @@index([organizationId, category])
+  @@map("studio_expenses")
+}
+
+// ============================================================
+// DOMAIN: POS SHIFT & CASH DRAWER (app-pos)
+// ============================================================
+
+enum PosShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum CashDrawerMovementType {
+  PAY_IN
+  PAY_OUT
+  CASH_SALE
+  CASH_REFUND
+}
+
+model PosShift {
+  id             String         @id @default(cuid())
+  organizationId String
+  locationId     String?
+  openedByUserId String
+  closedByUserId String?
+  status         PosShiftStatus @default(OPEN)
+  openingCash    Decimal        @db.Decimal(19, 4)
+  expectedCash   Decimal?       @db.Decimal(19, 4)
+  countedCash    Decimal?       @db.Decimal(19, 4)
+  varianceCash   Decimal?       @db.Decimal(19, 4)
+  currency       String         @default("VND") @db.VarChar(3)
+  notes          String?        @db.Text
+  openedAt       DateTime       @default(now())
+  closedAt       DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  movements CashDrawerMovement[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, openedAt])
+  @@map("pos_shifts")
+}
+
+model CashDrawerMovement {
+  id             String                 @id @default(cuid())
+  organizationId String
+  shiftId        String
+  shift          PosShift               @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  type           CashDrawerMovementType
+  amount         Decimal                @db.Decimal(19, 4)
+  reason         String                 @db.VarChar(300)
+  posOrderId     String?
+  actorUserId    String
+  createdAt      DateTime               @default(now())
+
+  @@index([organizationId, shiftId])
+  @@map("cash_drawer_movements")
+}
+
+// ============================================================
+// DOMAIN: STUVIN PUBLIC DEVELOPER API & OUTBOUND WEBHOOKS
+// ============================================================
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+  DEAD_LETTER
+}
+
+model StudioApiKey {
+  id              String    @id @default(cuid())
+  organizationId  String
+  name            String    @db.VarChar(120)
+  keyPrefix       String    @db.VarChar(24) // e.g. "stv_live_a1b2c3d4"
+  keyHash         String    @unique @db.VarChar(128) // SHA-256 hex digest
+  scopes          String[]  @default([])
+  rateLimitPerMin Int       @default(120)
+  lastUsedAt      DateTime?
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  createdByUserId String
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([organizationId, revokedAt])
+  @@map("studio_api_keys")
+}
+
+model WebhookEndpoint {
+  id               String    @id @default(cuid())
+  organizationId   String
+  name             String    @db.VarChar(120)
+  url              String    @db.Text
+  encryptedSecret  String    @db.Text
+  subscribedEvents String[]  @default([])
+  isActive         Boolean   @default(true)
+  failureCount     Int       @default(0)
+  lastSuccessAt    DateTime?
+  lastFailureAt    DateTime?
+  createdByUserId  String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
+
+  deliveries WebhookDelivery[]
+
+  @@index([organizationId, isActive])
+  @@map("webhook_endpoints")
+}
+
+model WebhookDelivery {
+  id             String                @id @default(cuid())
+  organizationId String
+  endpointId     String
+  endpoint       WebhookEndpoint       @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  eventId        String                @db.VarChar(120)
+  eventType      String                @db.VarChar(100)
+  payload        Json
+  status         WebhookDeliveryStatus @default(PENDING)
+  httpStatus     Int?
+  responseBody   String?               @db.Text
+  attempts       Int                   @default(0)
+  nextRetryAt    DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@index([organizationId, endpointId, createdAt])
+  @@index([status, nextRetryAt])
+  @@map("webhook_deliveries")
 }

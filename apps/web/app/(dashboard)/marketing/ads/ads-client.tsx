@@ -26,6 +26,9 @@ export function AdsClient() {
   // Pixels state
   const [metaPixelId, setMetaPixelId] = useState('')
   const [tiktokPixelId, setTiktokPixelId] = useState('')
+  const [metaCapiAccessToken, setMetaCapiAccessToken] = useState('')
+  const [hasMetaCapiToken, setHasMetaCapiToken] = useState(false)
+  const [metaTestEventCode, setMetaTestEventCode] = useState('')
   const [isPixelSaved, setIsPixelSaved] = useState(false)
 
   // UTM generator state
@@ -35,8 +38,14 @@ export function AdsClient() {
   const [copiedLink, setCopiedLink] = useState(false)
 
   // Load existing pixels & slug
-  const { data: pixelsRes } = useQuery<{
-    data: { metaPixelId: string; tiktokPixelId: string; studioSlug?: string }
+  const { data: pixelsRes, refetch: refetchPixels } = useQuery<{
+    data: {
+      metaPixelId: string
+      tiktokPixelId: string
+      hasMetaCapiToken?: boolean
+      metaTestEventCode?: string
+      studioSlug?: string
+    }
   }>({
     queryKey: ['marketing-pixels-settings'],
     queryFn: async () => {
@@ -50,12 +59,20 @@ export function AdsClient() {
     if (pixelsRes?.data) {
       if (pixelsRes.data.metaPixelId) setMetaPixelId(pixelsRes.data.metaPixelId)
       if (pixelsRes.data.tiktokPixelId) setTiktokPixelId(pixelsRes.data.tiktokPixelId)
+      setHasMetaCapiToken(Boolean(pixelsRes.data.hasMetaCapiToken))
+      if (pixelsRes.data.metaTestEventCode) setMetaTestEventCode(pixelsRes.data.metaTestEventCode)
       if (pixelsRes.data.studioSlug) setStudioSlug(pixelsRes.data.studioSlug)
     }
   }, [pixelsRes])
 
   const savePixelsMutation = useMutation({
-    mutationFn: async (payload: { metaPixelId: string; tiktokPixelId: string }) => {
+    mutationFn: async (payload: {
+      metaPixelId: string
+      tiktokPixelId: string
+      metaCapiAccessToken?: string
+      clearMetaCapiToken?: boolean
+      metaTestEventCode?: string
+    }) => {
       const res = await fetch('/api/marketing/pixels', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -66,6 +83,8 @@ export function AdsClient() {
       return json
     },
     onSuccess: () => {
+      setMetaCapiAccessToken('')
+      void refetchPixels()
       setIsPixelSaved(true)
       setTimeout(() => setIsPixelSaved(false), 3000)
     },
@@ -144,11 +163,61 @@ export function AdsClient() {
               />
             </div>
 
-            <div className="pt-2">
+            <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold">
+                  {isEn ? 'Meta Conversions API (CAPI) Access Token' : 'Meta Conversions API (CAPI) Access Token'}
+                </label>
+                {hasMetaCapiToken && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-md">
+                    <CheckCircle size={12} weight="fill" />
+                    {isEn ? 'Encrypted token saved' : 'Đã lưu mã hóa AES-256'}
+                  </span>
+                )}
+              </div>
+              <input
+                type="password"
+                value={metaCapiAccessToken}
+                onChange={(e) => setMetaCapiAccessToken(e.target.value)}
+                placeholder={
+                  hasMetaCapiToken
+                    ? (isEn ? 'Enter new token to rotate (leave blank to keep)' : 'Nhập token mới để thay thế (để trống nếu giữ nguyên)')
+                    : 'EAAGm0PX4ZCps...'
+                }
+                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-default)] font-mono bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
+              />
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {isEn
+                  ? 'Sends server-side Purchase & CompleteRegistration events directly to Meta Graph API (immune to ad blockers / iOS ITP).'
+                  : 'Gửi sự kiện Purchase / CompleteRegistration trực tiếp từ server STUVIN lên Meta Graph API (không bị chặn bởi AdBlock / iOS ITP).'}
+              </p>
+
+              <div>
+                <label className="font-semibold block mb-1">
+                  {isEn ? 'Meta Test Event Code (optional)' : 'Mã sự kiện thử nghiệm Meta (Test Event Code - tùy chọn)'}
+                </label>
+                <input
+                  type="text"
+                  value={metaTestEventCode}
+                  onChange={(e) => setMetaTestEventCode(e.target.value)}
+                  placeholder="TEST12345"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-default)] font-mono bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#6366F1]"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 disabled={savePixelsMutation.isPending}
-                onClick={() => savePixelsMutation.mutate({ metaPixelId, tiktokPixelId })}
+                onClick={() =>
+                  savePixelsMutation.mutate({
+                    metaPixelId,
+                    tiktokPixelId,
+                    metaTestEventCode,
+                    ...(metaCapiAccessToken.trim() ? { metaCapiAccessToken: metaCapiAccessToken.trim() } : {}),
+                  })
+                }
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#6366F1] hover:bg-[#5558E6] text-white font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
                 {savePixelsMutation.isPending && <SpinnerGap size={15} className="animate-spin" />}
@@ -156,10 +225,27 @@ export function AdsClient() {
                   {savePixelsMutation.isPending
                     ? (isEn ? 'Saving...' : 'Đang lưu...')
                     : isPixelSaved
-                    ? (isEn ? '✓ Pixel Configuration Saved' : '✓ Đã lưu cấu hình Pixel')
-                    : (isEn ? 'Save Pixel Configuration' : 'Lưu cấu hình Pixel')}
+                    ? (isEn ? '✓ Pixel & CAPI Saved' : '✓ Đã lưu cấu hình Pixel & CAPI')
+                    : (isEn ? 'Save Pixel & CAPI Configuration' : 'Lưu cấu hình Pixel & CAPI')}
                 </span>
               </button>
+              {hasMetaCapiToken && (
+                <button
+                  type="button"
+                  disabled={savePixelsMutation.isPending}
+                  onClick={() =>
+                    savePixelsMutation.mutate({
+                      metaPixelId,
+                      tiktokPixelId,
+                      metaTestEventCode,
+                      clearMetaCapiToken: true,
+                    })
+                  }
+                  className="px-3.5 py-2.5 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold cursor-pointer"
+                >
+                  {isEn ? 'Clear CAPI Token' : 'Xóa CAPI Token'}
+                </button>
+              )}
             </div>
           </div>
         </div>

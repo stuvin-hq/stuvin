@@ -43,6 +43,11 @@ export type {
 } from './payroll.types'
 
 export { PayrollPeriodStatus, PayrollComponentType, parsePeriod, localTimeToUtc } from './payroll.types'
+export {
+  calculateHeadcountTierBonus,
+  calculateRevenueCommission,
+  type HeadcountTier,
+} from './payroll.calculator'
 
 // Validators
 export {

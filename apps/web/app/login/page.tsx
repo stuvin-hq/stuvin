@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { authClient } from "@/lib/auth-client";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -89,6 +89,14 @@ function LoginPageContent() {
   const returnUrlParam =
     searchParams.get("returnUrl") || searchParams.get("redirect");
   const studioParam = searchParams.get("studio");
+  const errorParam = searchParams.get("error");
+  const switchAccountParam =
+    searchParams.get("switch") === "1" || searchParams.get("force") === "1";
+
+  const { data: existingSession, isPending: sessionPending } =
+    authClient.useSession();
+  const [redirectingSession, setRedirectingSession] = useState(false);
+  const submittingRef = useRef(false);
 
   // Failsafe: If loaded on a tenant subdomain, immediately redirect to root domain login
   useEffect(() => {
@@ -136,11 +144,33 @@ function LoginPageContent() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() =>
+    errorParam === "session_expired"
+      ? locale === "vi"
+        ? "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+        : "Your session has expired. Please sign in again."
+      : "",
+  );
   const [loading, setLoading] = useState(false);
   const [twoFactorPending, setTwoFactorPending] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState("");
   const [useBackupCode, setUseBackupCode] = useState(false);
+
+  // Email verification recovery state (when sign-in fails with EMAIL_NOT_VERIFIED)
+  const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
+  const [verifyOtpSent, setVerifyOtpSent] = useState(false);
+  const [verifyOtpCode, setVerifyOtpCode] = useState("");
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyMessage, setVerifyMessage] = useState("");
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
+
+  useEffect(() => {
+    if (verifyCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setVerifyCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [verifyCooldown]);
 
   // Forgot password modal state
   const [forgotModalOpen, setForgotModalOpen] = useState(false);
@@ -201,9 +231,92 @@ function LoginPageContent() {
     }
   }
 
+  // Auto-redirect already-authenticated users on root domain away from /login
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (sessionPending || !existingSession?.user) return;
+    if (
+      errorParam === "session_expired" ||
+      switchAccountParam ||
+      submittingRef.current
+    ) {
+      return;
+    }
+
+    const hostname = window.location.hostname;
+    const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? "localhost";
+    const isSubdomain =
+      (hostname.endsWith(".localhost") && hostname !== "localhost") ||
+      (hostname.endsWith(`.${appDomain}`) &&
+        hostname !== appDomain &&
+        hostname !== `www.${appDomain}`);
+    if (isSubdomain) return;
+
+    let cancelled = false;
+    setRedirectingSession(true);
+
+    async function redirectAuthenticatedUser() {
+      const safeReturn = resolveSafeReturnUrl(returnUrlParam);
+      const targetSlug = safeReturn.slug || studioParam;
+
+      if (targetSlug) {
+        try {
+          const wsRes = await fetch("/api/auth/workspaces");
+          if (wsRes.ok && !cancelled) {
+            const wsData = await wsRes.json();
+            const groupedStudios = groupStudioWorkspaces(
+              wsData.workspaces ?? [],
+            );
+            const targetStudio = groupedStudios.find(
+              (w) => w.slug === targetSlug,
+            );
+            if (targetStudio) {
+              redirectToWorkspace(
+                targetStudio.slug,
+                targetStudio.highestRole,
+                safeReturn.targetPath || "/dashboard",
+                wsData.sessionToken,
+              );
+              return;
+            }
+          }
+        } catch {
+          // Fallback to /app smart launcher below
+        }
+      } else if (
+        safeReturn.isValid &&
+        safeReturn.targetPath &&
+        !safeReturn.targetPath.startsWith("/login")
+      ) {
+        if (!cancelled) {
+          router.replace(safeReturn.targetPath);
+        }
+        return;
+      }
+
+      if (!cancelled) {
+        window.location.replace("/app");
+      }
+    }
+
+    void redirectAuthenticatedUser();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    existingSession?.user,
+    sessionPending,
+    errorParam,
+    switchAccountParam,
+    returnUrlParam,
+    studioParam,
+    router,
+  ]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    submittingRef.current = true;
     setLoading(true);
 
     try {
@@ -228,9 +341,27 @@ function LoginPageContent() {
           password,
         });
         if (res.error) {
-          setError(res.error.message ?? t("errorDefault"));
+          const errCode = (res.error as { code?: string }).code ?? "";
+          const errMsg = res.error.message ?? "";
+          const isUnverified =
+            errCode === "EMAIL_NOT_VERIFIED" ||
+            errMsg.toLowerCase().includes("not verified");
+          if (isUnverified) {
+            setNeedsEmailVerification(true);
+            setError(
+              locale === "vi"
+                ? "Email của bạn chưa được xác thực. Nhấn nút bên dưới để nhận mã xác thực 5 chữ số."
+                : "Your email address is not verified yet. Use the button below to receive a 5-digit verification code.",
+            );
+          } else {
+            setNeedsEmailVerification(false);
+            setError(errMsg || t("errorDefault"));
+          }
           return;
         }
+        setNeedsEmailVerification(false);
+        setVerifyOtpSent(false);
+        setVerifyMessage("");
         setPassword("");
         if (
           res.data &&
@@ -334,13 +465,115 @@ function LoginPageContent() {
         if (isSubdomain) {
           router.push("/dashboard");
         } else {
-          router.push("/register");
+          // Ensure authenticated account has a customer workspace before entering customer portal
+          await fetch("/api/auth/register-customer", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ locale }),
+          }).catch(() => null);
+          router.push("/customer/dashboard");
         }
       }
     } catch {
       setError(t("errorNetwork"));
     } finally {
+      submittingRef.current = false;
       setLoading(false);
+    }
+  }
+
+  async function handleSendLoginVerificationOtp() {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setError(
+        locale === "vi"
+          ? "Vui lòng nhập địa chỉ email hợp lệ trước."
+          : "Please enter a valid email address first.",
+      );
+      return;
+    }
+    setVerifyLoading(true);
+    setVerifyMessage("");
+    try {
+      const res = await fetch("/api/auth/send-verification-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanEmail,
+          locale: locale === "en" ? "en" : "vi",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success !== true) {
+        if (typeof data.retryAfter === "number" && data.retryAfter > 0) {
+          setVerifyCooldown(data.retryAfter);
+        }
+        setError(
+          data.error ||
+            (locale === "vi"
+              ? "Không thể gửi mã xác thực. Vui lòng thử lại."
+              : "Unable to send verification code. Please try again."),
+        );
+        return;
+      }
+      setVerifyOtpSent(true);
+      setVerifyCooldown(20);
+      setError("");
+      setVerifyMessage(
+        locale === "vi"
+          ? `Mã xác thực 5 chữ số đã được gửi tới ${cleanEmail}.`
+          : `A 5-digit verification code has been sent to ${cleanEmail}.`,
+      );
+    } catch {
+      setError(t("errorNetwork"));
+    } finally {
+      setVerifyLoading(false);
+    }
+  }
+
+  async function handleConfirmLoginVerificationOtp() {
+    const cleanEmail = email.trim().toLowerCase();
+    if (verifyOtpCode.trim().length < 5) {
+      setError(
+        locale === "vi"
+          ? "Vui lòng nhập đủ mã xác thực 5 chữ số."
+          : "Please enter the 5-digit verification code.",
+      );
+      return;
+    }
+    setVerifyLoading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/auth/verify-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanEmail,
+          code: verifyOtpCode.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.verified !== true) {
+        setError(
+          data.error ||
+            (locale === "vi"
+              ? "Mã xác thực không chính xác hoặc đã hết hạn."
+              : "Verification code is invalid or expired."),
+        );
+        return;
+      }
+      setNeedsEmailVerification(false);
+      setVerifyOtpSent(false);
+      setVerifyOtpCode("");
+      setVerifyMessage(
+        locale === "vi"
+          ? "Email đã được xác thực thành công! Nhấn Đăng nhập để tiếp tục."
+          : "Email verified successfully! Click Sign In to continue.",
+      );
+    } catch {
+      setError(t("errorNetwork"));
+    } finally {
+      setVerifyLoading(false);
     }
   }
 
@@ -382,6 +615,67 @@ function LoginPageContent() {
     setForgotError("");
     setForgotSuccess(false);
     setForgotModalOpen(true);
+  }
+
+  if (redirectingSession) {
+    return (
+      <main
+        style={{
+          minHeight: "100dvh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background:
+            "linear-gradient(135deg, #0F172A 0%, #1E1B4B 50%, #0F172A 100%)",
+          fontFamily: "var(--font-inter), sans-serif",
+          padding: "28px 16px",
+          color: "white",
+        }}
+      >
+        <div
+          style={{
+            textAlign: "center",
+            backgroundColor: "rgba(30, 41, 59, 0.72)",
+            backdropFilter: "blur(16px)",
+            border: "1px solid rgba(255, 255, 255, 0.12)",
+            borderRadius: "16px",
+            padding: "32px 28px",
+            maxWidth: "380px",
+            width: "100%",
+          }}
+        >
+          <div
+            style={{
+              width: "44px",
+              height: "44px",
+              borderRadius: "12px",
+              backgroundColor: "#FFFFFF",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "6px",
+              marginBottom: "16px",
+            }}
+          >
+            <img
+              src="/logo-icon.png"
+              alt="STUVIN"
+              style={{ width: "100%", height: "100%", objectFit: "contain" }}
+            />
+          </div>
+          <p style={{ margin: "0 0 6px 0", fontSize: "16px", fontWeight: 700 }}>
+            {locale === "vi"
+              ? "Bạn đã đăng nhập vào STUVIN"
+              : "You are already signed in to STUVIN"}
+          </p>
+          <p style={{ margin: 0, fontSize: "13px", color: "#94A3B8" }}>
+            {locale === "vi"
+              ? "Đang chuyển tới bảng điều khiển của bạn..."
+              : "Redirecting to your dashboard..."}
+          </p>
+        </div>
+      </main>
+    );
   }
 
   return (
@@ -549,6 +843,24 @@ function LoginPageContent() {
             boxShadow: "0 20px 40px rgba(0, 0, 0, 0.4)",
           }}
         >
+          {verifyMessage && (
+            <div
+              role="status"
+              style={{
+                backgroundColor: "rgba(16, 185, 129, 0.15)",
+                border: "1px solid rgba(16, 185, 129, 0.35)",
+                borderRadius: "8px",
+                padding: "12px 14px",
+                color: "#6EE7B7",
+                fontSize: "13px",
+                marginBottom: "18px",
+                lineHeight: 1.5,
+              }}
+            >
+              {verifyMessage}
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -567,6 +879,124 @@ function LoginPageContent() {
             </div>
           )}
 
+          {needsEmailVerification && (
+            <div
+              style={{
+                backgroundColor: "rgba(79, 70, 229, 0.14)",
+                border: "1px solid rgba(129, 140, 248, 0.35)",
+                borderRadius: "10px",
+                padding: "14px",
+                marginBottom: "18px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "10px",
+              }}
+            >
+              {!verifyOtpSent ? (
+                <button
+                  type="button"
+                  disabled={verifyLoading || verifyCooldown > 0}
+                  onClick={() => void handleSendLoginVerificationOtp()}
+                  style={{
+                    width: "100%",
+                    padding: "10px 12px",
+                    backgroundColor: "#4F46E5",
+                    border: "none",
+                    borderRadius: "8px",
+                    color: "white",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor: verifyLoading || verifyCooldown > 0 ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {verifyLoading
+                    ? locale === "vi"
+                      ? "Đang gửi mã..."
+                      : "Sending code..."
+                    : locale === "vi"
+                      ? "Gửi mã xác thực 5 chữ số tới Email"
+                      : "Send 5-digit verification code to Email"}
+                </button>
+              ) : (
+                <>
+                  <input
+                    id="login-verify-otp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={5}
+                    value={verifyOtpCode}
+                    onChange={(e) =>
+                      setVerifyOtpCode(e.target.value.replace(/\D/g, "").slice(0, 5))
+                    }
+                    placeholder="12345"
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      backgroundColor: "rgba(15, 23, 42, 0.9)",
+                      border: "1px solid rgba(129, 140, 248, 0.5)",
+                      borderRadius: "8px",
+                      color: "white",
+                      fontSize: "18px",
+                      fontWeight: 700,
+                      letterSpacing: "0.35em",
+                      textAlign: "center",
+                      outline: "none",
+                      boxSizing: "border-box",
+                    }}
+                  />
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      disabled={verifyLoading || verifyOtpCode.length < 5}
+                      onClick={() => void handleConfirmLoginVerificationOtp()}
+                      style={{
+                        flex: 1,
+                        padding: "9px 12px",
+                        backgroundColor: "#10B981",
+                        border: "none",
+                        borderRadius: "8px",
+                        color: "#052E16",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        cursor: verifyLoading || verifyOtpCode.length < 5 ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {verifyLoading
+                        ? locale === "vi"
+                          ? "Đang xác thực..."
+                          : "Verifying..."
+                        : locale === "vi"
+                          ? "Xác thực Email"
+                          : "Verify Email"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={verifyLoading || verifyCooldown > 0}
+                      onClick={() => void handleSendLoginVerificationOtp()}
+                      style={{
+                        padding: "9px 12px",
+                        backgroundColor: "rgba(255, 255, 255, 0.08)",
+                        border: "1px solid rgba(255, 255, 255, 0.16)",
+                        borderRadius: "8px",
+                        color: "#E2E8F0",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        cursor: verifyLoading || verifyCooldown > 0 ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {verifyCooldown > 0
+                        ? `${verifyCooldown}s`
+                        : locale === "vi"
+                          ? "Gửi lại"
+                          : "Resend"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           <form
             onSubmit={handleSubmit}
             style={{ display: "flex", flexDirection: "column", gap: "16px" }}
@@ -575,11 +1005,21 @@ function LoginPageContent() {
               <div style={{ display: "grid", gap: "12px", color: "#CBD5E1" }}>
                 <p>
                   {useBackupCode
-                    ? "Enter one of your unused backup codes."
-                    : "Enter the 6-digit code from your authenticator app."}
+                    ? locale === "vi"
+                      ? "Nhập một trong các mã dự phòng chưa sử dụng của bạn."
+                      : "Enter one of your unused backup codes."
+                    : locale === "vi"
+                      ? "Nhập mã 6 chữ số từ ứng dụng xác thực (Authenticator)."
+                      : "Enter the 6-digit code from your authenticator app."}
                 </p>
                 <label htmlFor="two-factor-code">
-                  {useBackupCode ? "Backup code" : "Authenticator code"}
+                  {useBackupCode
+                    ? locale === "vi"
+                      ? "Mã dự phòng"
+                      : "Backup code"
+                    : locale === "vi"
+                      ? "Mã xác thực 2FA"
+                      : "Authenticator code"}
                 </label>
                 <input
                   id="two-factor-code"
@@ -616,8 +1056,12 @@ function LoginPageContent() {
                   style={{ color: "#C7D2FE" }}
                 >
                   {useBackupCode
-                    ? "Use authenticator app"
-                    : "Use a backup code"}
+                    ? locale === "vi"
+                      ? "Dùng ứng dụng xác thực"
+                      : "Use authenticator app"
+                    : locale === "vi"
+                      ? "Dùng mã dự phòng"
+                      : "Use a backup code"}
                 </button>
                 <button
                   type="button"
@@ -629,7 +1073,7 @@ function LoginPageContent() {
                   }}
                   style={{ color: "#94A3B8" }}
                 >
-                  Back to sign in
+                  {locale === "vi" ? "Quay lại đăng nhập" : "Back to sign in"}
                 </button>
               </div>
             ) : (

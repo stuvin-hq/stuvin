@@ -226,9 +226,11 @@ export async function resolveUserWorkspaces(userId: string): Promise<ResolvedWor
     const role: ResolvedWorkspaceRole =
       rawRole === 'OWNER' || rawRole === 'ADMIN' || rawRole === 'MANAGER'
         ? (rawRole as ResolvedWorkspaceRole)
-        : rawRole === 'TEACHER'
+        : rawRole === 'OPERATOR'
+        ? 'MANAGER'
+        : rawRole === 'TEACHER' || rawRole === 'INSTRUCTOR'
         ? 'INSTRUCTOR'
-        : rawRole === 'RECEPTIONIST' || rawRole === 'STAFF'
+        : rawRole === 'RECEPTIONIST' || rawRole === 'STAFF' || rawRole === 'FRONT_DESK'
         ? 'STAFF'
         : 'CUSTOMER'
     const org = mem.organization

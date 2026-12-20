@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { auth, checkPermission } from '@stuvin/auth'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 
 export async function DELETE(
   _req: NextRequest,
@@ -19,23 +19,27 @@ export async function DELETE(
 
     const { id } = await params
 
-    const existing = await prisma.customerTagDefinition.findFirst({
-      where: { id, organizationId: webCtx.organizationId },
+    const deleted = await withTenantContext(webCtx.organizationId, async (tx) => {
+      const existing = await tx.customerTagDefinition.findFirst({
+        where: { id, organizationId: webCtx.organizationId },
+      })
+
+      if (!existing) {
+        return false
+      }
+
+      await tx.customerTagAssignment.deleteMany({
+        where: { tagId: id, organizationId: webCtx.organizationId },
+      })
+      await tx.customerTagDefinition.delete({
+        where: { id: existing.id },
+      })
+      return true
     })
 
-    if (!existing) {
+    if (!deleted) {
       return NextResponse.json({ error: 'Không tìm thấy thẻ nhãn' }, { status: 404 })
     }
-
-    // Delete assignments and definition
-    await prisma.$transaction([
-      prisma.customerTagAssignment.deleteMany({
-        where: { tagId: id, organizationId: webCtx.organizationId },
-      }),
-      prisma.customerTagDefinition.delete({
-        where: { id: existing.id },
-      }),
-    ])
 
     return NextResponse.json({ success: true, message: 'Đã xóa thẻ nhãn thành công' })
   } catch (error: any) {

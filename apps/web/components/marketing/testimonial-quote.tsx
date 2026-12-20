@@ -40,9 +40,9 @@ export function PublicTestimonialQuote() {
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px' }}>
           <img
-            src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"
-            alt="Studio Owner Avatar"
-            style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover' }}
+            src="/images/3-pilates-woman.jpg"
+            alt={t('author')}
+            style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 20%' }}
           />
           <div style={{ textAlign: 'left' }}>
             <div style={{ fontFamily: 'var(--font-manrope)', fontSize: '15px', fontWeight: 700, color: '#111827' }}>

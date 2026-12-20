@@ -13,8 +13,19 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
     const permissions = await getUserPermissions(session.user.id, webCtx.organizationId)
-    if (!permissions.includes('pos.write') && !permissions.includes('inventory.write') && !permissions.includes('class.write') && (session.user as { role?: string }).role !== 'OWNER' && (session.user as { role?: string }).role !== 'ADMIN') {
-      // Allow access for authenticated staff members
+    const role = (session.user as { role?: string }).role ?? ''
+    const canUpload =
+      permissions.includes('pos.write') ||
+      permissions.includes('inventory.write') ||
+      permissions.includes('org.settings.write') ||
+      role === 'OWNER' ||
+      role === 'ADMIN' ||
+      role === 'STUDIO_ADMIN'
+    if (!canUpload) {
+      return Response.json(
+        { error: 'Forbidden: insufficient permission to upload inventory images' },
+        { status: 403 },
+      )
     }
 
     const formData = await req.formData()
@@ -33,25 +44,24 @@ export async function POST(req: NextRequest): Promise<Response> {
       )
     }
 
-    // 2. Validate MIME type
-    const allowedMimeTypes = [
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-      'image/svg+xml',
-      'image/gif',
-    ]
-    if (!allowedMimeTypes.includes(file.type)) {
+    // 2. Validate MIME type (SVG explicitly disallowed to prevent stored XSS)
+    const mimeToExtension: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+    }
+    const safeExtension = mimeToExtension[file.type]
+    if (!safeExtension) {
       return Response.json(
-        { error: 'Unsupported file format. Please upload JPG, PNG, WEBP, SVG, or GIF.' },
+        { error: 'Unsupported file format. Please upload JPG, PNG, WEBP, or GIF.' },
         { status: 400 },
       )
     }
 
-    // 3. Generate storage key
-    const extension = file.name.split('.').pop()?.toLowerCase() || 'png'
+    // 3. Generate storage key using validated extension
     const randomSuffix = crypto.randomBytes(6).toString('hex')
-    const storageKey = `products/${webCtx.slug || webCtx.organizationId}/${Date.now()}-${randomSuffix}.${extension}`
+    const storageKey = `products/${webCtx.slug || webCtx.organizationId}/${Date.now()}-${randomSuffix}.${safeExtension}`
 
     // 4. Upload to Cloudflare R2 (or local development data URI fallback)
     const buffer = Buffer.from(await file.arrayBuffer())

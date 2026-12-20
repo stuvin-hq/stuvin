@@ -43,6 +43,7 @@ export function CampaignsClient() {
   // Create Campaign State
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [name, setName] = useState('')
+  const [channel, setChannel] = useState<'EMAIL' | 'ZALO' | 'SMS'>('EMAIL')
   const [selectedSegmentId, setSelectedSegmentId] = useState('')
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const [saving, setSaving] = useState(false)
@@ -97,7 +98,7 @@ export function CampaignsClient() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          channel: 'EMAIL',
+          channel,
           segmentId: selectedSegmentId || undefined,
           templateId: selectedTemplateId || undefined,
         }),
@@ -299,6 +300,21 @@ export function CampaignsClient() {
                   placeholder={isEn ? 'e.g. Summer Free Trial Announcement' : 'VD: Thông báo lớp học thử miễn phí mùa hè'}
                   className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)]"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+                  {isEn ? 'Delivery Channel' : 'Kênh gửi tin'}
+                </label>
+                <select
+                  value={channel}
+                  onChange={(e) => setChannel(e.target.value as 'EMAIL' | 'ZALO' | 'SMS')}
+                  className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 text-xs text-[var(--text-primary)]"
+                >
+                  <option value="EMAIL">Email</option>
+                  <option value="ZALO">Zalo OA / ZNS</option>
+                  <option value="SMS">SMS (Telnyx / Twilio / Android GW)</option>
+                </select>
               </div>
 
               <div>

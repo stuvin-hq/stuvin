@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
+import { requirePlanCapability } from '@/lib/app-gate'
+import { handleApiError } from '@/lib/api-response'
 import { auth, checkPermission } from '@stuvin/auth'
 import { withTenantContext } from '@stuvin/db'
 import { SpotfillerService } from '@stuvin/marketing'
@@ -13,6 +15,7 @@ export async function POST(req: NextRequest) {
 
     const hasWrite = await checkPermission(session.user.id, webCtx.organizationId, 'marketing.write')
     if (!hasWrite) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    await requirePlanCapability(webCtx.organizationId, 'marketing.spotfiller', 'PRO')
 
     void req
     const org = await withTenantContext(webCtx.organizationId, (tx) => tx.organization.findUnique({
@@ -46,6 +49,9 @@ export async function POST(req: NextRequest) {
       data: scanResult,
     })
   } catch (error: unknown) {
+    if (error instanceof Error && (error.name === 'AppPlanRequiredError' || error.name === 'AppInactiveError')) {
+      return handleApiError(error)
+    }
     console.error('[POST /api/marketing/spotfiller/scan] error:', error)
     return NextResponse.json(
       { error: (error as Error).message || 'Failed to execute spotfiller scan' },

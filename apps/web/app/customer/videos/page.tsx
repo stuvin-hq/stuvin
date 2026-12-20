@@ -89,8 +89,17 @@ export default function CustomerVideosPage() {
     setPlaybackError(null)
   }
 
+  useEffect(() => {
+    if (!activeVideo) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeVideo()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [activeVideo])
+
   return (
-    <main className="mx-auto max-w-5xl space-y-6 pb-16 font-inter">
+    <div className="mx-auto max-w-5xl space-y-6 pb-16 font-inter">
       <header>
         <h1 className="font-manrope text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">{isVi ? 'Video của tôi' : 'My videos'}</h1>
         <p className="mt-1 text-sm text-[var(--text-muted)]">{isVi ? 'Các video được xuất bản bởi studio của bạn' : 'Videos published by your studio'}</p>
@@ -149,19 +158,24 @@ export default function CustomerVideosPage() {
       )}
 
       {activeVideo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={activeVideo.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
           <div className="w-full max-w-3xl overflow-hidden rounded-2xl bg-[var(--bg-surface)]">
             <div className="flex items-center justify-between gap-4 border-b border-[var(--border-default)] p-4">
               <h2 className="font-semibold text-[var(--text-primary)]">{activeVideo.title}</h2>
-              <button type="button" onClick={closeVideo} aria-label={isVi ? 'Đóng video' : 'Close video'} className="text-[var(--text-muted)]"><X size={20} /></button>
+              <button type="button" onClick={closeVideo} aria-label={isVi ? 'Đóng video' : 'Close video'} className="text-[var(--text-muted)] cursor-pointer"><X size={20} /></button>
             </div>
             {playbackLoading ? <p className="p-8 text-center text-sm text-[var(--text-muted)]">{isVi ? 'Đang tải trình phát…' : 'Loading playback…'}</p> :
-              playbackError ? <p role="alert" className="p-8 text-sm text-red-700">{playbackError}</p> :
+              playbackError ? <p role="alert" className="p-8 text-sm text-red-700 dark:text-red-400">{playbackError}</p> :
               playbackUrl ? <video key={playbackUrl} src={playbackUrl} controls autoPlay playsInline className="aspect-video w-full bg-black" /> : null}
             {activeVideo.description && <p className="p-4 text-sm text-[var(--text-secondary)]">{activeVideo.description}</p>}
           </div>
         </div>
       )}
-    </main>
+    </div>
   )
 }

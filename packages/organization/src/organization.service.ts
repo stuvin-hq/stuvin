@@ -140,6 +140,10 @@ export class OrganizationService {
           ...((typeof currentSettings.brand === 'object' && currentSettings.brand !== null ? currentSettings.brand : {}) as Record<string, unknown>),
           ...((typeof data.settings.brand === 'object' && data.settings.brand !== null ? data.settings.brand : {}) as Record<string, unknown>),
         },
+        storefront: {
+          ...((typeof currentSettings.storefront === 'object' && currentSettings.storefront !== null ? currentSettings.storefront : {}) as Record<string, unknown>),
+          ...((typeof data.settings.storefront === 'object' && data.settings.storefront !== null ? data.settings.storefront : {}) as Record<string, unknown>),
+        },
       }
     }
 

@@ -29,7 +29,7 @@ interface ReferralEventItem {
   refereeName: string
   refereeEmail: string
   refereePhone: string
-  status: 'PENDING' | 'QUALIFIED' | 'REWARDED' | 'EXPIRED' | 'CANCELLED'
+  status: 'PENDING' | 'QUALIFIED' | 'REWARDED' | 'REWARD_GRANTED' | 'EXPIRED' | 'CANCELLED'
   rewardFormatted: string
   qualifiedAt: string | null
   rewardGrantedAt: string | null
@@ -125,21 +125,24 @@ export default function CustomerReferralsPage() {
     queryFn: async () => {
       const res = await fetch('/api/customer-referrals')
       if (!res.ok) throw new Error('Failed to load customer referrals')
-      const json = await res.json()
-      if (json.data?.plan) {
-        setPlanForm({
-          referrerRewardType: json.data.plan.referrerRewardType || 'MONEY_CREDIT',
-          referrerRewardAmount: json.data.plan.referrerRewardAmount || 100000,
-          refereeRewardType: json.data.plan.refereeRewardType || 'MONEY_CREDIT',
-          refereeRewardAmount: json.data.plan.refereeRewardAmount || 100000,
-          qualifyCondition: json.data.plan.qualifyCondition || 'FIRST_CLASS_ATTENDED',
-          autoDeductRenewal: json.data.plan.autoDeductRenewal !== false,
-          nurtureSequenceEnabled: json.data.plan.nurtureSequenceEnabled !== false,
-        })
-      }
-      return json
+      return res.json()
     },
   })
+
+  useEffect(() => {
+    const serverPlan = apiResponse?.data?.plan
+    if (serverPlan) {
+      setPlanForm({
+        referrerRewardType: serverPlan.referrerRewardType || 'MONEY_CREDIT',
+        referrerRewardAmount: serverPlan.referrerRewardAmount || 100000,
+        refereeRewardType: serverPlan.refereeRewardType || 'MONEY_CREDIT',
+        refereeRewardAmount: serverPlan.refereeRewardAmount || 100000,
+        qualifyCondition: serverPlan.qualifyCondition || 'FIRST_CLASS_ATTENDED',
+        autoDeductRenewal: serverPlan.autoDeductRenewal !== false,
+        nurtureSequenceEnabled: serverPlan.nurtureSequenceEnabled !== false,
+      })
+    }
+  }, [apiResponse?.data?.plan])
 
   const hostData = apiResponse?.data
   const stats = hostData?.stats || {
@@ -163,7 +166,9 @@ export default function CustomerReferralsPage() {
     qualifyCondition: 'FIRST_CLASS_ATTENDED',
     autoDeductRenewal: true,
     nurtureSequenceEnabled: true,
-    description: 'Tặng 100.000 ₫ credit khi bạn mới đăng ký. Người giới thiệu nhận ngay 100.000 ₫ credit khi bạn bè hoàn thành buổi tập đầu tiên.',
+    description: isVi
+      ? 'Tặng 100.000 ₫ credit khi bạn mới đăng ký. Người giới thiệu nhận ngay 100.000 ₫ credit khi bạn bè hoàn thành buổi tập đầu tiên.'
+      : 'Give 100,000 ₫ credit when a referred friend signs up. The referrer earns 100,000 ₫ credit once their friend attends their first class.',
   }
 
   // Canonical Events & Portal URLs (avoid SSR/client window mismatch on initial hydration)
@@ -183,20 +188,29 @@ export default function CustomerReferralsPage() {
     }
   }
 
+  const [planError, setPlanError] = useState<string | null>(null)
+
   // Update Plan Mutation
   const updatePlanMutation = useMutation({
     mutationFn: async (input: typeof planForm) => {
+      setPlanError(null)
       const res = await fetch('/api/customer-referrals', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       })
-      if (!res.ok) throw new Error('Update failed')
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || (isVi ? 'Không thể lưu cấu hình chương trình giới thiệu' : 'Failed to update referral plan'))
+      }
       return res.json()
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['customer-referrals-dashboard'] })
       setIsEditingPlan(false)
+    },
+    onError: (err: unknown) => {
+      setPlanError(err instanceof Error ? err.message : (isVi ? 'Lỗi khi lưu cấu hình' : 'Error saving plan'))
     },
   })
 
@@ -215,9 +229,10 @@ export default function CustomerReferralsPage() {
           </span>
         )
       case 'REWARDED':
+      case 'REWARD_GRANTED':
         return (
           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--state-success-bg)] text-[var(--state-success-text)] border border-[var(--state-success-border)]">
-            {isVi ? 'Đã tặng thưởng' : 'Rewarded'}
+            {isVi ? 'Đã tặng thưởng' : 'Reward Granted'}
           </span>
         )
       case 'CANCELLED':
@@ -238,6 +253,14 @@ export default function CustomerReferralsPage() {
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto font-inter space-y-8">
+      {planError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl border border-[var(--state-danger-border)] bg-[var(--state-danger-bg)] text-[var(--state-danger-text)] text-xs font-semibold"
+        >
+          {planError}
+        </div>
+      )}
       {/* ── 1. HEADER (STUVIN PARITY) ── */}
       <div>
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[var(--brand-surface)] text-[var(--brand-text)] uppercase tracking-wider mb-2">

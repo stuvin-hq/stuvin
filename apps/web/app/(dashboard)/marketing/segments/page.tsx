@@ -1,7 +1,7 @@
 import { SegmentsClient } from './segments-client'
 
 export const metadata = {
-  title: 'Audience Segments | STUVIN Marketing',
+  title: 'Audience Segments',
   description: 'Manage dynamic and filtered audience segments for marketing campaigns.',
 }
 

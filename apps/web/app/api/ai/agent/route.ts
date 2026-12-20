@@ -23,9 +23,10 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(): Promise<Response> {
   try {
-    const webCtx = await requireTenant()
     const session = await auth.api.getSession({ headers: await headers() })
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+    const webCtx = await requireTenant()
 
     const hasRead = await checkPermission(session.user.id, webCtx.organizationId, 'org.settings.read')
     if (!hasRead) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -61,6 +62,12 @@ export async function GET(): Promise<Response> {
       },
     })
   } catch (error: unknown) {
+    if (error instanceof Error && error.message.includes('Tenant context required')) {
+      return NextResponse.json(
+        { error: 'Studio subdomain context required', code: 'TENANT_REQUIRED' },
+        { status: 400 },
+      )
+    }
     console.error('[GET /api/ai/agent Error]:', error)
     return NextResponse.json({ error: (error as Error).message || 'Failed to fetch AI agent settings' }, { status: 500 })
   }
@@ -68,9 +75,10 @@ export async function GET(): Promise<Response> {
 
 export async function PATCH(req: NextRequest): Promise<Response> {
   try {
-    const webCtx = await requireTenant()
     const session = await auth.api.getSession({ headers: await headers() })
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+    const webCtx = await requireTenant()
 
     const hasWrite = await checkPermission(session.user.id, webCtx.organizationId, 'org.settings.write')
     if (!hasWrite) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -87,6 +95,12 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   } catch (error: unknown) {
     if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid AI agent settings', issues: error.issues }, { status: 400 })
     if (error instanceof InvalidAiAgentSettingsError) return NextResponse.json({ error: error.message }, { status: 400 })
+    if (error instanceof Error && error.message.includes('Tenant context required')) {
+      return NextResponse.json(
+        { error: 'Studio subdomain context required', code: 'TENANT_REQUIRED' },
+        { status: 400 },
+      )
+    }
     console.error('[PATCH /api/ai/agent Error]:', error)
     return NextResponse.json({ error: (error as Error).message || 'Failed to save AI agent settings' }, { status: 500 })
   }

@@ -35,51 +35,107 @@ import {
   RocketLaunch,
   Article,
   ArrowSquareOut,
+  SquaresFour,
+  Plus,
+  SignOut,
+  User,
 } from '@phosphor-icons/react'
+import { authClient } from '@/lib/auth-client'
 import { getDocsLink, getOpenSourceConfig } from '@/lib/open-source'
 import { GitHubStarPill } from './github-star-pill'
 
 export function PublicNavbar() {
   const [activeDropdown, setActiveDropdown] = useState<'MADE_FOR' | 'FEATURES' | 'COMMUNITY' | null>(null)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [mobileSection, setMobileSection] = useState<'MADE_FOR' | 'FEATURES' | 'COMMUNITY' | null>(null)
   const [collapsed, setCollapsed] = useState(false)
-  const [lastScrollY, setLastScrollY] = useState(0)
 
+  const lastScrollYRef = useRef(0)
   const dropdownTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null)
+  const accountMenuRef = useRef<HTMLDivElement>(null)
   const locale = useLocale()
   const pathname = usePathname()
+  const { data: sessionData } = authClient.useSession()
+  const sessionUser = sessionData?.user ?? null
+  const isCommunity = process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
   const osConfig = getOpenSourceConfig()
   const docsHomeHref = getDocsLink('/')
   const docsSelfHostHref = getDocsLink('/self-hosting/docker')
+
+  const userInitials = (sessionUser?.name || sessionUser?.email || 'U')
+    .split(/\s+/)
+    .map((part) => part[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+
+  const handleSignOut = async () => {
+    if (signingOut) return
+    setSigningOut(true)
+    try {
+      await authClient.signOut()
+      setAccountMenuOpen(false)
+      setMobileMenuOpen(false)
+      window.location.reload()
+    } finally {
+      setSigningOut(false)
+    }
+  }
 
   // Scroll collapsing behavior
   useEffect(() => {
     function handleScroll() {
       const currentScrollY = window.scrollY
+      const prevScrollY = lastScrollYRef.current
       if (currentScrollY > 60) {
-        if (currentScrollY > lastScrollY + 5) {
+        if (currentScrollY > prevScrollY + 5) {
           setCollapsed(true)
           setActiveDropdown(null)
-        } else if (currentScrollY < lastScrollY - 10) {
+          setAccountMenuOpen(false)
+        } else if (currentScrollY < prevScrollY - 10) {
           setCollapsed(false)
         }
       } else {
         setCollapsed(false)
       }
-      setLastScrollY(currentScrollY)
+      lastScrollYRef.current = currentScrollY
     }
 
     window.addEventListener('scroll', handleScroll, { passive: true })
     return () => window.removeEventListener('scroll', handleScroll)
-  }, [lastScrollY])
+  }, [])
 
   // Close dropdown on route change
   useEffect(() => {
     setActiveDropdown(null)
+    setAccountMenuOpen(false)
     setMobileMenuOpen(false)
   }, [pathname])
+
+  // Close account dropdown on outside click or Escape key
+  useEffect(() => {
+    if (!accountMenuOpen) return
+    const handlePointerDown = (event: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
+        setAccountMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAccountMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [accountMenuOpen])
 
   useEffect(() => {
     const breakpoint = window.matchMedia('(max-width: 1160px)')
@@ -342,18 +398,25 @@ export function PublicNavbar() {
           <GitHubStarPill variant="navbar" className="public-navbar-desktop-only" />
           {/* Language Switcher */}
           <button
+            type="button"
             onClick={toggleLanguage}
-            title="Switch Language"
+            title={locale === 'vi' ? 'Chuyển sang Tiếng Anh' : 'Switch to Vietnamese'}
+            className="no-min-touch"
             style={{
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
-              gap: '4px',
+              justifyContent: 'center',
+              gap: '5px',
+              height: '32px',
               background: 'rgba(255, 255, 255, 0.1)',
               border: '1px solid rgba(255, 255, 255, 0.15)',
               borderRadius: '999px',
-              padding: '4px 10px',
+              padding: '0 11px',
               fontSize: '12px',
               fontWeight: 600,
+              lineHeight: 1,
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
               color: 'white',
               fontFamily: 'var(--font-inter)',
               cursor: 'pointer',
@@ -366,62 +429,326 @@ export function PublicNavbar() {
             <span>{locale.toUpperCase()}</span>
           </button>
 
-          {/* Login Link */}
-          <Link
-            href="/login"
-            className="public-navbar-desktop-only"
-            style={{
-              fontSize: '13.5px',
-              fontWeight: 500,
-              color: 'white',
-              textDecoration: 'none',
-              fontFamily: 'var(--font-inter)',
-              padding: '6px 8px',
-              transition: 'opacity 150ms',
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.8')}
-            onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
-          >
-            {locale === 'vi' ? 'Đăng nhập' : 'Login'}
-          </Link>
+          {sessionUser ? (
+            <>
+              {/* Authenticated Account Menu (Desktop) */}
+              <div ref={accountMenuRef} className="public-navbar-desktop-only" style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveDropdown(null)
+                    setAccountMenuOpen((prev) => !prev)
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={accountMenuOpen}
+                  className="no-min-touch"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    height: '34px',
+                    padding: '0 10px 0 4px',
+                    borderRadius: '999px',
+                    backgroundColor: accountMenuOpen ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.1)',
+                    border: '1px solid rgba(255, 255, 255, 0.18)',
+                    color: 'white',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    fontFamily: 'var(--font-inter)',
+                    cursor: 'pointer',
+                    maxWidth: '170px',
+                    transition: 'background-color 150ms',
+                  }}
+                >
+                  <span
+                    style={{
+                      width: '26px',
+                      height: '26px',
+                      borderRadius: '50%',
+                      backgroundColor: 'var(--brand-mint-500)',
+                      color: '#0F172A',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {userInitials}
+                  </span>
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {sessionUser.name || sessionUser.email}
+                  </span>
+                  <CaretDown
+                    size={12}
+                    weight="bold"
+                    style={{
+                      flexShrink: 0,
+                      transform: accountMenuOpen ? 'rotate(180deg)' : 'rotate(0)',
+                      transition: 'transform 150ms',
+                    }}
+                  />
+                </button>
 
-          {/* Primary Mint Pill CTA Button */}
-          <Link
-            href="/register"
-            className="public-navbar-desktop-only"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              backgroundColor: 'var(--brand-mint-500)',
-              color: 'var(--brand-neutral-900)',
-              fontSize: '13.5px',
-              fontWeight: 700,
-              padding: '8px 18px',
-              borderRadius: 'var(--radius-pill)',
-              textDecoration: 'none',
-              fontFamily: 'var(--font-inter)',
-              boxShadow: '0 4px 14px rgba(45, 212, 191, 0.35)',
-              transition: 'transform 150ms, backgroundColor 150ms',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = 'var(--brand-mint-300)'
-              e.currentTarget.style.transform = 'scale(1.03)'
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'var(--brand-mint-500)'
-              e.currentTarget.style.transform = 'scale(1)'
-            }}
-          >
-            <span>{locale === 'vi' ? 'Bắt đầu miễn phí' : 'Get Started Free'}</span>
-            <ArrowRight size={14} weight="bold" />
-          </Link>
+                {accountMenuOpen && (
+                  <div
+                    role="menu"
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 10px)',
+                      right: 0,
+                      width: '256px',
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: '14px',
+                      border: '1px solid rgba(15, 23, 42, 0.08)',
+                      boxShadow: '0 20px 40px -12px rgba(15, 23, 42, 0.28)',
+                      padding: '8px',
+                      zIndex: 120,
+                      fontFamily: 'var(--font-inter)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: '8px 10px 10px',
+                        borderBottom: '1px solid #F1F5F9',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          color: '#0F172A',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {sessionUser.name || (locale === 'vi' ? 'Tài khoản STUVIN' : 'STUVIN Account')}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: '#64748B',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          marginTop: '2px',
+                        }}
+                      >
+                        {sessionUser.email}
+                      </div>
+                    </div>
+
+                    <Link
+                      href="/workspace-selector"
+                      role="menuitem"
+                      onClick={() => setAccountMenuOpen(false)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 10px',
+                        borderRadius: '8px',
+                        color: '#0F172A',
+                        textDecoration: 'none',
+                        fontSize: '13.5px',
+                        fontWeight: 600,
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#F8FAFC')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <SquaresFour size={16} weight="duotone" color="#4F46E5" />
+                      <span>{locale === 'vi' ? 'Chọn Studio / Workspace' : 'Switch Studio / Workspace'}</span>
+                    </Link>
+
+                    <Link
+                      href="/customer/dashboard"
+                      role="menuitem"
+                      onClick={() => setAccountMenuOpen(false)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '9px 10px',
+                        borderRadius: '8px',
+                        color: '#0F172A',
+                        textDecoration: 'none',
+                        fontSize: '13.5px',
+                        fontWeight: 600,
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#F8FAFC')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <User size={16} weight="duotone" color="#7C3AED" />
+                      <span>{locale === 'vi' ? 'Cổng học viên' : 'Customer Dashboard'}</span>
+                    </Link>
+
+                    {!isCommunity && (
+                      <Link
+                        href="/register?type=studio"
+                        role="menuitem"
+                        onClick={() => setAccountMenuOpen(false)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '9px 10px',
+                          borderRadius: '8px',
+                          color: '#0F172A',
+                          textDecoration: 'none',
+                          fontSize: '13.5px',
+                          fontWeight: 600,
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#F8FAFC')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        <Plus size={16} weight="bold" color="#0D9488" />
+                        <span>{locale === 'vi' ? 'Tạo Studio mới' : 'Create a New Studio'}</span>
+                      </Link>
+                    )}
+
+                    <div style={{ borderTop: '1px solid #F1F5F9', marginTop: '6px', paddingTop: '6px' }}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={signingOut}
+                        onClick={handleSignOut}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '9px 10px',
+                          borderRadius: '8px',
+                          background: 'none',
+                          border: 'none',
+                          color: '#DC2626',
+                          fontSize: '13.5px',
+                          fontWeight: 600,
+                          cursor: signingOut ? 'wait' : 'pointer',
+                          textAlign: 'left',
+                          fontFamily: 'var(--font-inter)',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#FEF2F2')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      >
+                        <SignOut size={16} weight="bold" />
+                        <span>
+                          {signingOut
+                            ? locale === 'vi'
+                              ? 'Đang đăng xuất...'
+                              : 'Signing out...'
+                            : locale === 'vi'
+                              ? 'Đăng xuất'
+                              : 'Sign out'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Primary Mint Pill CTA -> Smart Dashboard Router (/app) */}
+              <Link
+                href="/app"
+                className="public-navbar-desktop-only"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  backgroundColor: 'var(--brand-mint-500)',
+                  color: 'var(--brand-neutral-900)',
+                  fontSize: '13.5px',
+                  fontWeight: 700,
+                  padding: '8px 18px',
+                  borderRadius: 'var(--radius-pill)',
+                  textDecoration: 'none',
+                  fontFamily: 'var(--font-inter)',
+                  boxShadow: '0 4px 14px rgba(45, 212, 191, 0.35)',
+                  transition: 'transform 150ms, background-color 150ms',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = 'var(--brand-mint-300)'
+                  e.currentTarget.style.transform = 'scale(1.03)'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'var(--brand-mint-500)'
+                  e.currentTarget.style.transform = 'scale(1)'
+                }}
+              >
+                <span>{locale === 'vi' ? 'Vào bảng điều khiển' : 'Go to Dashboard'}</span>
+                <ArrowRight size={14} weight="bold" />
+              </Link>
+            </>
+          ) : (
+            <>
+              {/* Login Link */}
+              <Link
+                href="/login"
+                className="public-navbar-desktop-only"
+                style={{
+                  fontSize: '13.5px',
+                  fontWeight: 500,
+                  color: 'white',
+                  textDecoration: 'none',
+                  fontFamily: 'var(--font-inter)',
+                  padding: '6px 8px',
+                  transition: 'opacity 150ms',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.opacity = '0.8')}
+                onMouseLeave={(e) => (e.currentTarget.style.opacity = '1')}
+              >
+                {locale === 'vi' ? 'Đăng nhập' : 'Login'}
+              </Link>
+
+              {/* Primary Mint Pill CTA Button */}
+              <Link
+                href="/register"
+                className="public-navbar-desktop-only"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  backgroundColor: 'var(--brand-mint-500)',
+                  color: 'var(--brand-neutral-900)',
+                  fontSize: '13.5px',
+                  fontWeight: 700,
+                  padding: '8px 18px',
+                  borderRadius: 'var(--radius-pill)',
+                  textDecoration: 'none',
+                  fontFamily: 'var(--font-inter)',
+                  boxShadow: '0 4px 14px rgba(45, 212, 191, 0.35)',
+                  transition: 'transform 150ms, background-color 150ms',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = 'var(--brand-mint-300)'
+                  e.currentTarget.style.transform = 'scale(1.03)'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'var(--brand-mint-500)'
+                  e.currentTarget.style.transform = 'scale(1)'
+                }}
+              >
+                <span>{locale === 'vi' ? 'Bắt đầu miễn phí' : 'Get Started Free'}</span>
+                <ArrowRight size={14} weight="bold" />
+              </Link>
+            </>
+          )}
 
           {/* Mobile Hamburger Button */}
           <button
+            type="button"
             ref={mobileMenuButtonRef}
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="mobile-hamburger-btn"
+            className="mobile-hamburger-btn no-min-touch"
             style={{
               display: 'none',
               alignItems: 'center',
@@ -982,6 +1309,8 @@ export function PublicNavbar() {
             {/* Mobile Made for */}
             <div>
               <button
+                type="button"
+                aria-expanded={mobileSection === 'MADE_FOR'}
                 onClick={() => setMobileSection(mobileSection === 'MADE_FOR' ? null : 'MADE_FOR')}
                 style={mobileHeaderButtonStyle}
               >
@@ -1014,6 +1343,8 @@ export function PublicNavbar() {
             {/* Mobile Features */}
             <div>
               <button
+                type="button"
+                aria-expanded={mobileSection === 'FEATURES'}
                 onClick={() => setMobileSection(mobileSection === 'FEATURES' ? null : 'FEATURES')}
                 style={mobileHeaderButtonStyle}
               >
@@ -1058,6 +1389,8 @@ export function PublicNavbar() {
             {/* Mobile Community & Open Source */}
             <div>
               <button
+                type="button"
+                aria-expanded={mobileSection === 'COMMUNITY'}
                 onClick={() => setMobileSection(mobileSection === 'COMMUNITY' ? null : 'COMMUNITY')}
                 style={mobileHeaderButtonStyle}
               >
@@ -1073,8 +1406,16 @@ export function PublicNavbar() {
               {mobileSection === 'COMMUNITY' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px 0 6px 12px' }}>
                   <Link href="/open-source" style={mobileSubLinkStyle}>STUVIN Open Source</Link>
-                  <a href={docsHomeHref} style={mobileSubLinkStyle}>STUVIN Docs</a>
-                  <a href={docsSelfHostHref} style={mobileSubLinkStyle}>{locale === 'vi' ? 'Hướng dẫn Self-Host (Docker)' : 'Self-Hosting Guide (Docker)'}</a>
+                  {docsHomeHref.startsWith('http') ? (
+                    <a href={docsHomeHref} style={mobileSubLinkStyle}>STUVIN Docs</a>
+                  ) : (
+                    <Link href={docsHomeHref} style={mobileSubLinkStyle}>STUVIN Docs</Link>
+                  )}
+                  {docsSelfHostHref.startsWith('http') ? (
+                    <a href={docsSelfHostHref} style={mobileSubLinkStyle}>{locale === 'vi' ? 'Hướng dẫn Self-Host (Docker)' : 'Self-Hosting Guide (Docker)'}</a>
+                  ) : (
+                    <Link href={docsSelfHostHref} style={mobileSubLinkStyle}>{locale === 'vi' ? 'Hướng dẫn Self-Host (Docker)' : 'Self-Hosting Guide (Docker)'}</Link>
+                  )}
                   <Link href="/open-source/licensing" style={mobileSubLinkStyle}>{locale === 'vi' ? 'Giấy phép AGPL-3.0 & Commercial' : 'Licensing (AGPL-3.0)'}</Link>
                   <Link href="/security" style={mobileSubLinkStyle}>{locale === 'vi' ? 'Chính sách bảo mật' : 'Security Policy'}</Link>
                   <Link href="/customer-stories" style={mobileSubLinkStyle}>{locale === 'vi' ? 'Câu chuyện khách hàng' : 'Customer Stories'}</Link>
@@ -1089,42 +1430,197 @@ export function PublicNavbar() {
               <div style={{ display: 'flex', justifyContent: 'center' }}>
                 <GitHubStarPill variant="dark" label={`GitHub · ${osConfig.repo}`} />
               </div>
-              <Link
-                href="/login"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '10px',
-                  borderRadius: '8px',
-                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                  color: 'white',
-                  textDecoration: 'none',
-                  fontWeight: 600,
-                  fontSize: '14px',
-                }}
-              >
-                {locale === 'vi' ? 'Đăng nhập' : 'Login'}
-              </Link>
-              <Link
-                href="/register"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  padding: '12px',
-                  borderRadius: '999px',
-                  backgroundColor: 'var(--brand-mint-500)',
-                  color: '#0F172A',
-                  textDecoration: 'none',
-                  fontWeight: 700,
-                  fontSize: '14px',
-                }}
-              >
-                <span>{locale === 'vi' ? 'Bắt đầu miễn phí' : 'Get Started Free'}</span>
-                <ArrowRight size={14} weight="bold" />
-              </Link>
+              {sessionUser ? (
+                <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: '50%',
+                        backgroundColor: 'var(--brand-mint-500)',
+                        color: '#0F172A',
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {userInitials}
+                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          color: 'white',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {sessionUser.name || (locale === 'vi' ? 'Tài khoản STUVIN' : 'STUVIN Account')}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: 'rgba(255, 255, 255, 0.72)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {sessionUser.email}
+                      </div>
+                    </div>
+                  </div>
+
+                  <Link
+                    href="/app"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      padding: '12px',
+                      borderRadius: '999px',
+                      backgroundColor: 'var(--brand-mint-500)',
+                      color: '#0F172A',
+                      textDecoration: 'none',
+                      fontWeight: 700,
+                      fontSize: '14px',
+                    }}
+                  >
+                    <span>{locale === 'vi' ? 'Vào bảng điều khiển' : 'Go to Dashboard'}</span>
+                    <ArrowRight size={14} weight="bold" />
+                  </Link>
+
+                  <Link
+                    href="/workspace-selector"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      padding: '10px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                      color: 'white',
+                      textDecoration: 'none',
+                      fontWeight: 600,
+                      fontSize: '14px',
+                    }}
+                  >
+                    <SquaresFour size={16} weight="duotone" />
+                    <span>{locale === 'vi' ? 'Chọn Studio / Workspace' : 'Switch Studio / Workspace'}</span>
+                  </Link>
+
+                  {!isCommunity && (
+                    <Link
+                      href="/register?type=studio"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        padding: '10px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                        color: '#5EEAD4',
+                        textDecoration: 'none',
+                        fontWeight: 600,
+                        fontSize: '14px',
+                      }}
+                    >
+                      <Plus size={16} weight="bold" />
+                      <span>{locale === 'vi' ? 'Tạo Studio mới' : 'Create a New Studio'}</span>
+                    </Link>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={signingOut}
+                    onClick={handleSignOut}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      padding: '10px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                      border: '1px solid rgba(239, 68, 68, 0.25)',
+                      color: '#FCA5A5',
+                      fontWeight: 600,
+                      fontSize: '13.5px',
+                      cursor: signingOut ? 'wait' : 'pointer',
+                      fontFamily: 'var(--font-inter)',
+                    }}
+                  >
+                    <SignOut size={15} weight="bold" />
+                    <span>
+                      {signingOut
+                        ? locale === 'vi'
+                          ? 'Đang đăng xuất...'
+                          : 'Signing out...'
+                        : locale === 'vi'
+                          ? 'Đăng xuất'
+                          : 'Sign out'}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '10px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                      color: 'white',
+                      textDecoration: 'none',
+                      fontWeight: 600,
+                      fontSize: '14px',
+                    }}
+                  >
+                    {locale === 'vi' ? 'Đăng nhập' : 'Login'}
+                  </Link>
+                  <Link
+                    href="/register"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      padding: '12px',
+                      borderRadius: '999px',
+                      backgroundColor: 'var(--brand-mint-500)',
+                      color: '#0F172A',
+                      textDecoration: 'none',
+                      fontWeight: 700,
+                      fontSize: '14px',
+                    }}
+                  >
+                    <span>{locale === 'vi' ? 'Bắt đầu miễn phí' : 'Get Started Free'}</span>
+                    <ArrowRight size={14} weight="bold" />
+                  </Link>
+                </>
+              )}
             </div>
           </div>
         </nav>

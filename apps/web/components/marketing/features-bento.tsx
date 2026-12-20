@@ -205,9 +205,9 @@ export function PublicFeaturesBento() {
               {/* Studio Front Desk Photo */}
               <div style={{ position: 'relative', width: '100%', borderRadius: '18px', overflow: 'hidden', height: '240px' }}>
                 <img
-                  src="https://images.unsplash.com/photo-1540497077202-7c8a3999166f?auto=format&fit=crop&w=800&q=80"
-                  alt="Modern Studio Front Desk"
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  src="/images/7-reception-desk.jpg"
+                  alt={locale === 'vi' ? 'Quầy lễ tân Studio hiện đại cùng STUVIN POS' : 'Modern Studio Front Desk with STUVIN POS'}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 30%' }}
                 />
                 <div
                   style={{
@@ -263,11 +263,22 @@ export function PublicFeaturesBento() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginTop: '12px' }}>
                   {/* Member 1: Minh Thư */}
                   <div className="member-insight-badge" style={{ alignSelf: 'flex-start', marginLeft: '32px' }}>
-                    <img
-                      src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"
-                      alt="Minh Thu"
+                    <div
+                      aria-hidden="true"
                       className="member-insight-avatar"
-                    />
+                      style={{
+                        backgroundColor: '#EEF2FF',
+                        color: '#4338CA',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 800,
+                        fontSize: '12px',
+                        fontFamily: 'var(--font-manrope)',
+                      }}
+                    >
+                      MT
+                    </div>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ fontWeight: 700, fontSize: '13.5px', color: '#111827' }}>{t('cards.card3.member1Name')}</span>
@@ -281,11 +292,22 @@ export function PublicFeaturesBento() {
 
                   {/* Member 2: Hoàng Nam */}
                   <div className="member-insight-badge" style={{ alignSelf: 'flex-start', marginLeft: '90px' }}>
-                    <img
-                      src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80"
-                      alt="Hoang Nam"
+                    <div
+                      aria-hidden="true"
                       className="member-insight-avatar"
-                    />
+                      style={{
+                        backgroundColor: '#CCFBF1',
+                        color: '#0F766E',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 800,
+                        fontSize: '12px',
+                        fontFamily: 'var(--font-manrope)',
+                      }}
+                    >
+                      HN
+                    </div>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ fontWeight: 700, fontSize: '13.5px', color: '#111827' }}>{t('cards.card3.member2Name')}</span>
@@ -299,11 +321,22 @@ export function PublicFeaturesBento() {
 
                   {/* Member 3: Phương Linh */}
                   <div className="member-insight-badge" style={{ alignSelf: 'flex-start', marginLeft: '12px' }}>
-                    <img
-                      src="https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=120&q=80"
-                      alt="Phuong Linh"
+                    <div
+                      aria-hidden="true"
                       className="member-insight-avatar"
-                    />
+                      style={{
+                        backgroundColor: '#FEE2E2',
+                        color: '#B91C1C',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 800,
+                        fontSize: '12px',
+                        fontFamily: 'var(--font-manrope)',
+                      }}
+                    >
+                      PL
+                    </div>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{ fontWeight: 700, fontSize: '13.5px', color: '#111827' }}>{t('cards.card3.member3Name')}</span>
@@ -346,11 +379,22 @@ export function PublicFeaturesBento() {
                     {/* Member Profile Compact Header */}
                     <div className="phone-member-header">
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <img
-                          src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"
-                          alt="Member"
+                        <div
+                          aria-hidden="true"
                           className="phone-member-avatar"
-                        />
+                          style={{
+                            backgroundColor: '#EEF2FF',
+                            color: '#4338CA',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: '11px',
+                            fontFamily: 'var(--font-manrope)',
+                          }}
+                        >
+                          MT
+                        </div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                             <span className="phone-member-name">{t('cards.card3.phoneMemberName')}</span>
@@ -458,9 +502,9 @@ export function PublicFeaturesBento() {
               {/* Coach Image with Floating Payroll Stats */}
               <div style={{ position: 'relative', width: '100%', borderRadius: '18px', overflow: 'hidden', height: '260px' }}>
                 <img
-                  src="https://images.unsplash.com/photo-1594737625785-a6cbdabd333c?auto=format&fit=crop&w=800&q=80"
-                  alt="Coach checking schedule"
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  src="/images/4-reformer-coach.jpg"
+                  alt={locale === 'vi' ? 'Huấn luyện viên theo dõi lịch dạy và bảng lương trên STUVIN' : 'Coach checking class schedule and payroll on STUVIN'}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 25%' }}
                 />
 
                 {/* Floating mini stats card */}
@@ -538,8 +582,8 @@ export function PublicFeaturesBento() {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <div style={{ display: 'flex', marginLeft: '4px' }}>
-                      <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=80&q=80" alt="u1" style={{ width: '28px', height: '28px', borderRadius: '50%', border: '2px solid white' }} />
-                      <img src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=80&q=80" alt="u2" style={{ width: '28px', height: '28px', borderRadius: '50%', border: '2px solid white', marginLeft: '-8px' }} />
+                      <span aria-hidden="true" style={{ width: '28px', height: '28px', borderRadius: '50%', border: '2px solid white', backgroundColor: '#EEF2FF', color: '#4338CA', fontSize: '10px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>MT</span>
+                      <span aria-hidden="true" style={{ width: '28px', height: '28px', borderRadius: '50%', border: '2px solid white', marginLeft: '-8px', backgroundColor: '#CCFBF1', color: '#0F766E', fontSize: '10px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>HN</span>
                     </div>
                     <div>
                       <div style={{ fontSize: '13px', fontWeight: 700, color: '#111827' }}>{t('cards.card5.segmentTitle')}</div>
@@ -687,7 +731,7 @@ export function PublicFeaturesBento() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #F1F5F9', marginBottom: '12px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <div style={{ position: 'relative' }}>
-                        <img src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=100&q=80" alt="Minh Tri" style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover' }} />
+                        <div aria-hidden="true" style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#0F172A', color: '#2DD4BF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '12px', fontFamily: 'var(--font-manrope)' }}>MT</div>
                         <span style={{ position: 'absolute', bottom: '0', right: '0', width: '9px', height: '9px', borderRadius: '50%', backgroundColor: '#22C55E', border: '2px solid white' }} />
                       </div>
                       <div>
@@ -702,7 +746,7 @@ export function PublicFeaturesBento() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #F1F5F9', marginBottom: '12px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <div style={{ position: 'relative' }}>
-                        <img src="https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=100&q=80" alt="Thu Ha" style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover' }} />
+                        <div aria-hidden="true" style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#312E81', color: '#A5B4FC', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '12px', fontFamily: 'var(--font-manrope)' }}>TH</div>
                         <span style={{ position: 'absolute', bottom: '0', right: '0', width: '9px', height: '9px', borderRadius: '50%', backgroundColor: '#22C55E', border: '2px solid white' }} />
                       </div>
                       <div>
@@ -717,7 +761,7 @@ export function PublicFeaturesBento() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <div style={{ position: 'relative' }}>
-                        <img src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=100&q=80" alt="Hoang Anh" style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover' }} />
+                        <div aria-hidden="true" style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: '#0D9488', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '12px', fontFamily: 'var(--font-manrope)' }}>HA</div>
                         <span style={{ position: 'absolute', bottom: '0', right: '0', width: '9px', height: '9px', borderRadius: '50%', backgroundColor: '#22C55E', border: '2px solid white' }} />
                       </div>
                       <div>

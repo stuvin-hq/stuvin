@@ -49,9 +49,10 @@ export async function GET(req: NextRequest): Promise<Response> {
         },
         403,
       );
-    const catalogs = await Promise.all(
-      (selected ? [selected] : [...allowed]).map((organizationId) =>
-        withTenantContext(organizationId, async (tx) => {
+    const targetOrgIds = selected ? [selected] : [...allowed];
+    const catalogs = [];
+    for (const organizationId of targetOrgIds) {
+      const catalog = await withTenantContext(organizationId, async (tx) => {
           const authority={organizationId,userId:user.id,sessionId:session.session.id,actorKind:'PORTAL' as const};
           await setAppointmentCatalogActor(tx,authority,'appointment.read','HISTORY');
           await tx.$queryRaw`SELECT id FROM users WHERE id=${user.id} FOR SHARE`;
@@ -208,9 +209,9 @@ export async function GET(req: NextRequest): Promise<Response> {
               rooms: row.rooms,
             })),
           };
-        }),
-      ),
-    );
+        });
+      catalogs.push(catalog);
+    }
     return catalogResponse({
       success: true,
       studios: catalogs.map((item) => item.studio),

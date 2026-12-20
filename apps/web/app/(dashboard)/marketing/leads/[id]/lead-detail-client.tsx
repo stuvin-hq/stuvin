@@ -192,17 +192,17 @@ export function LeadDetailClient({ leadId }: { leadId: string }) {
 
   // Mutation: Transition Pipeline Stage
   const transitionStageMutation = useMutation({
-    mutationFn: async (targetStageId: string) => {
+    mutationFn: async (stageId: string) => {
       const res = await fetch(`/api/leads/${leadId}/transition`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          targetStageId,
-          expectedVersion: lead?.version,
+          stageId,
+          expectedVersion: lead?.version ?? 1,
         }),
       })
       if (!res.ok) {
-        const errJson = await res.json()
+        const errJson = await res.json().catch(() => ({}))
         throw new Error(errJson.message || errJson.error || (isEn ? 'Stage transition failed' : 'Chuyển giai đoạn thất bại'))
       }
       return res.json()

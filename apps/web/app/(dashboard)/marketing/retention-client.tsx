@@ -1,6 +1,6 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import { useQuery } from '@tanstack/react-query'
@@ -33,6 +33,8 @@ interface CustomerHealthItem {
 export function RetentionChurnRiskDashboard() {
   const locale = useLocale()
   const isEn = locale === 'en'
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null)
+  const [actionToast, setActionToast] = useState<{ ok: boolean; text: string } | null>(null)
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['studio-retention-insights'],
@@ -42,6 +44,37 @@ export function RetentionChurnRiskDashboard() {
       return res.json()
     },
   })
+
+  const handleRetentionAction = async (
+    customerId: string,
+    insightId: string | undefined,
+    actionType: 'SEND_VOUCHER' | 'CALL_CUSTOMER' | 'UPGRADE_OFFER' | 'DISMISS',
+  ) => {
+    setActionBusyId(customerId)
+    setActionToast(null)
+    try {
+      const res = await fetch('/api/retention/actions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId,
+          ...(insightId ? { insightId } : {}),
+          actionType,
+          ...(actionType === 'SEND_VOUCHER' ? { discountPercent: 15 } : {}),
+        }),
+      })
+      const json = (await res.json()) as { success?: boolean; message?: string; error?: string }
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || (isEn ? 'Retention action failed' : 'Thao tác giữ chân thất bại'))
+      }
+      setActionToast({ ok: true, text: json.message || (isEn ? 'Action executed!' : 'Đã thực hiện thành công!') })
+      await refetch()
+    } catch (err) {
+      setActionToast({ ok: false, text: err instanceof Error ? err.message : 'Action failed' })
+    } finally {
+      setActionBusyId(null)
+    }
+  }
 
   const summary = data?.summary ?? {
     totalAssessed: 0,
@@ -58,6 +91,18 @@ export function RetentionChurnRiskDashboard() {
   return (
     <div className="space-y-6">
       {isError && <p role="alert" className="text-sm text-rose-600">{isEn ? 'Could not load retention insights.' : 'Không thể tải dữ liệu giữ chân khách hàng.'}</p>}
+      {actionToast && (
+        <div
+          role="status"
+          className={`p-3 rounded-xl text-xs font-semibold border ${
+            actionToast.ok
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+          }`}
+        >
+          {actionToast.text}
+        </div>
+      )}
 
       {/* KPI Overview Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -183,9 +228,45 @@ export function RetentionChurnRiskDashboard() {
                     )}
                   </div>
 
-                  <Link href={`/customers/${cust.customerId}`} className="shrink-0 px-3 py-2 rounded-xl border border-[var(--border-default)] text-[var(--text-primary)] text-xs font-semibold hover:bg-[var(--bg-surface-muted)]">
-                    {isEn ? 'Open profile' : 'Mở hồ sơ'}
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={actionBusyId === cust.customerId}
+                      onClick={() => void handleRetentionAction(cust.customerId, topInsight?.id, 'SEND_VOUCHER')}
+                      className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {isEn ? 'Send 15% Voucher' : 'Gửi Voucher -15%'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusyId === cust.customerId}
+                      onClick={() => void handleRetentionAction(cust.customerId, topInsight?.id, 'CALL_CUSTOMER')}
+                      className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {isEn ? 'Create Call Task' : 'Tạo lịch gọi'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusyId === cust.customerId}
+                      onClick={() => void handleRetentionAction(cust.customerId, topInsight?.id, 'UPGRADE_OFFER')}
+                      className="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {isEn ? 'Upgrade Offer' : 'Đề xuất gia hạn'}
+                    </button>
+                    {topInsight && (
+                      <button
+                        type="button"
+                        disabled={actionBusyId === cust.customerId}
+                        onClick={() => void handleRetentionAction(cust.customerId, topInsight.id, 'DISMISS')}
+                        className="px-2.5 py-2 rounded-xl border border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {isEn ? 'Dismiss' : 'Đóng'}
+                      </button>
+                    )}
+                    <Link href={`/customers/${cust.customerId}`} className="px-3 py-2 rounded-xl border border-[var(--border-default)] text-[var(--text-primary)] text-xs font-semibold hover:bg-[var(--bg-surface-muted)]">
+                      {isEn ? 'Open profile' : 'Mở hồ sơ'}
+                    </Link>
+                  </div>
                 </div>
               )
             })}

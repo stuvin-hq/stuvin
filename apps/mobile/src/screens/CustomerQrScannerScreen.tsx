@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from '../components/SafeAreaView'
 import { AppHeader } from '../components/AppHeader'
 import { getApiClient } from '../services/api'
+import { useLanguage } from '../i18n'
 
 export interface CustomerQrRecord {
   id: string
@@ -26,6 +27,7 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
   onBack,
   onSuccess,
 }) => {
+  const { l } = useLanguage()
   const [manualToken, setManualToken] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -37,7 +39,7 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
   const handleCheckIn = async (tokenToUse?: string) => {
     const token = tokenToUse ?? manualToken
     if (!token.trim()) {
-      setError('Vui lòng quét hoặc nhập mã QR buổi học')
+      setError(l('Vui lòng quét hoặc nhập mã QR buổi học', 'Please enter or scan the session QR code'))
       return
     }
 
@@ -55,10 +57,10 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
           onSuccess(rec)
         }
       } else {
-        setError('Điểm danh không thành công')
+        setError(l('Điểm danh không thành công', 'Check-in failed'))
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Lỗi kết nối khi điểm danh. Vui lòng thử lại.')
+      setError(err instanceof Error ? err.message : l('Lỗi kết nối khi điểm danh. Vui lòng thử lại.', 'Connection error during check-in. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -79,35 +81,37 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
 
   return (
     <SafeAreaView style={styles.container}>
-      <AppHeader title="Quét mã điểm danh" showBack onBack={onBack} />
+      <AppHeader title={l('Quét mã điểm danh', 'Scan Check-In QR')} showBack onBack={onBack} />
 
       <View style={styles.content}>
         {successRecord ? (
           <View style={styles.successCard}>
-            <Text style={styles.successBadge}>✓ ĐIỂM DANH THÀNH CÔNG</Text>
+            <Text style={styles.successBadge}>{l('✓ ĐIỂM DANH THÀNH CÔNG', '✓ CHECK-IN CONFIRMED')}</Text>
             <Text style={styles.successTitle}>
-              Trạng thái: {successRecord.status === 'LATE' ? 'Đến muộn' : 'Có mặt'}
+              {l('Trạng thái', 'Status')}: {successRecord.status === 'LATE' ? l('Đến muộn', 'Late') : l('Có mặt', 'Present')}
             </Text>
             <Text style={styles.successSub}>
-              Bản ghi đã được xác nhận bởi hệ thống phòng học.
+              {l('Bản ghi đã được xác nhận bởi hệ thống phòng học.', 'Your attendance has been confirmed by the studio.')}
             </Text>
 
             <TouchableOpacity style={styles.actionBtn} onPress={handleResetForNewScan}>
-              <Text style={styles.actionBtnText}>Quét mã khác</Text>
+              <Text style={styles.actionBtnText}>{l('Quét mã khác', 'Scan another code')}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <View style={styles.scannerCard}>
             <View style={styles.viewfinder}>
-              <Text style={styles.viewfinderText}>[ Camera Viewfinder ]</Text>
-              <Text style={styles.viewfinderSub}>Hướng camera về phía mã QR trên màn hình studio</Text>
+              <Text style={styles.viewfinderText}>{l('Khung quét mã QR', 'QR Check-In Scanner')}</Text>
+              <Text style={styles.viewfinderSub}>
+                {l('Nhập mã điểm danh hiển thị trên màn hình quầy lễ tân studio', 'Enter the check-in code displayed at the studio front desk')}
+              </Text>
             </View>
 
             <View style={styles.manualSection}>
-              <Text style={styles.manualLabel}>Hoặc nhập mã QR (Dev / Backup):</Text>
+              <Text style={styles.manualLabel}>{l('Nhập mã điểm danh thủ công:', 'Enter check-in code:')}</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Dán chuỗi token QR tại đây"
+                placeholder={l('Nhập hoặc dán mã điểm danh tại đây', 'Paste or type check-in code here')}
                 placeholderTextColor="#94a3b8"
                 value={manualToken}
                 onChangeText={setManualToken}
@@ -118,7 +122,7 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
                 <View style={styles.errorBox}>
                   <Text style={styles.errorText}>{error}</Text>
                   <TouchableOpacity style={styles.retryBtn} onPress={handleRetry}>
-                    <Text style={styles.retryBtnText}>Thử lại</Text>
+                    <Text style={styles.retryBtnText}>{l('Thử lại', 'Retry')}</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -131,7 +135,7 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
                 {loading ? (
                   <ActivityIndicator color="#ffffff" size="small" />
                 ) : (
-                  <Text style={styles.submitBtnText}>Xác nhận điểm danh</Text>
+                  <Text style={styles.submitBtnText}>{l('Xác nhận điểm danh', 'Confirm check-in')}</Text>
                 )}
               </TouchableOpacity>
             </View>

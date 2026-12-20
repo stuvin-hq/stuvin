@@ -994,12 +994,68 @@ export function createApiClient(options: ApiClientOptions) {
         { body: input, idempotencyKey: opts?.idempotencyKey, signal: opts?.signal },
       ),
 
-    referral: (opts?: { signal?: AbortSignal }) =>
-      request<{ success: boolean; referralCode: string | null; referralLink: string | null; rewardPolicy: string; stats: { totalReferred: number; successfulReferrals: number; earnedCredits: number; earnedPoints: number } }>(
+    referral: (opts?: { hostId?: string; signal?: AbortSignal }) => {
+      const qs = opts?.hostId ? `?hostId=${encodeURIComponent(opts.hostId)}` : ''
+      return request<{
+        success: boolean
+        hosts: Array<{ id: string; name: string; slug: string; logo: string | null }>
+        selectedHost: { id: string; name: string; slug: string; logo: string | null } | null
+        referralCode: string | null
+        referralLink: string | null
+        rewardPolicy: string
+        rewardPolicyEn?: string
+        plan: {
+          enabled?: boolean
+          qualifyCondition?: 'FIRST_CLASS_ATTENDED' | 'FIRST_PURCHASE'
+          currency?: string
+          referrerRewardType: 'MONEY_CREDIT' | 'CLASS_CREDIT'
+          referrerRewardAmount: number
+          referrerRewardFormatted: string
+          referrerRewardFormattedEn?: string
+          refereeRewardType: 'MONEY_CREDIT' | 'CLASS_CREDIT'
+          refereeRewardAmount: number
+          refereeRewardFormatted: string
+          refereeRewardFormattedEn?: string
+        } | null
+        stats: {
+          totalReferred: number
+          successfulReferrals: number
+          earnedRewardFormatted: string
+          earnedRewardFormattedEn?: string
+        }
+        referredFriends: Array<{
+          id: string
+          name: string
+          email: string
+          avatarUrl: string | null
+          status: string
+          createdAt: string
+          rewardFormatted: string
+          rewardFormattedEn?: string
+        }>
+        b2bReferrals: Array<{
+          id: string
+          referralCode: string
+          studioName: string
+          contactName: string
+          contactEmail: string
+          contactPhone: string
+          location: string
+          status: string
+          createdAt: string
+          referrerRewardMonths?: number
+          referralRewardMonths?: number
+        }>
+        user?: {
+          name: string
+          email: string
+        }
+      }>(
         'GET',
-        '/api/customer/referral',
-        opts,
-      ),
+        `/api/customer/referral${qs}`,
+        opts?.signal ? { signal: opts.signal } : undefined,
+      )
+    },
 
     growthRecommendations: (opts?: { signal?: AbortSignal }) =>
       request<{ recommendations: any[] }>('GET', '/api/customer/growth/recommendations', opts),
@@ -1066,6 +1122,11 @@ export function createApiClient(options: ApiClientOptions) {
     customerInbox: (opts?: { signal?: AbortSignal }) =>
       request<{ success: boolean; conversations: CustomerInboxConversation[] }>(
         'GET', '/api/customer/inbox', opts,
+      ),
+
+    customerInboxUnreadCount: (opts?: { signal?: AbortSignal }) =>
+      request<{ success: boolean; unreadCount: number }>(
+        'GET', '/api/customer/inbox/unread-count', opts,
       ),
 
     customerConversation: (conversationId: string, opts?: { signal?: AbortSignal }) =>

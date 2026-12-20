@@ -51,10 +51,15 @@ export function ClockInDialog({ open, onClose }: ClockInDialogProps) {
   }
 
   useEffect(() => {
-    if (open) {
-      fetchShiftState()
+    if (!open) return
+    setError(null)
+    fetchShiftState()
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
     }
-  }, [open])
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [open, onClose])
 
   // Live timer for active shift
   useEffect(() => {
@@ -91,8 +96,8 @@ export function ClockInDialog({ open, onClose }: ClockInDialogProps) {
         body: JSON.stringify({ action: 'clock_in', notes }),
       })
       if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.message || (isVi ? 'Chấm công vào ca thất bại' : 'Failed to clock in'))
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || data.message || (isVi ? 'Chấm công vào ca thất bại' : 'Failed to clock in'))
       }
       const data = await res.json()
       setActiveShift(data.activeShift)
@@ -115,8 +120,8 @@ export function ClockInDialog({ open, onClose }: ClockInDialogProps) {
         body: JSON.stringify({ action: 'clock_out', notes }),
       })
       if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.message || (isVi ? 'Chấm công kết thúc ca thất bại' : 'Failed to clock out'))
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || data.message || (isVi ? 'Chấm công kết thúc ca thất bại' : 'Failed to clock out'))
       }
       setActiveShift(null)
       setNotes('')
@@ -144,6 +149,9 @@ export function ClockInDialog({ open, onClose }: ClockInDialogProps) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isVi ? 'Chấm công ca làm việc' : 'Staff Shift Time Tracking'}
         style={{
           width: '100%',
           maxWidth: '460px',

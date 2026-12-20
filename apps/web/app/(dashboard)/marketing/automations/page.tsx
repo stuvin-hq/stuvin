@@ -1,7 +1,7 @@
 import { AutomationsClient } from './automations-client'
 
 export const metadata = {
-  title: 'Automations | STUVIN Marketing',
+  title: 'Automations',
   description: 'Manage and monitor lifecycle automation journeys and triggers.',
 }
 

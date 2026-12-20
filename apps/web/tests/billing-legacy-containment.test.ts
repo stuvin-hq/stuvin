@@ -13,18 +13,21 @@ vi.mock('next/headers', () => ({
   headers: vi.fn().mockResolvedValue(new Headers()),
 }))
 
-vi.mock('@stuvin/auth', () => ({
-  auth: {
-    api: {
-      getSession: vi.fn(async () => ({
-        user: { id: 'usr_owner_1', role: 'OWNER', email: 'owner@studio.com' },
-      })),
+vi.mock('@stuvin/auth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@stuvin/auth')>()
+  return {
+    ...actual,
+    auth: {
+      api: {
+        getSession: vi.fn(async () => ({
+          user: { id: 'usr_owner_1', role: 'OWNER', email: 'owner@studio.com' },
+        })),
+      },
     },
-  },
-  requirePermission: vi.fn().mockResolvedValue(true),
-  resolveEffectivePlanTier: vi.fn((org) => org?.platformSubscription?.planTier ?? org?.planTier ?? 'FREE'),
-  ForbiddenError: class ForbiddenError extends Error {},
-}))
+    requirePermission: vi.fn().mockResolvedValue(true),
+    resolveEffectivePlanTier: vi.fn((org) => org?.platformSubscription?.planTier ?? org?.planTier ?? 'FREE'),
+  }
+})
 
 vi.mock('@stuvin/db', () => {
   const p = {
@@ -64,6 +67,10 @@ vi.mock('@stuvin/db', () => {
     prisma: p,
     platformPrisma: p,
     Prisma: {
+      TransactionIsolationLevel: {
+        RepeatableRead: 'RepeatableRead',
+        Serializable: 'Serializable',
+      },
       Decimal: class {
         val: any
         constructor(val: any) { this.val = val }
@@ -201,7 +208,7 @@ describe('Legacy Split-Brain Mutation Containment & Canonical Cutover (Gate R2)'
       expect(prisma.organization.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'org_legacy_test' },
-          data: { planTier: 'FREE' },
+          data: { planTier: 'STARTER' },
         }),
       )
 

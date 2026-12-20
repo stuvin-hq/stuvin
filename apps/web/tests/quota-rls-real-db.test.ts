@@ -26,7 +26,7 @@ describe.skipIf(process.env.TEST_USE_APP_ROLE !== 'true')('quota counters under 
   })
 
   it('initializes, increments and decrements a tenant counter without bypassing RLS', async () => {
-    expect(await getEffectiveQuotaLimit(organizationId, 'active_students')).toBe(30)
+    expect(await getEffectiveQuotaLimit(organizationId, 'active_students')).toBe(50)
     await requireQuota(organizationId, 'active_students')
     expect(await checkQuota(organizationId, 'active_students')).toBe(true)
 

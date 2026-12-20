@@ -23,6 +23,7 @@ import { tenantService } from '../services/tenant'
 import { colors } from '../theme/tokens'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface CustomerInboxScreenProps {
   onNavigate: (screen: AppScreen, params?: RouteParams) => void
@@ -31,6 +32,7 @@ export interface CustomerInboxScreenProps {
 export function CustomerInboxScreen({ onNavigate }: CustomerInboxScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
   const theme = isDarkMode ? colors.dark : colors.light
+  const { l, dateLocale } = useLanguage()
   const activeTenant = tenantService.getActiveTenant()
 
   const [conversations, setConversations] = useState<CustomerInboxConversation[]>([])
@@ -74,9 +76,11 @@ export function CustomerInboxScreen({ onNavigate }: CustomerInboxScreenProps) {
           },
         ]}
       >
-        <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>Inbox</Text>
+        <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
+          {l('Hộp thư', 'Inbox')}
+        </Text>
         <Text style={[styles.subTitle, { color: theme.textSecondary }]}>
-          {activeTenant?.name || 'STUVIN Studio'}
+          {activeTenant?.name || l('Tin nhắn với các studio của bạn', 'Messages with your studios')}
         </Text>
       </View>
 
@@ -98,11 +102,31 @@ export function CustomerInboxScreen({ onNavigate }: CustomerInboxScreenProps) {
               <StuvinIcon name="ChatCircleDots" size={40} color={theme.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
-              Chưa có cuộc trò chuyện nào
+              {l('Chưa có cuộc trò chuyện nào', 'No conversations yet')}
             </Text>
             <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-              Tất cả tin nhắn giữa bạn và studio sẽ hiển thị tại đây
+              {l(
+                'Tất cả tin nhắn giữa bạn và studio sẽ hiển thị tại đây',
+                'All messages between you and your studios will appear here',
+              )}
             </Text>
+            {!activeTenant && (
+              <Pressable
+                onPress={() => onNavigate('DiscoverStudios')}
+                accessibilityRole="button"
+                style={{
+                  marginTop: 16,
+                  backgroundColor: theme.primary,
+                  paddingHorizontal: 20,
+                  paddingVertical: 11,
+                  borderRadius: 20,
+                }}
+              >
+                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 14 }}>
+                  {l('Khám phá studio', 'Discover studios')}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
 
@@ -132,7 +156,7 @@ export function CustomerInboxScreen({ onNavigate }: CustomerInboxScreenProps) {
                 },
               ]}
               accessibilityRole="button"
-              accessibilityLabel={`Cuộc trò chuyện với ${conversation.studioName}`}
+              accessibilityLabel={l(`Cuộc trò chuyện với ${conversation.studioName}`, `Conversation with ${conversation.studioName}`)}
             >
               <View style={[styles.avatarCircle, { backgroundColor: theme.primaryLight }]}>
                 <Text style={[styles.avatarText, { color: theme.primary }]}>{initials}</Text>
@@ -148,7 +172,7 @@ export function CustomerInboxScreen({ onNavigate }: CustomerInboxScreenProps) {
                   </Text>
                   <Text style={[styles.time, { color: theme.textMuted }]}>
                     {conversation.lastMessage?.sentAt
-                      ? new Date(conversation.lastMessage.sentAt).toLocaleDateString('vi-VN', {
+                      ? new Date(conversation.lastMessage.sentAt).toLocaleDateString(dateLocale, {
                           day: '2-digit',
                           month: '2-digit',
                         })
@@ -161,7 +185,7 @@ export function CustomerInboxScreen({ onNavigate }: CustomerInboxScreenProps) {
                     style={[styles.preview, { color: theme.textSecondary }]}
                     numberOfLines={1}
                   >
-                    {conversation.lastMessage?.body || 'Chưa có tin nhắn'}
+                    {conversation.lastMessage?.body || l('Chưa có tin nhắn', 'No messages yet')}
                   </Text>
                   {conversation.unreadCount > 0 && (
                     <View style={styles.unreadBadge}>
@@ -182,9 +206,9 @@ export function CustomerInboxScreen({ onNavigate }: CustomerInboxScreenProps) {
               { backgroundColor: isDarkMode ? theme.primary : '#0f172a' },
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Nhắn tin cho studio"
+            accessibilityLabel={l('Nhắn tin cho studio', 'Message studio')}
           >
-            <Text style={styles.newButtonText}>+ Nhắn tin cho studio</Text>
+            <Text style={styles.newButtonText}>{l('+ Nhắn tin cho studio', '+ Message studio')}</Text>
           </Pressable>
         )}
       </ScrollView>

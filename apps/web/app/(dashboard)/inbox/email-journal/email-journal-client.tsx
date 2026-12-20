@@ -3,6 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
+import {
+  ArrowLeft,
+  ArrowsClockwise,
+  CaretLeft,
+  CaretRight,
+  ClockCounterClockwise,
+  EnvelopeSimple,
+  Eye,
+  FunnelSimple,
+  GlobeHemisphereWest,
+  Info,
+  PaperPlaneTilt,
+  ShieldCheck,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react";
 import { authClient } from "@/lib/auth-client";
 import {
   emailJournalFilters,
@@ -32,9 +48,35 @@ const labels: Record<string, [string, string]> = {
   RECEIVED: ["Chờ đối chiếu", "Awaiting correlation"],
   CONFLICT: ["Thông tin mâu thuẫn", "Conflicting evidence"],
 };
+
 function label(value: string, en: boolean) {
   return labels[value]?.[en ? 1 : 0] ?? value;
 }
+
+function statusTone(value: string): "success" | "info" | "warning" | "danger" | "neutral" {
+  switch (value) {
+    case "DELIVERED":
+    case "APPLIED":
+      return "success";
+    case "SENT":
+    case "PROCESSING":
+      return "info";
+    case "PENDING":
+    case "UNKNOWN":
+    case "RECEIVED":
+    case "ATTENTION":
+      return "warning";
+    case "BOUNCED":
+    case "FAILED":
+    case "REJECTED":
+    case "COMPLAINED":
+    case "CONFLICT":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
 async function read<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { cache: "no-store", signal });
   const body = await response.json();
@@ -46,6 +88,7 @@ async function read<T>(url: string, signal: AbortSignal): Promise<T> {
     );
   return body as T;
 }
+
 function merge<T extends { id: string }>(previous: T[], incoming: T[]) {
   const ids = new Set(previous.map((row) => row.id));
   return [...previous, ...incoming.filter((row) => !ids.has(row.id))];
@@ -56,19 +99,22 @@ export function EmailJournalClient() {
   const { data: session, isPending } = authClient.useSession();
   if (!session?.user.id)
     return (
-      <p role="status">
-        {isPending
-          ? en
-            ? "Checking your session…"
-            : "Đang xác minh phiên đăng nhập…"
-          : en
-            ? "Sign in to view email history."
-            : "Vui lòng đăng nhập để xem nhật ký email."}
-      </p>
+      <div className={styles.page}>
+        <p role="status" className={styles.statusCard}>
+          {isPending
+            ? en
+              ? "Checking your session…"
+              : "Đang xác minh phiên đăng nhập…"
+            : en
+              ? "Sign in to view email history."
+              : "Vui lòng đăng nhập để xem nhật ký email."}
+        </p>
+      </div>
     );
   // Reset private data and outstanding requests when the authenticated account changes.
   return <JournalView key={session.user.id} en={en} />;
 }
+
 function JournalView({ en }: { en: boolean }) {
   const [filter, setFilter] = useState<EmailJournalFilter>("ALL");
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -84,6 +130,7 @@ function JournalView({ en }: { en: boolean }) {
   const detailTitle = useRef<HTMLHeadingElement | null>(null);
   const reviewTrigger = useRef<HTMLButtonElement | null>(null);
   const activeCursor = cursors.at(-1);
+
   const formatter = useMemo(() => {
     try {
       return new Intl.DateTimeFormat(en ? "en-GB" : "vi-VN", {
@@ -99,6 +146,7 @@ function JournalView({ en }: { en: boolean }) {
       });
     }
   }, [en, list?.timezone]);
+
   const date = (value: string | null) => {
     if (!value) return "—";
     try {
@@ -107,6 +155,7 @@ function JournalView({ en }: { en: boolean }) {
       return new Date(value).toISOString();
     }
   };
+
   useEffect(() => {
     const request = new AbortController();
     const params = new URLSearchParams({ filter });
@@ -132,6 +181,7 @@ function JournalView({ en }: { en: boolean }) {
       });
     return () => request.abort();
   }, [filter, activeCursor, refresh]);
+
   const loadDetail = useCallback(
     (
       id: string,
@@ -200,45 +250,70 @@ function JournalView({ en }: { en: boolean }) {
     },
     [],
   );
+
   useEffect(() => {
     if (selected) {
       loadDetail(selected);
     } else setDetail(null);
     return () => detailRequest.current?.abort();
   }, [selected, refresh, loadDetail]);
+
   useEffect(() => {
     if (selected) detailTitle.current?.focus();
   }, [selected]);
+
   return (
     <div className={styles.page}>
       <Link href="/inbox" className={styles.back}>
-        {en ? "← Inbox" : "← Hộp thư"}
+        <ArrowLeft size={14} weight="bold" aria-hidden="true" />
+        <span>{en ? "Inbox" : "Hộp thư"}</span>
       </Link>
+
       <header className={styles.heading}>
-        <div>
-          <h1>{en ? "Email delivery review" : "Đối soát email"}</h1>
+        <div className={styles.headingMain}>
+          <div className={styles.titleRow}>
+            <h1>{en ? "Email delivery review" : "Đối soát email"}</h1>
+            <span className={styles.eyebrowBadge}>
+              <EnvelopeSimple size={13} weight="bold" aria-hidden="true" />
+              STUVIN Mail
+            </span>
+          </div>
           <p>
             {en
               ? "Review send attempts and verified delivery events."
               : "Đối chiếu các lần gửi và sự kiện giao thư đã xác minh."}
           </p>
         </div>
+
         <button
           type="button"
+          className={styles.btnSecondary}
           onClick={() => setRefresh((value) => value + 1)}
           disabled={loading || detailLoading}
         >
+          <ArrowsClockwise
+            size={15}
+            weight="bold"
+            aria-hidden="true"
+            className={loading || detailLoading ? styles.spin : undefined}
+          />
           {en ? "Refresh" : "Làm mới"}
         </button>
       </header>
-      <p className={styles.notice}>
-        {en
-          ? "Accepted means the provider received the email. Delivered requires delivery evidence. Conflicting evidence remains flagged for review."
-          : "Đã tiếp nhận là nhà cung cấp đã nhận thư. Đã giao cần có bằng chứng giao thư. Thông tin mâu thuẫn sẽ được giữ lại để đối soát."}
-      </p>
+
+      <div className={styles.notice}>
+        <Info size={18} weight="fill" aria-hidden="true" className={styles.noticeIcon} />
+        <span>
+          {en
+            ? "Accepted means the provider received the email. Delivered requires delivery evidence. Conflicting evidence remains flagged for review."
+            : "Đã tiếp nhận là nhà cung cấp đã nhận thư. Đã giao cần có bằng chứng giao thư. Thông tin mâu thuẫn sẽ được giữ lại để đối soát."}
+        </span>
+      </div>
+
       <div className={styles.toolbar}>
         <label>
-          {en ? "Status" : "Trạng thái"}{" "}
+          <FunnelSimple size={15} weight="bold" aria-hidden="true" />
+          <span>{en ? "Status" : "Trạng thái"}</span>
           <select
             value={filter}
             onChange={(event) => {
@@ -255,26 +330,37 @@ function JournalView({ en }: { en: boolean }) {
           </select>
         </label>
         {list ? (
-          <span>
-            {en ? "Studio time zone" : "Múi giờ studio"}: {list.timezone}
+          <span className={styles.timezoneChip}>
+            <GlobeHemisphereWest size={14} weight="bold" aria-hidden="true" />
+            <span>
+              {en ? "Studio time zone" : "Múi giờ studio"}: {list.timezone}
+            </span>
           </span>
         ) : null}
       </div>
+
       {error ? (
         <p role="alert" className={styles.error}>
-          {error}
+          <WarningCircle size={18} weight="bold" aria-hidden="true" />
+          <span>{error}</span>
         </p>
       ) : null}
+
       {loading ? (
-        <p role="status">
+        <p role="status" className={styles.statusCard}>
           {en ? "Loading email history…" : "Đang tải nhật ký email…"}
         </p>
       ) : list?.items.length === 0 ? (
-        <p className={styles.empty}>
-          {en
-            ? "No emails match this filter."
-            : "Chưa có email phù hợp với bộ lọc."}
-        </p>
+        <div className={styles.empty}>
+          <span className={styles.emptyIcon} aria-hidden="true">
+            <EnvelopeSimple size={22} weight="duotone" />
+          </span>
+          <p style={{ margin: 0 }}>
+            {en
+              ? "No emails match this filter."
+              : "Chưa có email phù hợp với bộ lọc."}
+          </p>
+        </div>
       ) : list ? (
         <>
           <div
@@ -316,23 +402,30 @@ function JournalView({ en }: { en: boolean }) {
                       </span>
                     </td>
                     <td>
-                      <span
-                        className={styles.badge}
-                        data-attention={row.needsAttention}
-                      >
-                        {label(row.status, en)}
-                      </span>
-                      {row.needsAttention ? (
-                        <span className={styles.secondary}>
-                          {label("ATTENTION", en)}
+                      <div className={styles.statusStack}>
+                        <span
+                          className={styles.badge}
+                          data-tone={statusTone(row.status)}
+                          data-attention={row.needsAttention}
+                        >
+                          {label(row.status, en)}
                         </span>
-                      ) : null}
+                        {row.needsAttention ? (
+                          <span className={styles.attentionTag}>
+                            <WarningCircle size={12} weight="bold" aria-hidden="true" />
+                            <span>{label("ATTENTION", en)}</span>
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
-                    <td>{row.attemptCount}</td>
+                    <td>
+                      <span className={styles.attemptPill}>{row.attemptCount}</span>
+                    </td>
                     <td>
                       {list.canInspect ? (
                         <button
                           type="button"
+                          className={styles.btnReview}
                           onClick={(event) => {
                             reviewTrigger.current = event.currentTarget;
                             setSelected(row.id);
@@ -340,6 +433,7 @@ function JournalView({ en }: { en: boolean }) {
                           aria-describedby={`email-subject-${row.id}`}
                           aria-pressed={selected === row.id}
                         >
+                          <Eye size={14} weight="bold" aria-hidden="true" />
                           {en ? "Review" : "Đối chiếu"}
                         </button>
                       ) : null}
@@ -349,6 +443,7 @@ function JournalView({ en }: { en: boolean }) {
               </tbody>
             </table>
           </div>
+
           <ul
             className={styles.mobileHistory}
             aria-label={en ? "Email history" : "Nhật ký email"}
@@ -369,12 +464,16 @@ function JournalView({ en }: { en: boolean }) {
                 <div className={styles.mobileStatus}>
                   <span
                     className={styles.badge}
+                    data-tone={statusTone(row.status)}
                     data-attention={row.needsAttention}
                   >
                     {label(row.status, en)}
                   </span>
                   {row.needsAttention ? (
-                    <span>{label("ATTENTION", en)}</span>
+                    <span className={styles.attentionTag}>
+                      <WarningCircle size={12} weight="bold" aria-hidden="true" />
+                      <span>{label("ATTENTION", en)}</span>
+                    </span>
                   ) : null}
                 </div>
                 <div className={styles.mobileActions}>
@@ -384,12 +483,14 @@ function JournalView({ en }: { en: boolean }) {
                   {list.canInspect ? (
                     <button
                       type="button"
+                      className={styles.btnReview}
                       aria-pressed={selected === row.id}
                       onClick={(event) => {
                         reviewTrigger.current = event.currentTarget;
                         setSelected(row.id);
                       }}
                     >
+                      <Eye size={14} weight="bold" aria-hidden="true" />
                       {en ? "Review" : "Đối chiếu"}
                     </button>
                   ) : null}
@@ -397,37 +498,45 @@ function JournalView({ en }: { en: boolean }) {
               </li>
             ))}
           </ul>
+
           <nav
             className={styles.pagination}
             aria-label={en ? "Email pages" : "Phân trang email"}
           >
-            <button
-              type="button"
-              disabled={loading || cursors.length < 2}
-              onClick={() => {
-                setCursors((previous) => previous.slice(0, -1));
-                setSelected(null);
-              }}
-            >
-              {en ? "Previous" : "Trang trước"}
-            </button>
-            <span>
+            <span className={styles.paginationLabel}>
               {en ? "Page" : "Trang"} {cursors.length}
             </span>
-            <button
-              type="button"
-              disabled={loading || !list.nextCursor}
-              onClick={() => {
-                if (list.nextCursor)
-                  setCursors((previous) => [...previous, list.nextCursor]);
-                setSelected(null);
-              }}
-            >
-              {en ? "Next" : "Trang sau"}
-            </button>
+            <div className={styles.paginationControls}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                disabled={loading || cursors.length < 2}
+                onClick={() => {
+                  setCursors((previous) => previous.slice(0, -1));
+                  setSelected(null);
+                }}
+              >
+                <CaretLeft size={14} weight="bold" aria-hidden="true" />
+                {en ? "Previous" : "Trang trước"}
+              </button>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                disabled={loading || !list.nextCursor}
+                onClick={() => {
+                  if (list.nextCursor)
+                    setCursors((previous) => [...previous, list.nextCursor]);
+                  setSelected(null);
+                }}
+              >
+                {en ? "Next" : "Trang sau"}
+                <CaretRight size={14} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
           </nav>
         </>
       ) : null}
+
       {selected ? (
         <section
           className={styles.detail}
@@ -435,81 +544,100 @@ function JournalView({ en }: { en: boolean }) {
           aria-busy={detailLoading}
         >
           <div className={styles.heading}>
-            <h2 id="email-review-title" ref={detailTitle} tabIndex={-1}>
-              {en ? "Delivery evidence" : "Bằng chứng gửi và giao thư"}
-            </h2>
+            <div className={styles.titleRow}>
+              <span className={styles.iconBox} aria-hidden="true">
+                <ShieldCheck size={20} weight="bold" />
+              </span>
+              <h2 id="email-review-title" ref={detailTitle} tabIndex={-1}>
+                {en ? "Delivery evidence" : "Bằng chứng gửi và giao thư"}
+              </h2>
+            </div>
             <button
               type="button"
+              className={styles.btnSecondary}
               onClick={() => {
                 setSelected(null);
                 reviewTrigger.current?.focus();
               }}
             >
+              <X size={14} weight="bold" aria-hidden="true" />
               {en ? "Close details" : "Đóng chi tiết"}
             </button>
           </div>
+
           {detailError ? (
             <p role="alert" className={styles.error}>
-              {detailError}
+              <WarningCircle size={18} weight="bold" aria-hidden="true" />
+              <span>{detailError}</span>
             </p>
           ) : null}
+
           {detailLoading && !detail ? (
-            <p role="status">
+            <p role="status" className={styles.mutedText}>
               {en ? "Loading evidence…" : "Đang tải bằng chứng…"}
             </p>
           ) : null}
+
           {detail ? (
             <>
               {detail.item.historyPurgedAt ? (
-                <p className={styles.notice}>
-                  {en
-                    ? "Detailed history from this closed case reached its 180-day retention limit. Newer events, if any, appear below."
-                    : "Lịch sử chi tiết của vụ đã kết thúc này đã đến hạn lưu 180 ngày. Các sự kiện mới hơn, nếu có, được hiển thị bên dưới."}
-                </p>
+                <div className={styles.notice}>
+                  <Info size={17} weight="fill" aria-hidden="true" className={styles.noticeIcon} />
+                  <span>
+                    {en
+                      ? "Detailed history from this closed case reached its 180-day retention limit. Newer events, if any, appear below."
+                      : "Lịch sử chi tiết của vụ đã kết thúc này đã đến hạn lưu 180 ngày. Các sự kiện mới hơn, nếu có, được hiển thị bên dưới."}
+                  </span>
+                </div>
               ) : null}
+
               {detail.item.needsAttention ? (
-                <p className={styles.notice}>
-                  {detail.item.errorCode === "EMAIL_HISTORY_PROOF_MISSING"
-                    ? en
-                      ? "Send-attempt evidence is incomplete. This case is being retained for an administrator to review."
-                      : "Lịch sử xác nhận lần gửi chưa đầy đủ. Hồ sơ đang được giữ lại để quản trị viên đối soát."
-                    : en
-                      ? "This email needs review. Verify the provider message identifiers and events below before deciding what to do next."
-                      : "Email này cần đối soát. Hãy kiểm tra mã thư của nhà cung cấp và các sự kiện bên dưới trước khi quyết định bước xử lý."}
-                </p>
+                <div className={`${styles.notice} ${styles.noticeWarning}`}>
+                  <WarningCircle size={17} weight="fill" aria-hidden="true" className={styles.noticeIcon} />
+                  <span>
+                    {detail.item.errorCode === "EMAIL_HISTORY_PROOF_MISSING"
+                      ? en
+                        ? "Send-attempt evidence is incomplete. This case is being retained for an administrator to review."
+                        : "Lịch sử xác nhận lần gửi chưa đầy đủ. Hồ sơ đang được giữ lại để quản trị viên đối soát."
+                      : en
+                        ? "This email needs review. Verify the provider message identifiers and events below before deciding what to do next."
+                        : "Email này cần đối soát. Hãy kiểm tra mã thư của nhà cung cấp và các sự kiện bên dưới trước khi quyết định bước xử lý."}
+                  </span>
+                </div>
               ) : null}
+
               <dl className={styles.facts}>
-                {[
-                  [en ? "Status" : "Trạng thái", label(detail.item.status, en)],
-                  [en ? "Journal ID" : "Mã nhật ký", detail.item.id],
-                  [en ? "Provider" : "Nhà cung cấp", detail.item.provider],
+                {(
                   [
-                    en ? "Provider message ID" : "Mã thư nhà cung cấp",
-                    detail.item.providerMessageId ?? "—",
-                  ],
-                  [
-                    en ? "Accepted at" : "Tiếp nhận lúc",
-                    date(detail.item.sentAt),
-                  ],
-                  [
-                    en ? "Delivered at" : "Giao thư lúc",
-                    date(detail.item.deliveredAt),
-                  ],
-                  [
-                    en ? "Delivery verified at" : "Xác minh giao thư lúc",
-                    date(detail.item.deliveryConfirmedAt),
-                  ],
-                  [
-                    en ? "Reason code" : "Mã nguyên nhân",
-                    detail.item.errorCode ?? "—",
-                  ],
-                ].map(([term, value]) => (
-                  <div key={term}>
+                    [en ? "Status" : "Trạng thái", label(detail.item.status, en), false],
+                    [en ? "Journal ID" : "Mã nhật ký", detail.item.id, true],
+                    [en ? "Provider" : "Nhà cung cấp", detail.item.provider, false],
+                    [
+                      en ? "Provider message ID" : "Mã thư nhà cung cấp",
+                      detail.item.providerMessageId ?? "—",
+                      true,
+                    ],
+                    [en ? "Accepted at" : "Tiếp nhận lúc", date(detail.item.sentAt), false],
+                    [en ? "Delivered at" : "Giao thư lúc", date(detail.item.deliveredAt), false],
+                    [
+                      en ? "Delivery verified at" : "Xác minh giao thư lúc",
+                      date(detail.item.deliveryConfirmedAt),
+                      false,
+                    ],
+                    [
+                      en ? "Reason code" : "Mã nguyên nhân",
+                      detail.item.errorCode ?? "—",
+                      true,
+                    ],
+                  ] as const
+                ).map(([term, value, isMono]) => (
+                  <div key={term} className={styles.factCard}>
                     <dt>{term}</dt>
-                    <dd>{value}</dd>
+                    <dd className={isMono ? styles.monoValue : undefined}>{value}</dd>
                   </div>
                 ))}
               </dl>
+
               <EmailProviderReview
                 key={selected}
                 id={selected}
@@ -523,90 +651,110 @@ function JournalView({ en }: { en: boolean }) {
                 hasEarlier={Boolean(detail.nextVerification)}
                 loading={detailLoading}
               />
-              <h3>{en ? "Send attempts" : "Các lần gửi"}</h3>
-              {detail.attempts.length ? (
-                <ol className={styles.timeline}>
-                  {detail.attempts.map((attempt) => (
-                    <li key={attempt.id}>
-                      <strong>
-                        #{attempt.number} · {label(attempt.state, en)}
-                      </strong>
-                      <span>
-                        {date(attempt.startedAt)} → {date(attempt.completedAt)}
-                      </span>
-                      <span>{attempt.providerMessageId ?? "—"}</span>
-                      {attempt.errorCode ? (
-                        <code>{attempt.errorCode}</code>
-                      ) : null}
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p>
-                  {en
-                    ? "No send attempts recorded."
-                    : "Chưa ghi nhận lần gửi nào."}
-                </p>
-              )}
-              {detail.nextAttempt ? (
-                <button
-                  type="button"
-                  disabled={detailLoading}
-                  onClick={() =>
-                    loadDetail(selected, "attempts", detail.nextAttempt)
-                  }
-                >
-                  {en ? "Load earlier attempts" : "Xem các lần gửi trước"}
-                </button>
-              ) : null}
-              <h3>
-                {en
-                  ? "Verified provider events"
-                  : "Sự kiện nhà cung cấp đã xác minh"}
-              </h3>
-              {detail.receipts.length ? (
-                <ol className={styles.timeline}>
-                  {detail.receipts.map((receipt) => (
-                    <li key={receipt.id}>
-                      <strong>
-                        {receipt.eventType} · {label(receipt.status, en)}
-                      </strong>
-                      <span>
-                        {en ? "Occurred" : "Xảy ra"}: {date(receipt.occurredAt)}{" "}
-                        · {en ? "Received" : "Nhận lúc"}:{" "}
-                        {date(receipt.receivedAt)}
-                      </span>
-                      <span>
-                        {en ? "Provider message" : "Mã thư"}:{" "}
-                        {receipt.providerMessageId}
-                      </span>
-                      <span>
-                        {en ? "Event ID" : "Mã sự kiện"}: {receipt.eventId}
-                      </span>
-                      {receipt.errorCode ? (
-                        <code>{receipt.errorCode}</code>
-                      ) : null}
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p>
-                  {en
-                    ? "No verified provider events are linked to this email."
-                    : "Chưa có sự kiện đã xác minh liên kết với email này."}
-                </p>
-              )}
-              {detail.nextReceipt ? (
-                <button
-                  type="button"
-                  disabled={detailLoading}
-                  onClick={() =>
-                    loadDetail(selected, "receipts", detail.nextReceipt)
-                  }
-                >
-                  {en ? "Load earlier events" : "Xem sự kiện trước"}
-                </button>
-              ) : null}
+
+              <div className={styles.detailSection}>
+                <h3>
+                  <PaperPlaneTilt size={16} weight="bold" aria-hidden="true" />
+                  <span>{en ? "Send attempts" : "Các lần gửi"}</span>
+                </h3>
+                {detail.attempts.length ? (
+                  <ol className={styles.timeline}>
+                    {detail.attempts.map((attempt) => (
+                      <li key={attempt.id}>
+                        <strong>
+                          #{attempt.number} · {label(attempt.state, en)}
+                        </strong>
+                        <span>
+                          {date(attempt.startedAt)} → {date(attempt.completedAt)}
+                        </span>
+                        <span className={styles.monoValue}>
+                          {attempt.providerMessageId ?? "—"}
+                        </span>
+                        {attempt.errorCode ? (
+                          <code>{attempt.errorCode}</code>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className={styles.mutedText}>
+                    {en
+                      ? "No send attempts recorded."
+                      : "Chưa ghi nhận lần gửi nào."}
+                  </p>
+                )}
+                {detail.nextAttempt ? (
+                  <div>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      disabled={detailLoading}
+                      onClick={() =>
+                        loadDetail(selected, "attempts", detail.nextAttempt)
+                      }
+                    >
+                      {en ? "Load earlier attempts" : "Xem các lần gửi trước"}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className={styles.detailSection}>
+                <h3>
+                  <ClockCounterClockwise size={16} weight="bold" aria-hidden="true" />
+                  <span>
+                    {en
+                      ? "Verified provider events"
+                      : "Sự kiện nhà cung cấp đã xác minh"}
+                  </span>
+                </h3>
+                {detail.receipts.length ? (
+                  <ol className={styles.timeline}>
+                    {detail.receipts.map((receipt) => (
+                      <li key={receipt.id}>
+                        <strong>
+                          {receipt.eventType} · {label(receipt.status, en)}
+                        </strong>
+                        <span>
+                          {en ? "Occurred" : "Xảy ra"}: {date(receipt.occurredAt)}{" "}
+                          · {en ? "Received" : "Nhận lúc"}:{" "}
+                          {date(receipt.receivedAt)}
+                        </span>
+                        <span className={styles.monoValue}>
+                          {en ? "Provider message" : "Mã thư"}:{" "}
+                          {receipt.providerMessageId}
+                        </span>
+                        <span className={styles.monoValue}>
+                          {en ? "Event ID" : "Mã sự kiện"}: {receipt.eventId}
+                        </span>
+                        {receipt.errorCode ? (
+                          <code>{receipt.errorCode}</code>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className={styles.mutedText}>
+                    {en
+                      ? "No verified provider events are linked to this email."
+                      : "Chưa có sự kiện đã xác minh liên kết với email này."}
+                  </p>
+                )}
+                {detail.nextReceipt ? (
+                  <div>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      disabled={detailLoading}
+                      onClick={() =>
+                        loadDetail(selected, "receipts", detail.nextReceipt)
+                      }
+                    >
+                      {en ? "Load earlier events" : "Xem sự kiện trước"}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </>
           ) : null}
         </section>

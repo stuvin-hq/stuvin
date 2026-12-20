@@ -2,6 +2,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes,
   randomUUID,
 } from "node:crypto";
@@ -13,11 +14,14 @@ import {
 } from "@stuvin/db";
 import { z } from "zod";
 import { passwordResetTokenDigest } from "@stuvin/crypto";
+import nodemailer from "nodemailer";
 import {
   emailDeliveryKey,
   emailRecipientHash,
   type EmailWireMetadata,
 } from "./email-protocol.ts";
+
+export type EmailJournalProvider = "RESEND" | "BREVO" | "SMTP";
 
 export type EmailAuthority =
   | { kind: "TENANT"; organizationId: string }
@@ -47,6 +51,7 @@ export type EnqueueEmail = {
   purpose: string;
   payload: JournalEmailPayload;
   expiresAt: Date;
+  provider?: EmailJournalProvider;
 };
 export class EmailJournalError extends Error {
   constructor(readonly code: string) {
@@ -63,8 +68,23 @@ export interface EmailPayloadKeys {
 export function emailPayloadKeys(
   env: NodeJS.ProcessEnv = process.env,
 ): EmailPayloadKeys {
-  const currentId = env.EMAIL_PAYLOAD_ENCRYPTION_KEY_ID;
-  const key = env.EMAIL_PAYLOAD_ENCRYPTION_KEY;
+  let currentId = env.EMAIL_PAYLOAD_ENCRYPTION_KEY_ID;
+  let key = env.EMAIL_PAYLOAD_ENCRYPTION_KEY;
+  if (
+    (!currentId || !key) &&
+    env.VITEST !== "true" &&
+    (env.NODE_ENV !== "production" || env.ALLOW_LOCAL_DATABASE === "true")
+  ) {
+    const seed = env.BETTER_AUTH_SECRET?.trim() || env.AUTH_SECRET?.trim();
+    if (seed && seed.length >= 16) {
+      currentId = currentId || "local-dev-v1";
+      key =
+        key ||
+        createHmac("sha256", seed)
+          .update("stuvin:email-payload-key:v1")
+          .digest("hex");
+    }
+  }
   if (
     !currentId ||
     !/^[A-Za-z0-9._-]{1,64}$/.test(currentId) ||
@@ -327,12 +347,162 @@ type DispatchOutcome =
   | { state: "SENT"; messageId: string }
   | { state: "REJECTED" | "UNKNOWN"; errorCode: string };
 export interface JournalEmailTransport {
-  readonly provider: "RESEND";
+  readonly provider: EmailJournalProvider;
   send(
     payload: JournalEmailPayload,
     idempotencyKey: string,
     metadata?: EmailWireMetadata,
   ): Promise<DispatchOutcome>;
+}
+
+function parseFromHeader(from: string): { name: string; email: string } {
+  const match = from.trim().match(/^(?:(.*)<)?([^<>]+)>?$/);
+  const email = match?.[2]?.trim() || from.trim();
+  const rawName = match?.[1]?.trim().replace(/^["']|["']$/g, "") || "STUVIN";
+  return { name: rawName, email };
+}
+
+/** Brevo v3 REST API transport for Cloud fallback & Community self-hosting. */
+export class BrevoJournalTransport implements JournalEmailTransport {
+  readonly provider = "BREVO" as const;
+  constructor(
+    private readonly apiKey: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {
+    if (!apiKey.trim())
+      throw new EmailJournalError("EMAIL_PROVIDER_NOT_CONFIGURED");
+  }
+  async send(
+    payload: JournalEmailPayload,
+    idempotencyKey: string,
+    metadata: EmailWireMetadata = { protocolVersion: 1, deliveryKey: null },
+  ): Promise<DispatchOutcome> {
+    if (
+      ![1, 2].includes(metadata.protocolVersion) ||
+      (metadata.protocolVersion === 2 &&
+        metadata.deliveryKey !==
+          emailDeliveryKey(idempotencyKey.slice("email/".length)))
+    )
+      throw new EmailJournalError("EMAIL_WIRE_PROTOCOL_INVALID");
+
+    const sender = parseFromHeader(payload.from);
+    try {
+      const response = await this.fetchImpl("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+        headers: {
+          "api-key": this.apiKey,
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: payload.to }],
+          subject: payload.subject,
+          ...(payload.html ? { htmlContent: payload.html } : {}),
+          ...(payload.text ? { textContent: payload.text } : {}),
+          ...(metadata.protocolVersion === 2 && metadata.deliveryKey
+            ? { tags: [`stuvin_journal:${metadata.deliveryKey}`] }
+            : {}),
+        }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return {
+          state:
+            response.status >= 400 &&
+            response.status < 500 &&
+            ![408, 409, 429].includes(response.status)
+              ? "REJECTED"
+              : "UNKNOWN",
+          errorCode: `BREVO_HTTP_${response.status}`,
+        };
+      }
+      const accepted = z
+        .object({ messageId: z.string().trim().min(1).max(256) })
+        .passthrough()
+        .safeParse(await response.json());
+      return accepted.success
+        ? { state: "SENT", messageId: accepted.data.messageId }
+        : { state: "UNKNOWN", errorCode: "PROVIDER_RECEIPT_INVALID" };
+    } catch {
+      return { state: "UNKNOWN", errorCode: "PROVIDER_RESPONSE_UNKNOWN" };
+    }
+  }
+}
+
+export interface SmtpTransportConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+  user?: string | undefined;
+  pass?: string | undefined;
+}
+
+/** Standard SMTP transport (Gmail, AWS SES, Mailgun, Postmark, Brevo SMTP, self-hosted MTA) for Community & Cloud. */
+export class SmtpJournalTransport implements JournalEmailTransport {
+  readonly provider = "SMTP" as const;
+  private readonly transporter: ReturnType<typeof nodemailer.createTransport>;
+
+  constructor(config: SmtpTransportConfig) {
+    if (!config.host?.trim() || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
+      throw new EmailJournalError("EMAIL_PROVIDER_NOT_CONFIGURED");
+    }
+    this.transporter = nodemailer.createTransport({
+      host: config.host.trim(),
+      port: config.port,
+      secure: config.secure,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+      ...(config.user && config.pass ? { auth: { user: config.user, pass: config.pass } } : {}),
+    });
+  }
+
+  async send(
+    payload: JournalEmailPayload,
+    idempotencyKey: string,
+    metadata: EmailWireMetadata = { protocolVersion: 1, deliveryKey: null },
+  ): Promise<DispatchOutcome> {
+    if (
+      ![1, 2].includes(metadata.protocolVersion) ||
+      (metadata.protocolVersion === 2 &&
+        metadata.deliveryKey !==
+          emailDeliveryKey(idempotencyKey.slice("email/".length)))
+    )
+      throw new EmailJournalError("EMAIL_WIRE_PROTOCOL_INVALID");
+
+    try {
+      const info = await this.transporter.sendMail({
+        from: payload.from,
+        to: payload.to,
+        subject: payload.subject,
+        ...(payload.html ? { html: payload.html } : {}),
+        ...(payload.text ? { text: payload.text } : {}),
+        headers: {
+          "X-STUVIN-Idempotency-Key": idempotencyKey,
+          ...(metadata.deliveryKey ? { "X-STUVIN-Delivery-Key": metadata.deliveryKey } : {}),
+        },
+      });
+      if (info.rejected && info.rejected.length > 0 && (!info.accepted || info.accepted.length === 0)) {
+        return { state: "REJECTED", errorCode: "SMTP_RECIPIENT_REJECTED" };
+      }
+      const messageId = typeof info.messageId === "string" && info.messageId.trim()
+        ? info.messageId.trim().slice(0, 256)
+        : `smtp:${randomUUID()}`;
+      return { state: "SENT", messageId };
+    } catch (err: unknown) {
+      const responseCode =
+        err && typeof err === "object" && "responseCode" in err && typeof err.responseCode === "number"
+          ? err.responseCode
+          : null;
+      if (responseCode && responseCode >= 500 && responseCode < 600) {
+        return { state: "REJECTED", errorCode: `SMTP_${responseCode}` };
+      }
+      return { state: "UNKNOWN", errorCode: responseCode ? `SMTP_${responseCode}` : "SMTP_TRANSPORT_ERROR" };
+    }
+  }
 }
 
 /** Provider acceptance is SENT. Delivery requires a separately verified receipt. */
@@ -533,6 +703,7 @@ export class EmailJournal {
     const created = await tx.emailDispatch.create({
       data: {
         ...row,
+        provider: input.provider ?? "RESEND",
         protocolVersion: 2,
         deliveryKey: emailDeliveryKey(id),
         recipientHash: emailRecipientHash(payload.to),

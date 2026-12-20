@@ -13,7 +13,7 @@
  *
  * 2. 6 Studio Lifecycle States:
  *    - ACTIVE (Lotus Yoga Saigon)
- *    - TRIALING (Zen Pilates Da Nang)
+ *    - ACTIVE FREE (Zen Pilates Da Nang — Freemium)
  *    - PAST_DUE (Elite Fitness Hanoi)
  *    - GRACE_PERIOD (Saigon Barre Studio)
  *    - RESTRICTED (An Nam Yoga Club)
@@ -205,16 +205,16 @@ async function main() {
     },
     {
       id: 'org_rc1_zen_pilates',
-      name: 'Zen Pilates Da Nang (Trial Ending Soon)',
+      name: 'Zen Pilates Da Nang (Free Tier)',
       slug: 'zen-pilates-danang',
-      planTier: 'STARTER' as const,
-      status: 'TRIALING' as const,
-      subscriptionPlan: 'STARTER' as const,
+      planTier: 'FREE' as const,
+      status: 'ACTIVE' as const,
+      subscriptionPlan: 'FREE' as const,
       billingCycle: 'MONTHLY' as const,
       mrr: 0,
       arr: 0,
-      trialEndsAt: new Date(Date.now() + 2 * 24 * 3600 * 1000), // 2 days left
-      currentPeriodEnd: new Date(Date.now() + 2 * 24 * 3600 * 1000),
+      trialEndsAt: null,
+      currentPeriodEnd: new Date(Date.now() + 30 * 24 * 3600 * 1000),
     },
     {
       id: 'org_rc1_elite_fitness',

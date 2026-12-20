@@ -41,10 +41,18 @@ export default async function CustomerDetailPage({
     enrollments,
     appointments,
     entitlements,
+    memberSubscriptions,
     invoices,
+    tuitionAgreements,
+    tuitionEntries,
+    activeReferralCode,
     staffMembers,
     allTags,
     allStudents,
+    healthScore,
+    openInsights,
+    giftCards,
+    orgRecord,
   ] = await withTenantContext(orgId, (tx) => Promise.all([
     tx.attendanceRecord.findMany({
       where: { customerProfileId: customer.id, organizationId: orgId },
@@ -54,7 +62,16 @@ export default async function CustomerDetailPage({
     }),
     tx.enrollment.findMany({
       where: { customerProfileId: customer.id, organizationId: orgId },
-      include: { classSchedule: true, classSession: true },
+      include: {
+        classSchedule: {
+          include: {
+            instructorProfile: { include: { staffProfile: { select: { fullName: true } } } },
+            location: { select: { id: true, name: true } },
+            tuitionLedger: { select: { id: true, name: true, currency: true, status: true } },
+          },
+        },
+        classSession: true,
+      },
       orderBy: { createdAt: 'desc' },
       take: 50,
     }),
@@ -82,6 +99,17 @@ export default async function CustomerDetailPage({
       },
       orderBy: { createdAt: 'desc' },
     }),
+    tx.memberSubscription.findMany({
+      where: {
+        organizationId: orgId,
+        customerProfileId: customer.id,
+      },
+      include: {
+        offering: { select: { id: true, name: true, type: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    }),
     tx.invoice.findMany({
       where: {
         organizationId: orgId,
@@ -89,6 +117,51 @@ export default async function CustomerDetailPage({
       },
       orderBy: { createdAt: 'desc' },
       take: 50,
+    }),
+    tx.enrollmentBillingAgreement.findMany({
+      where: {
+        organizationId: orgId,
+        OR: [
+          { studentCustomerProfileId: customer.id },
+          { payerCustomerProfileId: customer.id },
+        ],
+      },
+      include: {
+        enrollment: {
+          include: {
+            classSchedule: {
+              select: {
+                id: true,
+                name: true,
+                tuitionLedger: { select: { id: true, name: true, currency: true } },
+              },
+            },
+          },
+        },
+        invoice: { select: { id: true, status: true, amount: true, currency: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    }),
+    tx.tuitionLedgerEntry.findMany({
+      where: {
+        organizationId: orgId,
+        OR: [{ customerProfileId: customer.id }, { customerId: customer.id }],
+      },
+      include: {
+        tuitionLedger: { select: { id: true, name: true, currency: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    }),
+    tx.referralCode.findFirst({
+      where: {
+        organizationId: orgId,
+        customerId: customer.id,
+        status: 'ACTIVE',
+        deletedAt: null,
+      },
+      select: { code: true },
     }),
     tx.staffProfile.findMany({
       where: { organizationId: orgId, status: 'ACTIVE', deletedAt: null },
@@ -104,7 +177,42 @@ export default async function CustomerDetailPage({
       select: { id: true, fullName: true, email: true, phone: true },
       take: 100,
     }),
+    tx.customerHealthScore.findFirst({
+      where: { organizationId: orgId, customerId: customer.id },
+    }),
+    tx.customerRetentionInsight.findMany({
+      where: { organizationId: orgId, customerId: customer.id, status: 'OPEN' },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+    }),
+    tx.giftCard.findMany({
+      where: { organizationId: orgId, purchaserCustomerId: customer.id, status: 'ACTIVE', deletedAt: null },
+      select: { currentBalance: true },
+    }),
+    tx.organization.findUnique({
+      where: { id: orgId },
+      select: { settings: true },
+    }),
   ]))
+
+  const orgSettingsObj =
+    orgRecord?.settings && typeof orgRecord.settings === 'object' && !Array.isArray(orgRecord.settings)
+      ? (orgRecord.settings as Record<string, unknown>)
+      : {}
+  const assignedStaffMap =
+    orgSettingsObj.customerAssignedStaff &&
+    typeof orgSettingsObj.customerAssignedStaff === 'object' &&
+    !Array.isArray(orgSettingsObj.customerAssignedStaff)
+      ? (orgSettingsObj.customerAssignedStaff as Record<
+          string,
+          { staffProfileId?: string; staffName?: string }
+        >)
+      : {}
+  const rawAssignedStaff = assignedStaffMap[customer.id]
+  const initialAssignedStaff =
+    rawAssignedStaff?.staffProfileId && rawAssignedStaff?.staffName
+      ? { staffProfileId: rawAssignedStaff.staffProfileId, staffName: rawAssignedStaff.staffName }
+      : null
 
   // Serialize to JSON-safe primitives
   const serializedCustomer = {
@@ -146,7 +254,7 @@ export default async function CustomerDetailPage({
       consentState: cp.consentState,
     })),
     studentRelationships: [
-      ...((customer as any).relationships || []).map((r: any) => ({
+      ...(customer.relationships || []).map((r) => ({
         id: r.id,
         relationshipType: r.relationshipType,
         isPrimaryContact: r.isPrimaryContact,
@@ -159,7 +267,7 @@ export default async function CustomerDetailPage({
           status: r.relatedCustomer?.status || 'ACTIVE',
         },
       })),
-      ...((customer as any).relatedRelationships || []).map((r: any) => ({
+      ...(customer.relatedRelationships || []).map((r) => ({
         id: r.id,
         relationshipType: r.relationshipType,
         isPrimaryContact: r.isPrimaryContact,
@@ -224,8 +332,8 @@ export default async function CustomerDetailPage({
       name: apt.offering.name,
     },
     teacher: {
-      id: apt.instructorProfile?.id || (apt as any).teacher?.id || '',
-      fullName: apt.instructorProfile?.staffProfile?.fullName || (apt as any).teacher?.fullName || (isEn ? 'Instructor' : 'Huấn luyện viên'),
+      id: apt.instructorProfile?.id || '',
+      fullName: apt.instructorProfile?.staffProfile?.fullName || (isEn ? 'Instructor' : 'Huấn luyện viên'),
     },
     location: {
       id: apt.location.id,
@@ -233,11 +341,39 @@ export default async function CustomerDetailPage({
     },
   }))
 
+  const scheduleNameById = new Map<string, string>()
+  for (const enr of enrollments) {
+    if (enr.classSchedule?.id && enr.classSchedule.name) {
+      scheduleNameById.set(enr.classSchedule.id, enr.classSchedule.name)
+    }
+  }
+  const missingScheduleIds = Array.from(
+    new Set(
+      attendances
+        .map((a) => a.classSession?.classScheduleId)
+        .filter((sid): sid is string => Boolean(sid && !scheduleNameById.has(sid))),
+    ),
+  )
+  if (missingScheduleIds.length > 0) {
+    const extraSchedules = await withTenantContext(orgId, (tx) =>
+      tx.classSchedule.findMany({
+        where: { organizationId: orgId, id: { in: missingScheduleIds } },
+        select: { id: true, name: true },
+      }),
+    )
+    for (const s of extraSchedules) {
+      scheduleNameById.set(s.id, s.name)
+    }
+  }
+
   const serializedAttendances = attendances.map((att) => ({
     id: att.id,
     status: att.status,
     checkInTime: att.checkInTime ? att.checkInTime.toISOString() : null,
     createdAt: att.createdAt.toISOString(),
+    className: att.classSession?.classScheduleId
+      ? (scheduleNameById.get(att.classSession.classScheduleId) ?? null)
+      : null,
     classSession: att.classSession
       ? {
           id: att.classSession.id,
@@ -247,10 +383,115 @@ export default async function CustomerDetailPage({
       : null,
   }))
 
+  // Aggregate real tuition ledger items (agreements + ledger entries + class enrollments tied to a tuition ledger)
+  const tuitionMap = new Map<
+    string,
+    {
+      id: string
+      ledgerId: string | null
+      ledgerName: string
+      className: string | null
+      amount: number
+      currency: string
+      status: string
+      createdAt: string
+    }
+  >()
+
+  for (const ag of tuitionAgreements) {
+    const ledger = ag.enrollment?.classSchedule?.tuitionLedger
+    tuitionMap.set(`ag:${ag.id}`, {
+      id: ag.id,
+      ledgerId: ledger?.id ?? null,
+      ledgerName: ledger?.name ?? (ag.enrollment?.classSchedule?.name || (isEn ? 'Tuition Billing Agreement' : 'Thỏa thuận học phí')),
+      className: ag.enrollment?.classSchedule?.name ?? null,
+      amount: Number(ag.amount),
+      currency: ag.currency || webCtx.currency || 'VND',
+      status: ag.invoice?.status || 'ACTIVE',
+      createdAt: ag.createdAt.toISOString(),
+    })
+  }
+
+  for (const entry of tuitionEntries) {
+    tuitionMap.set(`entry:${entry.id}`, {
+      id: entry.id,
+      ledgerId: entry.tuitionLedgerId,
+      ledgerName: entry.tuitionLedger?.name || (isEn ? 'Tuition Ledger' : 'Sổ học phí'),
+      className: null,
+      amount: Number(entry.amount),
+      currency: entry.tuitionLedger?.currency || webCtx.currency || 'VND',
+      status: entry.type,
+      createdAt: entry.createdAt.toISOString(),
+    })
+  }
+
+  for (const enr of enrollments) {
+    const ledger = enr.classSchedule?.tuitionLedger
+    if (!ledger) continue
+    const key = `enr:${ledger.id}:${enr.classSchedule?.id ?? enr.id}`
+    if (!tuitionMap.has(key)) {
+      tuitionMap.set(key, {
+        id: enr.id,
+        ledgerId: ledger.id,
+        ledgerName: ledger.name,
+        className: enr.classSchedule?.name ?? null,
+        amount: 0,
+        currency: ledger.currency || webCtx.currency || 'VND',
+        status: enr.status || 'ACTIVE',
+        createdAt: enr.createdAt.toISOString(),
+      })
+    }
+  }
+
+  const serializedTuitionRecords = Array.from(tuitionMap.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  )
+
+  const serializedRenewals = [
+    ...memberSubscriptions.map((sub) => ({
+      id: sub.id,
+      name: sub.offering?.name || (isEn ? 'Membership Subscription' : 'Gói hội viên định kỳ'),
+      status: sub.status,
+      autoRenew: !sub.cancelAtPeriodEnd,
+      renewalDate: (sub.nextBillingAt || sub.currentPeriodEnd)
+        ? (sub.nextBillingAt || sub.currentPeriodEnd).toISOString()
+        : null,
+      interval: sub.billingProvider || null,
+      createdAt: sub.createdAt.toISOString(),
+    })),
+    ...entitlements
+      .filter(
+        (e) =>
+          ['FAMILY_MEMBERSHIP', 'CORPORATE_MEMBERSHIP', 'GIFT_MEMBERSHIP', 'MEMBERSHIP'].includes(e.offering.type) &&
+          (e.autoRenew || e.validUntil !== null) &&
+          !memberSubscriptions.some((s) => s.offeringId === e.offering.id && s.status === 'ACTIVE'),
+      )
+      .map((e) => ({
+        id: e.id,
+        name: e.offering.name,
+        status: e.status,
+        autoRenew: e.autoRenew,
+        renewalDate: e.validUntil ? e.validUntil.toISOString() : null,
+        interval: e.renewalInterval || null,
+        createdAt: e.createdAt.toISOString(),
+      })),
+  ]
+
   const serializedEnrollments = enrollments.map((enr) => ({
     id: enr.id,
+    status: enr.status,
     createdAt: enr.createdAt.toISOString(),
-    classSchedule: enr.classSchedule ? { id: enr.classSchedule.id, name: enr.classSchedule.name } : null,
+    classSchedule: enr.classSchedule
+      ? {
+          id: enr.classSchedule.id,
+          name: enr.classSchedule.name,
+          instructorName:
+            enr.classSchedule.instructorProfile?.staffProfile?.fullName ??
+            enr.classSchedule.instructorProfile?.fullName ??
+            null,
+          locationName: enr.classSchedule.location?.name ?? null,
+        }
+      : null,
     classSession: enr.classSession
       ? {
           id: enr.classSession.id,
@@ -260,10 +501,36 @@ export default async function CustomerDetailPage({
       : null,
   }))
 
+  const ltvTotal = invoices
+    .filter((i) => i.status === 'PAID')
+    .reduce((sum, i) => sum + Number(i.amount), 0)
+  const noShowCount = enrollments.filter((e) => e.status === 'NO_SHOW').length
+  const giftCardBalance = giftCards.reduce((sum, g) => sum + Number(g.currentBalance), 0)
+  const healthProfile = {
+    score: healthScore?.score ?? null,
+    segment: healthScore?.segment ?? null,
+    attendanceFrequency: healthScore?.attendanceFrequency ?? 0,
+    daysSinceLastVisit: healthScore?.daysSinceLastVisit ?? null,
+    ltvTotal,
+    noShowCount,
+    giftCardBalance,
+    openInsights: openInsights.map((ins) => ({
+      id: ins.id,
+      riskLevel: ins.riskLevel,
+      reason: ins.reason,
+      recommendation: ins.recommendation,
+      suggestedAction: ins.suggestedAction,
+    })),
+  }
+
   return (
     <CustomerDetailClient
       customer={serializedCustomer}
+      organizationId={orgId}
+      initialReferralCode={activeReferralCode?.code ?? null}
       entitlements={serializedEntitlements}
+      renewals={serializedRenewals}
+      tuitionRecords={serializedTuitionRecords}
       invoices={serializedInvoices}
       appointments={serializedAppointments}
       attendances={serializedAttendances}
@@ -271,6 +538,8 @@ export default async function CustomerDetailPage({
       staffMembers={staffMembers}
       allTags={allTags}
       allStudents={allStudents}
+      healthProfile={healthProfile}
+      initialAssignedStaff={initialAssignedStaff}
       isEn={isEn}
     />
   )

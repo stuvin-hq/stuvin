@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { prisma, type Prisma, type PrismaClient } from "@stuvin/db";
-import { passwordResetTokenDigest, requirePermission } from "@stuvin/auth";
+import { checkPermission, passwordResetTokenDigest, requirePermission } from "@stuvin/auth";
 import { renderStuvinEmail } from "@stuvin/notification";
 import { teacherResetUserId } from "./teacher-reset-target";
 import {
@@ -27,7 +27,8 @@ export type ResetSubject =
       organizationId: string;
       membershipId: string;
     }
-  | { kind: "TEACHER"; actorId: string; sessionId: string; organizationId: string; teacherId: string };
+  | { kind: "TEACHER"; actorId: string; sessionId: string; organizationId: string; teacherId: string }
+  | { kind: "CUSTOMER"; actorId: string; organizationId: string; customerId: string };
 export type ResetIssuanceResult =
   | { outcome: "QUEUED"; dispatchId: string }
   | { outcome: "SUPPRESSED" | "NOT_FOUND" };
@@ -115,6 +116,15 @@ export class PasswordResetIssuer {
         subject.organizationId,
         "org.members.manage",
       );
+    if (subject.kind === "CUSTOMER") {
+      const [canWrite, canManage] = await Promise.all([
+        checkPermission(subject.actorId, subject.organizationId, "customer.write"),
+        checkPermission(subject.actorId, subject.organizationId, "customer.manage"),
+      ]);
+      if (!canWrite && !canManage) {
+        await requirePermission(subject.actorId, subject.organizationId, "customer.write");
+      }
+    }
     if (!source || source.length > 200)
       throw new ResetIssuanceError("RESET_SOURCE_INVALID", 400);
     const sourceAllowed = await this.db.$transaction(
@@ -136,6 +146,25 @@ export class PasswordResetIssuer {
               async (tx) => {
                 await tx.$executeRaw`SELECT set_config('app.current_organization_id',${subject.organizationId},true),set_config('app.current_user_id','',true)`;
                 if (subject.kind === "TEACHER") return teacherPointer(tx, subject.organizationId, subject.teacherId);
+                if (subject.kind === "CUSTOMER") {
+                  const cust = await tx.customerProfile.findFirst({
+                    where: {
+                      id: subject.customerId,
+                      organizationId: subject.organizationId,
+                      deletedAt: null,
+                    },
+                    select: {
+                      userId: true,
+                      portalAccesses: {
+                        where: { deletedAt: null, status: "ACTIVE" },
+                        select: { userId: true },
+                        take: 1,
+                      },
+                    },
+                  });
+                  const linkedUserId = cust?.userId ?? cust?.portalAccesses[0]?.userId ?? null;
+                  return linkedUserId ? { id: linkedUserId } : null;
+                }
                 const member = await tx.membership.findFirst({
                   where: {
                     id: subject.membershipId,
@@ -224,9 +253,29 @@ export class PasswordResetIssuer {
             tx,
           );
         }
-        if (subject.kind === "TEACHER" && !this.runtime.transport) {
-          // A Teacher action cannot acknowledge an unconfigured delivery path.
-          // Other issuer modes retain their existing durable-queue policy.
+        if (subject.kind === "CUSTOMER") {
+          await tx.$executeRaw`SELECT set_config('app.current_organization_id',${subject.organizationId},true),set_config('app.current_user_id','',true)`;
+          const cust = await tx.customerProfile.findFirst({
+            where: {
+              id: subject.customerId,
+              organizationId: subject.organizationId,
+              deletedAt: null,
+            },
+            select: {
+              userId: true,
+              portalAccesses: {
+                where: { deletedAt: null, status: "ACTIVE" },
+                select: { userId: true },
+              },
+            },
+          });
+          const validLink =
+            cust &&
+            (cust.userId === user.id || cust.portalAccesses.some((p) => p.userId === user.id));
+          if (!validLink) return { outcome: "NOT_FOUND" };
+        }
+        if ((subject.kind === "TEACHER" || subject.kind === "CUSTOMER") && !this.runtime.transport) {
+          // Staff-triggered Teacher/Customer reset actions cannot acknowledge an unconfigured delivery path.
           throw new ResetIssuanceError("RESET_PROVIDER_NOT_CONFIGURED", 503);
         }
         await tx.$executeRaw`SELECT set_config('app.current_organization_id','',true),set_config('app.current_user_id',${user.id},true)`;
@@ -302,6 +351,20 @@ export class PasswordResetIssuer {
           // Token replacement, journal enqueue and audit may themselves block.
           // Reject expiry after any of those waits before the transaction can commit.
           await teacherActorSession(tx, subject.actorId, subject.sessionId);
+        } else if (subject.kind === "CUSTOMER") {
+          await tx.$executeRaw`SELECT set_config('app.current_organization_id',${subject.organizationId},true),set_config('app.current_user_id',${subject.actorId},true)`;
+          await tx.auditLogBusiness.create({ data: {
+            organizationId: subject.organizationId, actorId: subject.actorId,
+            entity: "CustomerPasswordReset", entityId: subject.customerId, action: "requested",
+            metadata: { subjectUserId: user.id, dispatchId: queued.id },
+          } });
+        } else if (subject.kind === "STAFF") {
+          await tx.$executeRaw`SELECT set_config('app.current_organization_id',${subject.organizationId},true),set_config('app.current_user_id',${subject.actorId},true)`;
+          await tx.auditLogBusiness.create({ data: {
+            organizationId: subject.organizationId, actorId: subject.actorId,
+            entity: "StaffPasswordReset", entityId: subject.membershipId, action: "requested",
+            metadata: { subjectUserId: user.id, dispatchId: queued.id },
+          } });
         }
         return { outcome: "QUEUED", dispatchId: queued.id };
       },

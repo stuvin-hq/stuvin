@@ -29,9 +29,16 @@ export function BlogSearchBar({ initialQuery = '', onSelectQuery }: BlogSearchBa
   const [results, setResults] = useState<SearchResultItem[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isOpen, setIsOpen] = useState(false)
+  const hasInteractedRef = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const router = useRouter()
   const searchParams = useSearchParams()
+
+  // Sync with URL changes (e.g. "View all articles" reset)
+  useEffect(() => {
+    setQuery(initialQuery)
+    hasInteractedRef.current = false
+  }, [initialQuery])
 
   // Close dropdown on click outside
   useEffect(() => {
@@ -63,11 +70,16 @@ export function BlogSearchBar({ initialQuery = '', onSelectQuery }: BlogSearchBa
       setIsLoading(false)
       return
     }
+    if (!hasInteractedRef.current) {
+      return
+    }
 
     setIsLoading(true)
     const timeoutId = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/blog/posts?search=${encodeURIComponent(trimmed)}&limit=8`)
+        const res = await fetch(
+          `/api/blog/posts?search=${encodeURIComponent(trimmed)}&limit=8&locale=${encodeURIComponent(locale)}`
+        )
         if (!res.ok) throw new Error('Search failed')
         const data = await res.json()
         setResults(data.posts || [])
@@ -81,7 +93,7 @@ export function BlogSearchBar({ initialQuery = '', onSelectQuery }: BlogSearchBa
     }, 250)
 
     return () => clearTimeout(timeoutId)
-  }, [query])
+  }, [query, locale])
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -97,7 +109,8 @@ export function BlogSearchBar({ initialQuery = '', onSelectQuery }: BlogSearchBa
       params.delete('q')
     }
     params.delete('page')
-    router.push(`/blog?${params.toString()}`)
+    const qs = params.toString()
+    router.push(qs ? `/blog?${qs}` : '/blog')
   }
 
   const handleSelectArticle = () => {
@@ -112,6 +125,7 @@ export function BlogSearchBar({ initialQuery = '', onSelectQuery }: BlogSearchBa
             type="text"
             value={query}
             onChange={(e) => {
+              hasInteractedRef.current = true
               setQuery(e.target.value)
               if (e.target.value.trim().length > 0) {
                 setIsOpen(true)

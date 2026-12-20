@@ -11,8 +11,9 @@
  * 5. Twilio — Fallback Quốc tế, chuẩn mực toàn cầu
  */
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, Suspense } from 'react'
 import { useLocale } from 'next-intl'
+import { useSearchParams } from 'next/navigation'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -46,7 +47,7 @@ interface MessagingConfig {
   telnyx: { enabled: boolean; apiKey: string | null; phoneNumber: string | null; webhookPublicKey: string | null }
   twilio: { enabled: boolean; accountSid: string | null; authToken: string | null; phoneNumber: string | null; webhookSecret: string | null }
   androidGw: { enabled: boolean; url: string | null; apiKey: string | null; phoneNumber: string | null }
-  zalo: { enabled: boolean; oaId: string | null; appId: string | null; appSecret: string | null; hasAccessToken: boolean; tokenExpiresAt: string | null; webhookSecret: string | null }
+  zalo: { enabled: boolean; oaId: string | null; appId: string | null; appSecret: string | null; hasAccessToken: boolean; hasRefreshToken?: boolean; tokenExpiresAt: string | null; webhookSecret: string | null }
   updatedAt?: string
 }
 
@@ -60,8 +61,14 @@ interface StatusData {
 type TabId = 'email' | 'routing' | 'telnyx' | 'android' | 'zalo' | 'twilio'
 
 interface EmailProviderStatus {
+  edition?: 'cloud' | 'community'
+  configuredProvider?: string
+  activeProvider?: 'RESEND' | 'BREVO' | 'SMTP' | null
+  payloadEncryptionReady?: boolean
+  webhookSecretConfigured?: boolean
   resend: { configured: boolean; from: string | null }
-  brevo: { configured: boolean; from: string | null }
+  brevo: { configured: boolean; from: string | null; available?: boolean }
+  smtp?: { configured: boolean; host: string | null; port: number | null; from: string | null }
 }
 
 
@@ -170,19 +177,23 @@ function SecretInput({
 
 function FieldRow({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-3 gap-4 items-start py-4 border-b border-[var(--border-subtle)] last:border-0">
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-4 items-start py-4 border-b border-[var(--border-subtle)] last:border-0">
       <div>
         <p className="text-sm font-medium text-[var(--text-secondary)]">{label}</p>
         {hint && <p className="text-xs text-[var(--text-muted)] mt-0.5">{hint}</p>}
       </div>
-      <div className="col-span-2">{children}</div>
+      <div className="sm:col-span-2 min-w-0">{children}</div>
     </div>
   )
 }
 
 function WebhookUrlDisplay({ path }: { path: string }) {
   const [copied, setCopied] = useState(false)
-  const url = typeof window !== 'undefined' ? `${window.location.origin}${path}` : path
+  const [clientOrigin, setClientOrigin] = useState('')
+  useEffect(() => {
+    setClientOrigin(window.location.origin)
+  }, [])
+  const url = clientOrigin ? `${clientOrigin}${path}` : path
   return (
     <div className="flex items-center gap-2">
       <code className="flex-1 text-xs bg-[var(--bg-surface-muted)] border border-[var(--border-default)] rounded px-3 py-2 text-[var(--text-secondary)] truncate font-mono">
@@ -200,15 +211,27 @@ function WebhookUrlDisplay({ path }: { path: string }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-export default function MessagingSettingsPage() {
+const VALID_TABS: ReadonlySet<TabId> = new Set(['email', 'routing', 'telnyx', 'android', 'zalo', 'twilio'])
+
+function MessagingSettingsPageContent() {
   const locale = useLocale()
   const isVi = locale !== 'en'
+  const searchParams = useSearchParams()
   const qc = useQueryClient()
   const { data: config, isLoading: configLoading } = useMessagingConfig()
   const { data: status, isLoading: statusLoading, refetch: refetchStatus } = useMessagingStatus()
   const { data: emailStatus } = useEmailProviderStatus()
 
-  const [activeTab, setActiveTab] = useState<TabId>('email')
+  const rawTabParam = searchParams.get('tab') as TabId | null
+  const initialTab: TabId = rawTabParam && VALID_TABS.has(rawTabParam) ? rawTabParam : 'email'
+  const [activeTab, setActiveTab] = useState<TabId>(initialTab)
+
+  useEffect(() => {
+    const t = searchParams.get('tab') as TabId | null
+    if (t && VALID_TABS.has(t)) {
+      setActiveTab(t)
+    }
+  }, [searchParams])
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [testPhone, setTestPhone] = useState('')
@@ -223,7 +246,7 @@ export default function MessagingSettingsPage() {
   const [telnyx, setTelnyx] = useState({ enabled: false, apiKey: '', phoneNumber: '', webhookPublicKey: '' })
   const [twilio, setTwilio] = useState({ enabled: false, accountSid: '', authToken: '', phoneNumber: '', webhookSecret: '' })
   const [androidGw, setAndroidGw] = useState({ enabled: false, url: '', apiKey: '', phoneNumber: '' })
-  const [zalo, setZalo] = useState({ enabled: false, oaId: '', appId: '', appSecret: '', accessToken: '', webhookSecret: '' })
+  const [zalo, setZalo] = useState({ enabled: false, oaId: '', appId: '', appSecret: '', accessToken: '', refreshToken: '', webhookSecret: '' })
 
   // Sync server config → local state
   useEffect(() => {
@@ -254,6 +277,7 @@ export default function MessagingSettingsPage() {
       appId: config.zalo.appId ?? '',
       appSecret: config.zalo.appSecret ?? '',
       accessToken: '',
+      refreshToken: '',
       webhookSecret: config.zalo.webhookSecret ?? '',
     })
   }, [config])
@@ -276,7 +300,15 @@ export default function MessagingSettingsPage() {
         body.androidGw = { enabled: androidGw.enabled, url: androidGw.url, apiKey: androidGw.apiKey || undefined, phoneNumber: androidGw.phoneNumber }
       }
       if (!provider || provider === 'zalo') {
-        body.zalo = { enabled: zalo.enabled, oaId: zalo.oaId, appId: zalo.appId, appSecret: zalo.appSecret || undefined, accessToken: zalo.accessToken || undefined, webhookSecret: zalo.webhookSecret || undefined }
+        body.zalo = {
+          enabled: zalo.enabled,
+          oaId: zalo.oaId,
+          appId: zalo.appId,
+          appSecret: zalo.appSecret || undefined,
+          accessToken: zalo.accessToken || undefined,
+          refreshToken: zalo.refreshToken || undefined,
+          webhookSecret: zalo.webhookSecret || undefined,
+        }
       }
 
       const res = await fetch('/api/messaging-config', {
@@ -346,7 +378,9 @@ export default function MessagingSettingsPage() {
     )
   }
 
-  const emailOk = emailStatus ? (emailStatus.resend.configured) : undefined
+  const emailOk = emailStatus
+    ? Boolean(emailStatus.resend.configured || emailStatus.brevo.configured || emailStatus.smtp?.configured)
+    : undefined
 
   const tabs: { id: TabId; label: string; icon: React.ReactNode; statusKey?: keyof StatusData; emailOk?: boolean }[] = [
     {
@@ -365,20 +399,20 @@ export default function MessagingSettingsPage() {
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
       {/* Header */}
-      <div className="flex items-center gap-3 mb-6">
-        <Link href="/settings" className="p-2 rounded-lg hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-center gap-3 mb-6">
+        <Link href="/settings" className="p-2 rounded-lg hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] shrink-0">
           <ArrowLeft className="w-5 h-5" />
         </Link>
-        <div>
+        <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold text-[var(--text-primary)]">{isVi ? 'Tin nhắn & SMS' : 'Messaging & SMS'}</h1>
           <p className="text-sm text-[var(--text-muted)] mt-0.5">{isVi ? 'Cấu hình kênh gửi tin nhắn 2 chiều đến học viên' : 'Configure two-way messaging channels for your students'}</p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => void refetchStatus()}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-[var(--text-secondary)] border border-[var(--border-default)] rounded-lg hover:bg-[var(--bg-surface-hover)]"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm whitespace-nowrap text-[var(--text-secondary)] border border-[var(--border-default)] rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
-            <ArrowsClockwise className={`w-4 h-4 ${statusLoading ? 'animate-spin' : ''}`} />
+            <ArrowsClockwise className={`w-4 h-4 shrink-0 ${statusLoading ? 'animate-spin' : ''}`} />
             {isVi ? 'Kiểm tra kết nối' : 'Check connection'}
           </button>
         </div>
@@ -397,27 +431,52 @@ export default function MessagingSettingsPage() {
         </div>
       </div>
 
-      {/* Tab bar */}
-      <div className="flex gap-1 border-b border-[var(--border-default)] mb-6">
+      {/* Tab bar — single-row scrollable tabs with compact status indicator dot */}
+      <div
+        role="tablist"
+        aria-label={isVi ? 'Kênh nhắn tin' : 'Messaging channels'}
+        className="flex items-center gap-1 border-b border-[var(--border-default)] mb-6 overflow-x-auto pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {tabs.map((tab) => {
           const tabStatus = tab.statusKey ? status?.[tab.statusKey]?.status : undefined
+          const isConnected = tabStatus === 'CONNECTED' || tab.emailOk === true
+          const isError = tabStatus === 'ERROR'
+          const showStatusDot = tabStatus !== undefined || tab.emailOk !== undefined
+          const statusTitle = isConnected
+            ? (isVi ? 'Đã kết nối' : 'Connected')
+            : isError
+              ? (isVi ? 'Lỗi kết nối' : 'Connection error')
+              : tabStatus === 'DISABLED'
+                ? (isVi ? 'Đã tắt' : 'Disabled')
+                : (isVi ? 'Chưa cấu hình' : 'Not configured')
+
           return (
             <button
               key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              title={showStatusDot ? `${tab.label} — ${statusTitle}` : tab.label}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg border-b-2 transition-colors ${
+              className={`shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-t-lg border-b-2 transition-colors cursor-pointer ${
                 activeTab === tab.id
                   ? 'border-[var(--brand-primary)] text-[var(--brand-text)] bg-[var(--brand-surface)]'
                   : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
               }`}
             >
-              {tab.icon}
-              {tab.label}
-              {tabStatus && <StatusBadge status={tabStatus} isVi={isVi} />}
-              {tab.emailOk !== undefined && (
-                tab.emailOk
-                  ? <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--state-success-bg)] text-[var(--state-success-text)] border border-[var(--state-success-border)]"><CheckCircle className="w-3 h-3" weight="fill" />{isVi ? 'Đã kết nối' : 'Connected'}</span>
-                  : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--bg-surface-muted)] text-[var(--text-muted)]">{isVi ? 'Chưa cấu hình' : 'Not configured'}</span>
+              <span className="shrink-0">{tab.icon}</span>
+              <span>{tab.label}</span>
+              {showStatusDot && (
+                <span
+                  aria-label={statusTitle}
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isConnected
+                      ? 'bg-emerald-500'
+                      : isError
+                        ? 'bg-rose-500'
+                        : 'bg-[var(--border-strong,theme(colors.slate.400))] opacity-60'
+                  }`}
+                />
               )}
             </button>
           )
@@ -432,20 +491,34 @@ export default function MessagingSettingsPage() {
           <div className="p-6">
             <div className="flex items-start justify-between mb-6">
               <div>
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">Email — Resend</h2>
-                <p className="text-sm text-[var(--text-muted)] mt-0.5">{isVi ? 'Gửi email thông báo, xác nhận lịch, và tin nhắn từ Inbox đến học viên' : 'Send notification emails, booking confirmations, and Inbox messages to students'}</p>
+                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                  {isVi ? 'Email Giao dịch — Resend / Brevo / SMTP' : 'Transactional Email — Resend / Brevo / SMTP'}
+                </h2>
+                <p className="text-sm text-[var(--text-muted)] mt-0.5">
+                  {isVi
+                    ? `Gửi email thông báo, xác nhận lịch, hóa đơn & nhắc gia hạn (Chế độ: ${emailStatus?.edition === 'community' ? 'STUVIN Community Self-Hosted' : 'STUVIN Cloud'})`
+                    : `Send transactional notifications, booking confirmations, invoices & renewal reminders (Mode: ${emailStatus?.edition === 'community' ? 'STUVIN Community Self-Hosted' : 'STUVIN Cloud'})`}
+                </p>
               </div>
+              {emailStatus?.activeProvider && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--state-success-bg)] text-[var(--state-success-text)] border border-[var(--state-success-border)]">
+                  <CheckCircle className="w-3.5 h-3.5" weight="fill" />
+                  {isVi ? `Đang dùng: ${emailStatus.activeProvider}` : `Active: ${emailStatus.activeProvider}`}
+                </span>
+              )}
             </div>
 
             {/* Provider status cards */}
-            <div className="grid grid-cols-1 gap-4 mb-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
               {/* Resend */}
               <div className={`p-4 rounded-xl border ${emailStatus?.resend.configured ? 'border-[var(--state-success-border)] bg-[var(--state-success-bg)]' : 'border-[var(--border-default)] bg-[var(--bg-surface-muted)]'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2">
                     <EnvelopeSimple className={`w-5 h-5 ${emailStatus?.resend.configured ? 'text-[var(--state-success-text)]' : 'text-[var(--text-muted)]'}`} />
                     <span className="text-sm font-semibold text-[var(--text-primary)]">Resend</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--brand-surface)] text-[var(--brand-text)] rounded">{isVi ? 'CHÍNH' : 'PRIMARY'}</span>
+                    {emailStatus?.activeProvider === 'RESEND' && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--brand-surface)] text-[var(--brand-text)] rounded">{isVi ? 'ĐANG DÙNG' : 'ACTIVE'}</span>
+                    )}
                   </div>
                   {emailStatus?.resend.configured
                     ? <CheckCircle className="w-5 h-5 text-emerald-500" weight="fill" />
@@ -454,15 +527,63 @@ export default function MessagingSettingsPage() {
                 </div>
                 <p className="text-xs text-[var(--text-muted)]">
                   {emailStatus?.resend.configured
-                    ? <span className="text-[var(--state-success-text)] font-medium">{isVi ? '✓ Đủ cấu hình để gửi yêu cầu' : '✓ Configured and ready to send'}</span>
-                    : (isVi ? 'Cần cấu hình nhà cung cấp, địa chỉ gửi và khóa bảo vệ nội dung email' : 'Requires provider setup, sender address, and email security key')}
+                    ? <span className="text-[var(--state-success-text)] font-medium">{isVi ? '✓ Đủ cấu hình gửi qua Resend API' : '✓ Ready via Resend API'}</span>
+                    : (isVi ? 'Cấu hình RESEND_API_KEY + EMAIL_FROM' : 'Configure RESEND_API_KEY + EMAIL_FROM')}
                 </p>
                 {emailStatus?.resend.from && (
                   <p className="text-xs text-[var(--text-muted)] mt-1 font-mono truncate">From: {emailStatus.resend.from}</p>
                 )}
               </div>
 
+              {/* Brevo REST API */}
+              <div className={`p-4 rounded-xl border ${emailStatus?.brevo.configured ? 'border-[var(--state-success-border)] bg-[var(--state-success-bg)]' : 'border-[var(--border-default)] bg-[var(--bg-surface-muted)]'}`}>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <EnvelopeSimple className={`w-5 h-5 ${emailStatus?.brevo.configured ? 'text-[var(--state-success-text)]' : 'text-[var(--text-muted)]'}`} />
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">Brevo API</span>
+                    {emailStatus?.activeProvider === 'BREVO' && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--brand-surface)] text-[var(--brand-text)] rounded">{isVi ? 'ĐANG DÙNG' : 'ACTIVE'}</span>
+                    )}
+                  </div>
+                  {emailStatus?.brevo.configured
+                    ? <CheckCircle className="w-5 h-5 text-emerald-500" weight="fill" />
+                    : <XCircle className="w-5 h-5 text-[var(--text-muted)]" weight="fill" />
+                  }
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {emailStatus?.brevo.configured
+                    ? <span className="text-[var(--state-success-text)] font-medium">{isVi ? '✓ Đủ cấu hình gửi qua Brevo v3' : '✓ Ready via Brevo v3 API'}</span>
+                    : (isVi ? 'Đặt EMAIL_PROVIDER=brevo + BREVO_API_KEY' : 'Set EMAIL_PROVIDER=brevo + BREVO_API_KEY')}
+                </p>
+                {emailStatus?.brevo.from && (
+                  <p className="text-xs text-[var(--text-muted)] mt-1 font-mono truncate">From: {emailStatus.brevo.from}</p>
+                )}
+              </div>
 
+              {/* Standard SMTP (Community & Cloud) */}
+              <div className={`p-4 rounded-xl border ${emailStatus?.smtp?.configured ? 'border-[var(--state-success-border)] bg-[var(--state-success-bg)]' : 'border-[var(--border-default)] bg-[var(--bg-surface-muted)]'}`}>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <EnvelopeSimple className={`w-5 h-5 ${emailStatus?.smtp?.configured ? 'text-[var(--state-success-text)]' : 'text-[var(--text-muted)]'}`} />
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">SMTP</span>
+                    {emailStatus?.activeProvider === 'SMTP' && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--brand-surface)] text-[var(--brand-text)] rounded">{isVi ? 'ĐANG DÙNG' : 'ACTIVE'}</span>
+                    )}
+                  </div>
+                  {emailStatus?.smtp?.configured
+                    ? <CheckCircle className="w-5 h-5 text-emerald-500" weight="fill" />
+                    : <XCircle className="w-5 h-5 text-[var(--text-muted)]" weight="fill" />
+                  }
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {emailStatus?.smtp?.configured
+                    ? <span className="text-[var(--state-success-text)] font-medium">{isVi ? `✓ ${emailStatus.smtp.host}:${emailStatus.smtp.port}` : `✓ ${emailStatus.smtp.host}:${emailStatus.smtp.port}`}</span>
+                    : (isVi ? 'Hỗ trợ Gmail, AWS SES, Mailgun, Postmark (EMAIL_PROVIDER=smtp)' : 'Supports Gmail, AWS SES, Mailgun, Postmark (EMAIL_PROVIDER=smtp)')}
+                </p>
+                {emailStatus?.smtp?.from && (
+                  <p className="text-xs text-[var(--text-muted)] mt-1 font-mono truncate">From: {emailStatus.smtp.from}</p>
+                )}
+              </div>
             </div>
 
             {/* How it works */}
@@ -489,7 +610,7 @@ export default function MessagingSettingsPage() {
                 />
                 <button
                   onClick={() => void handleSendTestEmail()}
-                  disabled={testingEmail || !emailActorReady || !(emailStatus?.resend.configured)}
+                  disabled={testingEmail || !emailActorReady || !emailOk}
                   className="flex items-center gap-2 px-4 py-2 text-sm font-medium border border-[var(--border-strong)] rounded-lg text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
                 >
                   {testingEmail ? <Spinner className="w-4 h-4 animate-spin" /> : <EnvelopeSimple className="w-4 h-4" />}
@@ -844,6 +965,15 @@ export default function MessagingSettingsPage() {
               />
             </FieldRow>
 
+            <FieldRow label="Refresh Token (Auto-Refresh 25h)" hint={isVi ? 'Lưu Refresh Token để STUVIN tự động gia hạn Access Token Zalo OA sau mỗi 25 giờ' : 'Save Refresh Token so STUVIN auto-renews your Zalo OA Access Token every 25 hours'}>
+              <SecretInput
+                value={zalo.refreshToken}
+                onChange={(v) => setZalo((p) => ({ ...p, refreshToken: v }))}
+                placeholder={config?.zalo.hasRefreshToken ? (isVi ? '••••• (đã lưu — nhập mới để cập nhật)' : '••••• (saved — enter new to update)') : (isVi ? 'Dán Refresh Token vào đây...' : 'Paste Refresh Token here...')}
+                disabled={!zalo.enabled}
+              />
+            </FieldRow>
+
             <FieldRow label="Webhook URL (Inbound Zalo)" hint={isVi ? 'Dán vào Zalo OA Manager → Webhook URL' : 'Paste into Zalo OA Manager → Webhook URL'}>
               <WebhookUrlDisplay path="/api/webhooks/inbox/zalo" />
             </FieldRow>
@@ -1060,5 +1190,13 @@ function TestSection({
         </div>
       )}
     </div>
+  )
+}
+
+export default function MessagingSettingsPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-[var(--text-muted)]">Loading...</div>}>
+      <MessagingSettingsPageContent />
+    </Suspense>
   )
 }

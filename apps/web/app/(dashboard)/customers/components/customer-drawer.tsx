@@ -212,7 +212,7 @@ export function CustomerDrawer({ customer, onClose, canWrite }: CustomerDrawerPr
     }) => {
       if (!currentCustomer) throw new Error(isEn ? 'No customer selected' : 'Chưa chọn khách hàng')
       const res = await fetch(`/api/customers/${currentCustomer.id}`, {
-        method: 'PATCH',
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...input,

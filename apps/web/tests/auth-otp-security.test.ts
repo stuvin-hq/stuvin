@@ -6,6 +6,7 @@ let mockVerificationRecord: { id: string; value: string; createdAt: Date } | nul
 let mockCreatedVerification: { identifier: string; value: string } | null = null
 const mockDeleteVerification = vi.fn(async () => undefined)
 const mockDeleteManyVerification = vi.fn(async () => ({ count: 0 }))
+const mockUpdateManyUsers = vi.fn(async () => ({ count: 1 }))
 
 vi.mock('@stuvin/redis', () => ({
   checkRateLimit: vi.fn(async () => mockCheckRateLimitResult),
@@ -20,6 +21,18 @@ vi.mock('@stuvin/notification', () => ({
 }))
 
 vi.mock('@stuvin/db', () => ({
+  withTenantContext: vi.fn(),
+  Prisma: {
+    TransactionIsolationLevel: {
+      RepeatableRead: 'RepeatableRead',
+      Serializable: 'Serializable',
+    },
+    Decimal: class {
+      val: unknown
+      constructor(val: unknown) { this.val = val }
+      toString() { return String(this.val) }
+    },
+  },
   prisma: {
     verification: {
       findFirst: vi.fn(async () => mockVerificationRecord),
@@ -30,7 +43,17 @@ vi.mock('@stuvin/db', () => ({
       }),
       delete: mockDeleteVerification,
     },
+    user: {
+      updateMany: mockUpdateManyUsers,
+    },
   },
+}))
+
+const mockTransportSend = vi.fn(async () => ({ state: 'SENT' }))
+let mockDirectTransport: { provider: string; sender: string; transport: { send: typeof mockTransportSend } } | null = null
+
+vi.mock('@/lib/email-delivery-service', () => ({
+  resolveDirectEmailTransport: vi.fn(() => mockDirectTransport),
 }))
 
 describe('Auth Signup OTP Security Hardening', () => {
@@ -42,6 +65,7 @@ describe('Auth Signup OTP Security Hardening', () => {
     mockCheckRateLimitResult = true
     mockVerificationRecord = null
     mockCreatedVerification = null
+    mockDirectTransport = null
   })
 
   afterEach(() => {
@@ -49,7 +73,7 @@ describe('Auth Signup OTP Security Hardening', () => {
     vi.restoreAllMocks()
   })
 
-  it('generates a 5-digit OTP and never logs OTP or email in production', async () => {
+  it('fails closed with 503 when email transport is missing in production and never logs OTP', async () => {
     ;(process.env as Record<string, string | undefined>).NODE_ENV = 'production'
     delete process.env.RESEND_API_KEY
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
@@ -62,8 +86,31 @@ describe('Auth Signup OTP Security Hardening', () => {
     })
 
     const res = await POST(req)
+    expect(res.status).toBe(503)
+    expect((await res.json()).code).toBe('EMAIL_DELIVERY_UNAVAILABLE')
+    expect(logSpy).not.toHaveBeenCalled()
+  })
+
+  it('generates a 5-digit OTP and never logs OTP or email in production', async () => {
+    ;(process.env as Record<string, string | undefined>).NODE_ENV = 'production'
+    mockDirectTransport = {
+      provider: 'RESEND',
+      sender: 'STUVIN <noreply@stuvin.com>',
+      transport: { send: mockTransportSend },
+    }
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+
+    const { POST } = await import('../app/api/auth/send-verification-code/route')
+    const req = new NextRequest('http://localhost:4000/api/auth/send-verification-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'founder@example.invalid', locale: 'vi' }),
+    })
+
+    const res = await POST(req)
     expect(res.status).toBe(200)
     expect(mockCreatedVerification?.value).toMatch(/^\d{5}$/)
+    expect(mockTransportSend).toHaveBeenCalledTimes(1)
     expect(logSpy).not.toHaveBeenCalled()
   })
 
@@ -111,5 +158,9 @@ describe('Auth Signup OTP Security Hardening', () => {
     const body = await okRes.json()
     expect(body.verified).toBe(true)
     expect(mockDeleteVerification).toHaveBeenCalledWith({ where: { id: 'ver_abc' } })
+    expect(mockUpdateManyUsers).toHaveBeenCalledWith({
+      where: { email: 'founder@example.invalid', emailVerified: false },
+      data: { emailVerified: true },
+    })
   })
 })

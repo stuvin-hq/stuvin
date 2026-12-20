@@ -16,12 +16,13 @@
     "@stuvin/crypto": "workspace:*",
     "@stuvin/db": "workspace:*",
     "@stuvin/events": "workspace:*",
+    "nodemailer": "10.1.4",
     "zod": "^3.23.0"
   },
   "devDependencies": {
-    "@stuvin/typescript-config": "workspace:*",
-    "@stuvin/eslint-config": "workspace:*",
     "@prisma/client": "^6.0.0",
+    "@stuvin/eslint-config": "workspace:*",
+    "@stuvin/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "5.9.2",
     "vite": "^7.3.7",

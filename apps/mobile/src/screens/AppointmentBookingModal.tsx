@@ -20,7 +20,9 @@ import {
 } from "../services/idempotency";
 import { tenantService } from "../services/tenant";
 import { useNativeScope } from "../services/use-cursor-resource";
+import { StuvinIcon } from "../components/StuvinIcon";
 import { type AppScreen, type RouteParams } from "../navigation/routes";
+import { useLanguage } from "../i18n";
 
 export interface AppointmentBookingModalProps {
   onNavigate: (screen: AppScreen, params?: RouteParams) => void;
@@ -54,6 +56,7 @@ export function AppointmentBookingModal({
   const busy = useRef(false);
   const mutationController = useRef<AbortController | null>(null);
   const dark = useColorScheme() === "dark";
+  const { l, t, dateLocale } = useLanguage();
   const tenant = tenantService.getActiveTenant();
   const [catalogGeneration,setCatalogGeneration]=useState(0);
   const [boards,setBoards]=useState<AppointmentBookingBoard[]>([]);
@@ -122,7 +125,7 @@ export function AppointmentBookingModal({
     setTeachers([]);
     setLocations([]);
     if (!tenant?.id) {
-      setError("Vui lòng chọn studio trước khi đặt lịch.");
+      setError(l("Vui lòng chọn studio trước khi đặt lịch.", "Please select a studio before booking an appointment."));
       return;
     }
     setLoading(true);
@@ -139,7 +142,10 @@ export function AppointmentBookingModal({
       .catch(() => {
         if (!controller.signal.aborted)
           setError(
-            "Không thể tải dịch vụ và huấn luyện viên. Vui lòng thử lại.",
+            l(
+              "Không thể tải dịch vụ và huấn luyện viên. Vui lòng thử lại.",
+              "Unable to load services and instructors. Please try again.",
+            ),
           );
       })
       .finally(() => {
@@ -170,9 +176,16 @@ export function AppointmentBookingModal({
       await recovery.finish(result.bookingId);
       if(controller.signal.aborted||activeScope.current!==capturedScope)return;
       setQuoted(null);
-      Alert.alert('Đã gửi yêu cầu đặt lịch','Studio sẽ xác nhận lịch hẹn. Bạn có thể xem trạng thái trong lịch đặt.',[{text:'Xem lịch đặt',onPress:()=>{onClose();onNavigate('CustomerBookings')}},{text:'Đóng',onPress:onClose}]);
+      Alert.alert(
+        l('Đã gửi yêu cầu đặt lịch', 'Appointment request sent'),
+        l('Studio sẽ xác nhận lịch hẹn. Bạn có thể xem trạng thái trong lịch đặt.', 'The studio will confirm your appointment. You can track its status in My Bookings.'),
+        [{text:l('Xem lịch đặt', 'View bookings'),onPress:()=>{onClose();onNavigate('CustomerBookings')}},{text:t('close'),onPress:onClose}],
+      );
     }catch(cause){
-      if(!controller.signal.aborted&&activeScope.current===capturedScope)Alert.alert('Chưa xác nhận kết quả',`${cause instanceof Error?cause.message:'Không nhận được xác nhận.'} Hãy kiểm tra hoặc gửi lại cùng yêu cầu trước khi tạo lịch khác.`);
+      if(!controller.signal.aborted&&activeScope.current===capturedScope)Alert.alert(
+        l('Chưa xác nhận kết quả', 'Request status unconfirmed'),
+        `${cause instanceof Error?cause.message:l('Không nhận được xác nhận.', 'No confirmation received.')} ${l('Hãy kiểm tra hoặc gửi lại cùng yêu cầu trước khi tạo lịch khác.', 'Please check or retry the same request before creating a new one.')}`,
+      );
     }finally{if(activeScope.current===capturedScope&&!controller.signal.aborted){busy.current=false;setSending(false);}}
   }
 
@@ -230,24 +243,74 @@ export function AppointmentBookingModal({
         { backgroundColor: dark ? "#0f172a" : "#f8fafc" },
       ]}
     >
-      <View style={styles.header}>
-        <Text style={[styles.title, { color }]}>Đặt lịch dịch vụ riêng</Text>
-        <Pressable onPress={onClose} accessibilityRole="button">
-          <Text style={styles.link}>Đóng</Text>
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: dark ? "#1e293b" : "#ffffff",
+            borderBottomWidth: 1,
+            borderBottomColor: dark ? "#334155" : "#e2e8f0",
+          },
+        ]}
+      >
+        <Text style={[styles.title, { color }]}>{l("Đặt lịch dịch vụ riêng", "Book Private Appointment")}</Text>
+        <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button">
+          <Text style={styles.link}>{t("close")}</Text>
         </Pressable>
       </View>
       <ScrollView contentContainerStyle={styles.content}>
-        <AppointmentRecoveryPanel recovery={recovery} onViewBookings={()=>{onClose();onNavigate('CustomerBookings')}} onReleased={()=>{setQuoted(null);setAddons({})}}/>
-        {!pending&&<View style={{gap:10}}>
-        {loading && <Text style={styles.muted}>Đang tải dịch vụ...</Text>}
+        {tenant?.id ? (
+          <AppointmentRecoveryPanel recovery={recovery} onViewBookings={()=>{onClose();onNavigate('CustomerBookings')}} onReleased={()=>{setQuoted(null);setAddons({})}}/>
+        ) : null}
+        {!tenant?.id ? (
+          <View
+            style={{
+              backgroundColor: dark ? "#1e293b" : "#ffffff",
+              borderColor: dark ? "#334155" : "#e2e8f0",
+              borderWidth: 1,
+              borderRadius: 18,
+              padding: 24,
+              alignItems: "center",
+              marginTop: 12,
+              gap: 10,
+            }}
+          >
+            <StuvinIcon name="MapPin" size={34} color="#4f46e5" />
+            <Text style={{ color, fontSize: 16, fontWeight: "700", textAlign: "center" }}>
+              {l("Bạn chưa tham gia studio nào", "You haven't joined any studio yet")}
+            </Text>
+            <Text style={[styles.muted, { textAlign: "center", lineHeight: 19 }]}>
+              {l(
+                "Hãy khám phá và kết nối với một studio trên STUVIN để xem các dịch vụ hẹn riêng và đặt lịch.",
+                "Discover and join a studio on STUVIN to browse private services and request an appointment.",
+              )}
+            </Text>
+            <Pressable
+              onPress={() => onNavigate("DiscoverStudios")}
+              accessibilityRole="button"
+              style={{
+                marginTop: 6,
+                backgroundColor: "#4f46e5",
+                paddingHorizontal: 20,
+                paddingVertical: 11,
+                borderRadius: 20,
+              }}
+            >
+              <Text style={{ color: "#ffffff", fontWeight: "700", fontSize: 14 }}>
+                {l("Khám phá studio", "Discover studios")}
+              </Text>
+            </Pressable>
+          </View>
+        ) : !pending&&<View style={{gap:10}}>
+        {loading && <Text style={styles.muted}>{l("Đang tải dịch vụ...", "Loading services...")}</Text>}
         {error && <Text style={styles.error}>{error}</Text>}
         {!loading && !error && services.length === 0 && (
-          <Text style={styles.muted}>Studio chưa mở dịch vụ hẹn riêng.</Text>
+          <Text style={styles.muted}>{l("Studio chưa mở dịch vụ hẹn riêng.", "This studio has not enabled private appointments yet.")}</Text>
         )}
-        <Text style={[styles.label, { color }]}>Bảng lịch *</Text>
-        {currentBoards.map(board=><Pressable key={board.id} accessibilityRole="button" accessibilityState={{selected:boardId===board.id}} disabled={pending||sending} style={[styles.option,boardId===board.id&&styles.selected]} onPress={()=>{invalidateSlotSelection();setBoardId(board.id);setServiceId('');setTeacherId('');setLocationId('');setAddons({});setQuoted(null)}}><Text style={{color}}>{board.name}</Text><Text style={styles.muted}>{board.timezone} · nhịp {board.slotInterval} phút</Text></Pressable>)}
-        {!loading&&!error&&currentBoards.length===0&&<Text style={styles.muted}>Studio chưa mở bảng lịch có phân công và giờ sẵn sàng cho khách đặt.</Text>}
-        <Text style={[styles.label, { color }]}>Dịch vụ</Text>
+        <Text style={[styles.label, { color }]}>{l("Bảng lịch *", "Schedule Board *")}</Text>
+        {currentBoards.map(board=><Pressable key={board.id} accessibilityRole="button" accessibilityState={{selected:boardId===board.id}} disabled={pending||sending} style={[styles.option,boardId===board.id&&styles.selected]} onPress={()=>{invalidateSlotSelection();setBoardId(board.id);setServiceId('');setTeacherId('');setLocationId('');setAddons({});setQuoted(null)}}><Text style={{color}}>{board.name}</Text><Text style={styles.muted}>{board.timezone} · {l(`nhịp ${board.slotInterval} phút`, `${board.slotInterval} min slots`)}</Text></Pressable>)}
+        {!loading&&!error&&currentBoards.length===0&&<Text style={styles.muted}>{l("Studio chưa mở bảng lịch có phân công và giờ sẵn sàng cho khách đặt.", "No bookable appointment schedule boards are available yet.")}</Text>}
+        <Text style={[styles.label, { color }]}>{l("Dịch vụ", "Service")}</Text>
         {bookingServices.map((service) => (
           <Pressable
             key={service.id}
@@ -262,10 +325,10 @@ export function AppointmentBookingModal({
             {service.description && (
               <Text style={styles.muted}>{service.description}</Text>
             )}
-            <Text style={styles.muted}>{service.priceAmount===null||!service.currency?'Chưa có giá hợp lệ':formatAppointmentMoney(service.priceAmount,service.currency)}{service.durationMinutes?` · ${service.durationMinutes} phút`:''}</Text>
+            <Text style={styles.muted}>{service.priceAmount===null||!service.currency?l('Chưa có giá hợp lệ','Price unavailable'):formatAppointmentMoney(service.priceAmount,service.currency)}{service.durationMinutes?` · ${service.durationMinutes} ${l('phút','min')}`:''}</Text>
           </Pressable>
         ))}
-        <Text style={[styles.label, { color }]}>Huấn luyện viên</Text>
+        <Text style={[styles.label, { color }]}>{l("Huấn luyện viên", "Instructor")}</Text>
         {bookingTeachers.map((teacher) => (
           <Pressable
             key={teacher.id}
@@ -278,10 +341,10 @@ export function AppointmentBookingModal({
         ))}
         {!loading && teachers.length === 0 && (
           <Text style={styles.muted}>
-            Studio chưa cấu hình huấn luyện viên.
+            {l("Studio chưa cấu hình huấn luyện viên.", "No instructors configured yet.")}
           </Text>
         )}
-        <Text style={[styles.label, { color }]}>Chi nhánh</Text>
+        <Text style={[styles.label, { color }]}>{l("Chi nhánh", "Location")}</Text>
         {bookingLocations
           .filter((location) => {
             const service = services.find((row) => row.id === serviceId);
@@ -305,36 +368,47 @@ export function AppointmentBookingModal({
             </Pressable>
           ))}
         {!loading && locations.length === 0 && (
-          <Text style={styles.muted}>Studio chưa cấu hình chi nhánh.</Text>
+          <Text style={styles.muted}>{l("Studio chưa cấu hình chi nhánh.", "No locations configured yet.")}</Text>
         )}
-        <Text style={[styles.label, { color }]}>Ngày theo múi giờ bảng lịch ({selectedBoard?.timezone ?? 'chọn bảng lịch'}) · YYYY-MM-DD</Text>
-        <TextInput accessibilityLabel="Ngày theo múi giờ bảng lịch (YYYY-MM-DD)" value={localDate} editable={!pending&&!sending}
+        <Text style={[styles.label, { color }]}>{l("Ngày theo múi giờ bảng lịch", "Date in board timezone")} ({selectedBoard?.timezone ?? l('chọn bảng lịch', 'select board')}) · YYYY-MM-DD</Text>
+        <TextInput accessibilityLabel={l("Ngày theo múi giờ bảng lịch (YYYY-MM-DD)", "Date in board timezone (YYYY-MM-DD)")} value={localDate} editable={!pending&&!sending}
           onChangeText={value=>{invalidateSlotSelection();setLocalDate(value)}} placeholder="2026-10-20" placeholderTextColor="#94a3b8" style={[styles.input,{color}]} autoCapitalize="none" />
-        {services.find(row=>row.id===serviceId)?.addons.map(addon=><View key={addon.id}><Text style={{color}}>{addon.name} · {formatAppointmentMoney(addon.amount,addon.currency)} · +{addon.durationMinutes} phút</Text><TextInput accessibilityLabel={`Số lượng ${addon.name}, tối đa ${addon.maxQuantity}`} keyboardType="number-pad" editable={!pending&&!sending} value={String(addons[addon.id]??0)} onChangeText={value=>{if(/^\d{0,2}$/.test(value)){const quantity=Number(value);if(quantity<=addon.maxQuantity){invalidateSlotSelection();setAddons(previous=>({...previous,[addon.id]:quantity}));}}}} style={[styles.input,{color}]}/></View>)}
-        <Pressable accessibilityRole="button" disabled={loadingSlots||pending||sending||!dayReady} onPress={()=>void getSlots()} style={styles.option}><Text style={styles.link}>{loadingSlots?'Đang tải khung giờ…':'Tải khung giờ trống'}</Text></Pressable>
-        {slots&&<View style={{gap:10}}><Text style={[styles.label,{color}]}>Chọn khung giờ · {slots.view.board.timezone}</Text>
-          {slots.view.slots.length===0&&<Text style={styles.muted}>Không có khung giờ trống trong ngày đã chọn. Chọn ngày khác hoặc tải lại.</Text>}
-          {slots.view.slots.map(slot=><Pressable key={slot.startAt} accessibilityRole="button" accessibilityLabel={'Chọn '+appointmentSlotLabel(slot)} accessibilityState={{selected:selectedSlot?.startAt===slot.startAt}}
+        {services.find(row=>row.id===serviceId)?.addons.map(addon=><View key={addon.id}><Text style={{color}}>{addon.name} · {formatAppointmentMoney(addon.amount,addon.currency)} · +{addon.durationMinutes} {l('phút','min')}</Text><TextInput accessibilityLabel={`${l('Số lượng','Quantity')} ${addon.name}, ${l('tối đa','max')} ${addon.maxQuantity}`} keyboardType="number-pad" editable={!pending&&!sending} value={String(addons[addon.id]??0)} onChangeText={value=>{if(/^\d{0,2}$/.test(value)){const quantity=Number(value);if(quantity<=addon.maxQuantity){invalidateSlotSelection();setAddons(previous=>({...previous,[addon.id]:quantity}));}}}} style={[styles.input,{color}]}/></View>)}
+        <Pressable accessibilityRole="button" disabled={loadingSlots||pending||sending||!dayReady} onPress={()=>void getSlots()} style={styles.option}><Text style={styles.link}>{loadingSlots?l('Đang tải khung giờ…','Loading time slots…'):l('Tải khung giờ trống','Load available slots')}</Text></Pressable>
+        {slots&&<View style={{gap:10}}><Text style={[styles.label,{color}]}>{l('Chọn khung giờ','Select a time slot')} · {slots.view.board.timezone}</Text>
+          {slots.view.slots.length===0&&<Text style={styles.muted}>{l('Không có khung giờ trống trong ngày đã chọn. Chọn ngày khác hoặc tải lại.','No available time slots on the selected date. Choose another date or reload.')}</Text>}
+          {slots.view.slots.map(slot=><Pressable key={slot.startAt} accessibilityRole="button" accessibilityLabel={l('Chọn ','Select ')+appointmentSlotLabel(slot)} accessibilityState={{selected:selectedSlot?.startAt===slot.startAt}}
             disabled={pending||sending} style={[styles.option,selectedSlot?.startAt===slot.startAt&&styles.selected]} onPress={()=>{quoteController.current?.abort();quoteBusy.current=false;setQuoting(false);setSlotChoice({sequence:slots.sequence,startAt:slot.startAt});setQuoted(null)}}><Text style={{color}}>{appointmentSlotLabel(slot)}</Text></Pressable>)}
-          <Text style={styles.muted}>Khung giờ gợi ý chưa giữ chỗ. Báo giá và lúc đặt lịch sẽ kiểm tra lại.</Text></View>}
-        <Pressable accessibilityRole="button" disabled={quoting||loadingSlots||pending||sending||!selectedSlot} onPress={()=>void getQuote()} style={styles.option}><Text style={styles.link}>{quoting?'Đang lấy báo giá…':'Xem giá và kiểm tra khung giờ'}</Text></Pressable>
-        {quote&&<View><Text style={{color}}>{formatAppointmentMoney(quote.terms.amount,quote.terms.currency)} · {quote.terms.durationMinutes} phút</Text><Text style={styles.muted}>{quote.available?'Khung giờ đang trống. Hệ thống kiểm tra lại khi đặt lịch.':quote.conflictReason??'Khung giờ không khả dụng.'}</Text><Text style={styles.muted}>Báo giá hết hạn: {new Date(quote.expiresAt).toLocaleTimeString('vi-VN')}</Text></View>}
+          <Text style={styles.muted}>{l('Khung giờ gợi ý chưa giữ chỗ. Báo giá và lúc đặt lịch sẽ kiểm tra lại.','Displayed slots are not held until confirmed at booking.')}</Text></View>}
+        <Pressable accessibilityRole="button" disabled={quoting||loadingSlots||pending||sending||!selectedSlot} onPress={()=>void getQuote()} style={styles.option}><Text style={styles.link}>{quoting?l('Đang lấy báo giá…','Getting quote…'):l('Xem giá và kiểm tra khung giờ','Check price & availability')}</Text></Pressable>
+        {quote&&<View><Text style={{color}}>{formatAppointmentMoney(quote.terms.amount,quote.terms.currency)} · {quote.terms.durationMinutes} {l('phút','min')}</Text><Text style={styles.muted}>{quote.available?l('Khung giờ đang trống. Hệ thống kiểm tra lại khi đặt lịch.','Slot is available. Re-verified on submission.'):quote.conflictReason??l('Khung giờ không khả dụng.','Time slot unavailable.')}</Text><Text style={styles.muted}>{l('Báo giá hết hạn:','Quote expires:')} {new Date(quote.expiresAt).toLocaleTimeString(dateLocale)}</Text></View>}
         <Text style={styles.muted}>
-          Đây là yêu cầu đặt lịch. Studio sẽ xác nhận sau khi kiểm tra thời
-          gian.
+          {l(
+            'Đây là yêu cầu đặt lịch. Studio sẽ xác nhận sau khi kiểm tra thời gian.',
+            'This is a booking request. The studio will confirm after reviewing availability.',
+          )}
         </Text>
         </View>}
       </ScrollView>
-      <Pressable
-        onPress={() => void submit()}
-        disabled={sending||quoting||recovery.loading||(!canRetry&&(!recovery.canCreate||loading||loadingSlots||!quote?.available||!serviceId||!teacherId||!locationId||!selectedSlot))}
-        style={styles.button}
-        accessibilityRole="button"
-      >
-        <Text style={styles.buttonText}>
-          {sending?"Đang gửi...":canRetry?"Thử lại cùng yêu cầu":"Gửi yêu cầu đặt lịch"}
-        </Text>
-      </Pressable>
+      {tenant?.id ? (
+        <Pressable
+          onPress={() => void submit()}
+          disabled={sending||quoting||recovery.loading||(!canRetry&&(!recovery.canCreate||loading||loadingSlots||!quote?.available||!serviceId||!teacherId||!locationId||!selectedSlot))}
+          style={[
+            styles.button,
+            (sending||quoting||recovery.loading||(!canRetry&&(!recovery.canCreate||loading||loadingSlots||!quote?.available||!serviceId||!teacherId||!locationId||!selectedSlot))) && { opacity: 0.5 },
+          ]}
+          accessibilityRole="button"
+        >
+          <Text style={styles.buttonText}>
+            {sending
+              ? l("Đang gửi...", "Sending...")
+              : canRetry
+                ? l("Thử lại cùng yêu cầu", "Retry same request")
+                : l("Gửi yêu cầu đặt lịch", "Submit appointment request")}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

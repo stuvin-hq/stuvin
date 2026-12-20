@@ -235,14 +235,18 @@ function BusinessReportsContent() {
                       reportsData.revenueBreakdown.map((r, i) => (
                         <tr key={i} className="hover:bg-[var(--bg-surface-muted)]/50">
                           <td className="p-3 font-bold text-[var(--color-text-primary)]">
-                            {isEn ? r.categoryEn : r.category}
+                            {(isEn ? r.categoryEn : r.category) === 'INTRO_OFFER'
+                              ? (isEn ? 'Intro Offer' : 'Gói trải nghiệm')
+                              : (isEn ? r.categoryEn : r.category).includes('_')
+                                ? (isEn ? r.categoryEn : r.category).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\B\w+/g, (s) => s.toLowerCase())
+                                : (isEn ? r.categoryEn : r.category)}
                           </td>
                           <td className="p-3 font-extrabold font-manrope">
                             {r.amount == null ? '—' : formatMoney(r.amount, reportsData.currency, locale)}
                           </td>
                           <td className="p-3 font-semibold text-[var(--state-success-text)]">{r.percentage == null ? '—' : `${r.percentage}%`}</td>
                           <td className="p-3 text-right font-mono">
-                            {r.txCount} {isEn ? 'transactions' : 'giao dịch'}
+                            {r.txCount} {isEn ? (r.txCount === 1 ? 'transaction' : 'transactions') : 'giao dịch'}
                           </td>
                         </tr>
                       ))

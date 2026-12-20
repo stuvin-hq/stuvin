@@ -73,7 +73,7 @@ export async function resetPasswordWithToken(
       if (locked.length !== 1) throw invalidToken();
       const current = await tx.user.findUnique({
         where: { id: user.id },
-        select: { email: true, disabledAt: true },
+        select: { email: true, disabledAt: true, emailVerified: true },
       });
       if (!current || current.disabledAt || current.email !== email)
         throw invalidToken();
@@ -112,6 +112,15 @@ export async function resetPasswordWithToken(
             password,
           },
         });
+
+      // Completing a password reset via a single-use token delivered to this email
+      // proves inbox ownership, so mark unverified accounts as verified.
+      if (current.emailVerified === false) {
+        await tx.user.update({
+          where: { id: user.id },
+          data: { emailVerified: true },
+        });
+      }
 
       const challenges = await tx.verification.findMany({
         where: {

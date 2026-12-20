@@ -351,7 +351,9 @@ export class CustomerProfileService {
   }
 
   /**
-   * Soft-delete a CustomerProfile while guaranteeing ARCHIVED status consistency.
+   * Soft-delete a CustomerProfile while guaranteeing ARCHIVED status consistency,
+   * canceling active entitlements/subscriptions/future bookings, revoking portal access,
+   * and logging a business audit event.
    */
   static async deleteProfile(organizationId: string, id: string, actorUserId?: string) {
     return withTenantContext(organizationId, async (tx) => {
@@ -363,12 +365,85 @@ export class CustomerProfileService {
         throw new Error('CustomerProfile not found or access denied')
       }
 
+      const now = new Date()
+
       const deleted = await tx.customerProfile.update({
         where: { id },
         data: {
           status: 'ARCHIVED',
-          deletedAt: new Date(),
+          archivedAt: existing.archivedAt ?? now,
+          archivedBy: existing.archivedBy ?? actorUserId ?? null,
+          deletedAt: now,
           deletedBy: actorUserId || null,
+        },
+      })
+
+      // Cancel active/paused entitlements & recurring subscriptions
+      const [cancelledEntitlements, cancelledSubscriptions, cancelledAppointments, cancelledEnrollments, revokedAccess] =
+        await Promise.all([
+          tx.entitlement.updateMany({
+            where: {
+              organizationId,
+              customerId: id,
+              status: { in: ['ACTIVE', 'PAUSED', 'FROZEN', 'TRIAL', 'PENDING'] },
+            },
+            data: { status: 'CANCELLED', autoRenew: false },
+          }),
+          tx.memberSubscription.updateMany({
+            where: {
+              organizationId,
+              customerProfileId: id,
+              status: { in: ['ACTIVE', 'PAST_DUE', 'PAUSED', 'PENDING', 'SUSPENDED', 'CANCELING'] },
+            },
+            data: { status: 'CANCELED', canceledAt: now, cancelAtPeriodEnd: false },
+          }),
+          tx.appointment.updateMany({
+            where: {
+              organizationId,
+              OR: [{ customerProfileId: id }, { customerId: id }],
+              startAt: { gte: now },
+              status: { in: ['REQUESTED', 'HELD', 'CONFIRMED'] },
+            },
+            data: { status: 'CANCELLED' },
+          }),
+          tx.enrollment.updateMany({
+            where: {
+              organizationId,
+              customerProfileId: id,
+              status: { in: ['ACTIVE', 'BOOKED', 'WAITLISTED'] },
+              classSession: { startsAt: { gte: now } },
+            },
+            data: { status: 'CANCELLED_BY_STUDIO' },
+          }),
+          tx.customerPortalAccess.updateMany({
+            where: {
+              organizationId,
+              customerProfileId: id,
+              deletedAt: null,
+            },
+            data: {
+              status: 'REVOKED',
+              deletedAt: now,
+              deletedBy: actorUserId || null,
+            },
+          }),
+        ])
+
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: actorUserId || 'SYSTEM',
+          entity: 'CustomerProfile',
+          entityId: id,
+          action: 'CUSTOMER_DELETED_ARCHIVED',
+          metadata: {
+            previousStatus: existing.status,
+            cancelledEntitlements: cancelledEntitlements.count,
+            cancelledSubscriptions: cancelledSubscriptions.count,
+            cancelledAppointments: cancelledAppointments.count,
+            cancelledEnrollments: cancelledEnrollments.count,
+            revokedPortalAccesses: revokedAccess.count,
+          },
         },
       })
 

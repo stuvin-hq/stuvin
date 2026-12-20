@@ -36,6 +36,8 @@ import {
   TrendUp,
   Buildings,
   Globe,
+  Medal,
+  PlayCircle,
   type Icon,
 } from '@phosphor-icons/react'
 
@@ -78,6 +80,8 @@ const ICON_MAP: Record<string, Icon> = {
   TrendUp,
   Buildings,
   Globe,
+  Medal,
+  PlayCircle,
 }
 
 export const NAV_ITEMS_V2: NavItemConfig[] = RAW_NAV_ITEMS.map((item) => ({

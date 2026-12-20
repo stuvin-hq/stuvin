@@ -1,8 +1,10 @@
 'use client'
 
+import { useState } from 'react'
 import { useLocale } from 'next-intl'
 import { useQuery } from '@tanstack/react-query'
 import { MapPin } from '@phosphor-icons/react'
+import { ClassRosterSheet } from '@/components/schedule/class-roster-sheet'
 
 interface ScheduleSession {
   id: string
@@ -33,6 +35,7 @@ function formatTime(value: string, timezone: string, isVi: boolean): string {
 export default function StaffSchedulePage() {
   const locale = useLocale()
   const isVi = locale !== 'en'
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const schedule = useQuery<ScheduleResponse>({
     queryKey: ['staff-schedule', 'today'],
     gcTime: 0,
@@ -89,10 +92,26 @@ export default function StaffSchedulePage() {
                 <p className="text-xs text-slate-400">{isVi ? 'Đã tham dự' : 'Attended'}</p>
                 <p className="text-base font-bold text-emerald-400">{session.attendedCount}</p>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveSessionId(session.id)}
+                className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                {isVi ? 'Điểm danh & Sĩ số' : 'Roster & Check-in'}
+              </button>
             </div>
           </div>
         ))}
       </div>
+
+      <ClassRosterSheet
+        sessionId={activeSessionId}
+        isOpen={Boolean(activeSessionId)}
+        onClose={() => {
+          setActiveSessionId(null)
+          void schedule.refetch()
+        }}
+      />
     </div>
   )
 }

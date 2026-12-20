@@ -18,6 +18,9 @@ const { mockTx, mockPlatformPrisma, mockWithTenantContext } = vi.hoisted(() => {
     offering: {
       findMany: vi.fn(),
     },
+    classReview: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
     customerTagDefinition: {
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -217,21 +220,24 @@ describe('Public Studio Page /u/[slug] Production Readiness', () => {
     ])
 
     const jsx: any = await UniversalStudioPage({ params: Promise.resolve({ slug: 'pusw' }) })
+    const children = Array.isArray(jsx?.props?.children) ? jsx.props.children : [jsx]
+    const pageEl = children.find((c: any) => c?.props?.initialData) ?? jsx
 
     expect(mockWithTenantContext).toHaveBeenCalledWith('org_pusw', expect.any(Function))
-    expect(jsx).toBeDefined()
-    expect(jsx.props.slug).toBe('pusw')
+    expect(pageEl).toBeDefined()
+    expect(pageEl.props.slug).toBe('pusw')
 
-    const { initialData } = jsx.props
+    const { initialData } = pageEl.props
     expect(initialData.organization.id).toBe('org_pusw')
     expect(initialData.organization.name).toBe('PUSW Studio')
 
-    // Verify availableClassTypes and allTags
+    // Verify availableClassTypes and allTags (only class schedule tags — internal CRM tags must NOT leak publicly)
     expect(initialData.availableClassTypes).toEqual(['CLASS', 'WORKSHOP'])
-    expect(initialData.allTags).toContain('VIP')
+    expect(initialData.allTags).not.toContain('VIP')
     expect(initialData.allTags).toContain('DANCE')
     expect(initialData.allTags).toContain('PILATES')
     expect(initialData.allTags).toContain('WORKSHOP_TAG')
+    expect(initialData.organization.showShopProducts).toBe(false)
 
     // Today's sessions must contain ONLY today's session (sess_today), NOT tomorrow
     expect(initialData.sessions).toHaveLength(1)
@@ -323,8 +329,10 @@ describe('Public Studio Page /u/[slug] Production Readiness', () => {
     mockTx.customerTagDefinition.findMany.mockResolvedValueOnce([])
 
     const jsx: any = await UniversalStudioPage({ params: Promise.resolve({ slug: 'empty-today' }) })
+    const children = Array.isArray(jsx?.props?.children) ? jsx.props.children : [jsx]
+    const pageEl = children.find((c: any) => c?.props?.initialData) ?? jsx
 
-    const { initialData } = jsx.props
+    const { initialData } = pageEl.props
     // Strictly 0 sessions for today
     expect(initialData.sessions).toHaveLength(0)
     // Upcoming sessions has tomorrow's session

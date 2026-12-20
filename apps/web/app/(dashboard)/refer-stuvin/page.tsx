@@ -3,6 +3,7 @@
 import React, { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocale } from 'next-intl'
+import { authClient } from '@/lib/auth-client'
 import {
   Lightbulb,
   RocketLaunch,
@@ -138,10 +139,13 @@ export default function StudioReferralProgramPage() {
     totalMonthsEarned: 0,
   }
 
-  // Base root URL for referral page: http://localhost:4000/referral
+  const { data: sessionData } = authClient.useSession()
+  const sessionUser = sessionData?.user
+
+  // Base root URL for referral page
   const rootReferralUrl = typeof window !== 'undefined'
     ? `${window.location.protocol}//${window.location.host.replace(/^[^.]+\./, '')}/referral`
-    : (process.env.NEXT_PUBLIC_APP_URL ? `${process.env.NEXT_PUBLIC_APP_URL}/referral` : 'http://localhost:4000/referral')
+    : `${process.env.NEXT_PUBLIC_APP_URL || 'https://stuvin.com'}/referral`
 
   const shareableReferralLink = apiResponse?.data?.referralLink || rootReferralUrl
 
@@ -163,8 +167,8 @@ export default function StudioReferralProgramPage() {
           ...input,
           referrerStudioName: apiResponse?.data?.organization?.name || 'Studio Partner',
           referrerOrgId: apiResponse?.data?.organization?.id,
-          referrerName: 'Studio Owner',
-          referrerEmail: 'owner@studio.stuvin.com',
+          referrerName: sessionUser?.name || apiResponse?.data?.organization?.name || 'Studio Admin',
+          referrerEmail: sessionUser?.email || '',
         }),
       })
       const json = await res.json()

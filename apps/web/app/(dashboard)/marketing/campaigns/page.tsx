@@ -1,7 +1,7 @@
 import { CampaignsClient } from './campaigns-client'
 
 export const metadata = {
-  title: 'Campaigns | STUVIN Marketing',
+  title: 'Campaigns',
   description: 'Manage and launch consent-aware marketing email campaigns.',
 }
 

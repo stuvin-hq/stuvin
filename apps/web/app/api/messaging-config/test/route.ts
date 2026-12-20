@@ -7,7 +7,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import {
   decryptField,
   TelnyxSmsProvider,
@@ -19,6 +19,7 @@ import {
 import { requireTenant } from '@/lib/tenant'
 import { auth, requirePermission } from '@stuvin/auth'
 import { handleApiError } from '@/lib/api-response'
+import { assertSafeOutboundUrl } from '@/lib/ssrf-guard'
 
 export const runtime = 'nodejs'
 
@@ -43,9 +44,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing provider or phoneNumber' }, { status: 400 })
     }
 
-    const config = await prisma.orgMessagingConfig.findUnique({
-      where: { organizationId },
-    })
+    const config = await withTenantContext(organizationId, (tx) =>
+      tx.orgMessagingConfig.findUnique({
+        where: { organizationId },
+      }),
+    )
 
     if (!config) {
       return NextResponse.json({ error: 'Messaging not configured' }, { status: 404 })
@@ -93,6 +96,7 @@ export async function POST(req: NextRequest) {
         if (!config.androidGwUrl || !config.androidGwApiKeyEnc) {
           return NextResponse.json({ error: 'Android Gateway not configured' }, { status: 400 })
         }
+        await assertSafeOutboundUrl(config.androidGwUrl, { allowHttp: true, allowPrivateLan: true })
         const apiKey = decryptField(config.androidGwApiKeyEnc)
         const provider = new AndroidGatewayProvider(config.androidGwUrl, apiKey)
         result = await provider.sendSms(testInput)

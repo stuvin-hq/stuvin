@@ -16,6 +16,10 @@ export default async function SignUpMemberPage({ searchParams }: Props) {
     }
   }
 
+  if (!q.has('type')) {
+    q.set('type', 'customer')
+  }
+
   const queryStr = q.toString()
   redirect(`/register${queryStr ? `?${queryStr}` : ''}`)
 }

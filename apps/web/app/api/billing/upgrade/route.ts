@@ -11,6 +11,12 @@ import {
   VNPayPlatformGateway,
 } from '@stuvin/finance'
 import { handleApiError } from '@/lib/api-response'
+import { invalidateTenantCache } from '@stuvin/redis'
+import {
+  sendPlanDowngradeEmail,
+  sendScheduledChangeCanceledEmail,
+  sendSubscriptionPaidConfirmationEmail,
+} from '@/lib/platform-billing-emails'
 
 export const dynamic = 'force-dynamic'
 
@@ -61,6 +67,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       planId,
       tier,
       billingCycle: normalizedCycle,
+      actorId: session.user.id,
       ...(preferredProvider ? { preferredProvider } : {}),
       ...(typeof vietqrAccountId === 'string' && vietqrAccountId.trim()
         ? { vietqrAccountId: vietqrAccountId.trim() }
@@ -75,9 +82,122 @@ export async function POST(request: NextRequest): Promise<Response> {
       return NextResponse.json(
         {
           success: true,
+          alreadyActive: true,
+          transitionKind: result.transitionKind,
           planTier: result.planTier,
           subscription: result.subscription,
           message: result.message,
+        },
+        { status: 200 },
+      )
+    }
+
+    // Scheduled end-of-period downgrade or cycle downgrade (no immediate payment needed)
+    if (result.scheduled) {
+      // Sync cancel_at_period_end on active Stripe subscription so old plan does not auto-bill at period end
+      try {
+        const { platformPrisma } = await import('@stuvin/db')
+        const subRow = await platformPrisma.platformSubscription.findUnique({
+          where: { organizationId: tenantCtx.organizationId },
+          select: { stripeSubscriptionId: true },
+        })
+        if (subRow?.stripeSubscriptionId && process.env.STRIPE_SECRET_KEY) {
+          const { getStripeClient } = await import('@stuvin/finance')
+          const stripe = getStripeClient()
+          await stripe.subscriptions.update(subRow.stripeSubscriptionId, {
+            cancel_at_period_end: true,
+          })
+        }
+      } catch (stripeSyncErr) {
+        console.warn('[BillingUpgrade] Non-blocking Stripe cancel_at_period_end sync failed:', stripeSyncErr)
+      }
+
+      await invalidateTenantCache({ slug: tenantCtx.slug }).catch(() => {})
+      await sendPlanDowngradeEmail({
+        organizationId: tenantCtx.organizationId,
+        fromTier: result.planTier,
+        toTier: result.pendingPlanTier ?? tier,
+        effectiveDate: new Date(result.effectiveAt ?? result.subscription.currentPeriodEnd),
+        phase: 'SCHEDULED',
+        ...(session.user.email ? { fallbackRecipient: { email: session.user.email, name: session.user.name } } : {}),
+      }).catch(() => {})
+      return NextResponse.json(
+        {
+          success: true,
+          scheduled: true,
+          transitionKind: result.transitionKind,
+          planTier: result.planTier,
+          pendingPlanTier: result.pendingPlanTier,
+          effectiveAt: result.effectiveAt,
+          quotaImpact: result.quotaImpact,
+          subscription: result.subscription,
+          invoice: null,
+        },
+        { status: 200 },
+      )
+    }
+
+    // Immediate downgrade to FREE (when expired/overdue) OR zero-net prorated upgrade
+    if (result.immediateDowngrade || result.activatedImmediately) {
+      // Cancel any old Stripe subscription so customer is never double-billed after immediate downgrade/switch
+      try {
+        const { platformPrisma } = await import('@stuvin/db')
+        const subRow = await platformPrisma.platformSubscription.findUnique({
+          where: { organizationId: tenantCtx.organizationId },
+          select: { id: true, stripeSubscriptionId: true },
+        })
+        if (subRow?.stripeSubscriptionId && process.env.STRIPE_SECRET_KEY) {
+          const { getStripeClient } = await import('@stuvin/finance')
+          const stripe = getStripeClient()
+          await stripe.subscriptions.cancel(subRow.stripeSubscriptionId).catch(() => {})
+          await platformPrisma.platformSubscription
+            .update({
+              where: { id: subRow.id },
+              data: { stripeSubscriptionId: null },
+            })
+            .catch(() => {})
+        }
+      } catch (stripeCancelErr) {
+        console.warn('[BillingUpgrade] Non-blocking Stripe immediate cancel failed:', stripeCancelErr)
+      }
+
+      await invalidateTenantCache({ slug: tenantCtx.slug }).catch(() => {})
+      if (result.immediateDowngrade) {
+        await sendPlanDowngradeEmail({
+          organizationId: tenantCtx.organizationId,
+          fromTier: 'PAID',
+          toTier: result.planTier,
+          effectiveDate: new Date(),
+          phase: 'APPLIED',
+          ...(session.user.email ? { fallbackRecipient: { email: session.user.email, name: session.user.name } } : {}),
+        }).catch(() => {})
+      } else {
+        await sendSubscriptionPaidConfirmationEmail({
+          organizationId: tenantCtx.organizationId,
+          invoiceId: `prorated_${result.subscription.id}_${Date.now()}`,
+          planTier: result.planTier,
+          billingCycle: normalizedCycle,
+          amount: 0,
+          currency: 'VND',
+          provider: 'PRORATED_CREDIT',
+          periodStart: new Date(result.subscription.currentPeriodStart),
+          periodEnd: new Date(result.subscription.currentPeriodEnd),
+          isUpgrade: true,
+          ...(session.user.email ? { fallbackRecipient: { email: session.user.email, name: session.user.name } } : {}),
+        }).catch(() => {})
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          immediateDowngrade: Boolean(result.immediateDowngrade),
+          activatedImmediately: Boolean(result.activatedImmediately),
+          transitionKind: result.transitionKind,
+          planTier: result.planTier,
+          pendingPlanTier: null,
+          proration: 'proration' in result ? result.proration : undefined,
+          quotaImpact: 'quotaImpact' in result ? result.quotaImpact : undefined,
+          subscription: result.subscription,
+          invoice: null,
         },
         { status: 200 },
       )
@@ -104,6 +224,37 @@ export async function POST(request: NextRequest): Promise<Response> {
           paymentCode: result.invoice.paymentCode ?? '',
         }
 
+        const prorationData = 'proration' in result ? result.proration : undefined
+        const hasOneTimeProrationCredit = Boolean(
+          useSubscriptionAutoRenew &&
+            prorationData?.applied &&
+            prorationData.prorationCreditVND > 0 &&
+            prorationData.baseAmountVND > prorationData.netAmountVND,
+        )
+
+        // For recurring Stripe subscriptions with a mid-cycle proration credit (e.g. Monthly -> Yearly or Tier Upgrade):
+        // set recurring unit_amount to FULL canonical base price and apply a ONE-TIME Stripe coupon for the proration credit
+        // so today charges netAmountVND while future renewals automatically bill full canonical baseAmountVND.
+        let oneTimeCouponId: string | null = null
+        if (hasOneTimeProrationCredit && prorationData) {
+          const coupon = await stripe.coupons.create({
+            amount_off: Math.round(prorationData.prorationCreditVND),
+            currency: 'vnd',
+            duration: 'once',
+            name: `STUVIN Proration Credit (${prorationData.remainingDays}d)`,
+            metadata: {
+              invoiceId: result.invoice.id,
+              organizationId: tenantCtx.organizationId,
+            },
+          })
+          oneTimeCouponId = coupon.id
+        }
+
+        const recurringUnitAmount =
+          hasOneTimeProrationCredit && prorationData
+            ? Math.round(prorationData.baseAmountVND)
+            : Math.round(result.invoice.amountVND)
+
         const checkoutSessionParams = useSubscriptionAutoRenew
           ? {
               mode: 'subscription' as const,
@@ -113,7 +264,7 @@ export async function POST(request: NextRequest): Promise<Response> {
                 {
                   price_data: {
                     currency: 'vnd',
-                    unit_amount: Math.round(result.invoice.amountVND),
+                    unit_amount: recurringUnitAmount,
                     recurring: {
                       interval: normalizedCycle === 'YEARLY' ? ('year' as const) : ('month' as const),
                     },
@@ -125,11 +276,12 @@ export async function POST(request: NextRequest): Promise<Response> {
                   quantity: 1,
                 },
               ],
+              ...(oneTimeCouponId ? { discounts: [{ coupon: oneTimeCouponId }] } : {}),
               metadata: commonMetadata,
               subscription_data: {
                 metadata: commonMetadata,
               },
-              success_url: `${origin}/billing?checkout=success&invoice=${encodeURIComponent(result.invoice.id)}&mode=subscription`,
+              success_url: `${origin}/billing?checkout=success&invoice=${encodeURIComponent(result.invoice.id)}&mode=subscription&session_id={CHECKOUT_SESSION_ID}`,
               cancel_url: `${origin}/billing?checkout=cancelled&invoice=${encodeURIComponent(result.invoice.id)}`,
             }
           : {
@@ -162,7 +314,7 @@ export async function POST(request: NextRequest): Promise<Response> {
                   },
                 },
               },
-              success_url: `${origin}/billing?checkout=success&invoice=${encodeURIComponent(result.invoice.id)}&mode=payment`,
+              success_url: `${origin}/billing?checkout=success&invoice=${encodeURIComponent(result.invoice.id)}&mode=payment&session_id={CHECKOUT_SESSION_ID}`,
               cancel_url: `${origin}/billing?checkout=cancelled&invoice=${encodeURIComponent(result.invoice.id)}`,
             }
 
@@ -171,6 +323,21 @@ export async function POST(request: NextRequest): Promise<Response> {
         )
         checkoutUrl = checkoutSession.url
         effectiveAutoRenew = useSubscriptionAutoRenew
+
+        // Persist Stripe Checkout Session ID on the invoice so return verification / manual check always has the authoritative session reference
+        const { platformPrisma } = await import('@stuvin/db')
+        await platformPrisma.platformInvoice
+          .update({
+            where: { id: result.invoice.id },
+            data: {
+              provider: 'STRIPE',
+              providerPayload: {
+                stripeSessionId: checkoutSession.id,
+                mode: checkoutSession.mode,
+              },
+            },
+          })
+          .catch(() => {})
       } catch (stripeErr) {
         console.error('[BillingUpgrade] Stripe Checkout session creation failed:', stripeErr)
         return NextResponse.json(
@@ -371,6 +538,9 @@ export async function POST(request: NextRequest): Promise<Response> {
     return NextResponse.json(
       {
         success: true,
+        transitionKind: result.transitionKind,
+        proration: 'proration' in result ? result.proration : undefined,
+        quotaImpact: 'quotaImpact' in result ? result.quotaImpact : undefined,
         planTier: result.planTier,
         pendingPlanTier: result.pendingPlanTier,
         billingCycle: normalizedCycle,
@@ -381,6 +551,64 @@ export async function POST(request: NextRequest): Promise<Response> {
         invoice: result.invoice,
         qrImageUrl: result.qrImageUrl,
         transferInstructions: result.transferInstructions,
+      },
+      { status: 200 },
+    )
+  } catch (err) {
+    return handleApiError(err)
+  }
+}
+
+/**
+ * DELETE /api/billing/upgrade
+ * Cancel a scheduled voluntary downgrade, cycle switch, or unpaid pending upgrade.
+ */
+export async function DELETE(): Promise<Response> {
+  try {
+    const tenantCtx = await requireTenant()
+    const reqHeaders = await headers()
+    const session = await auth.api.getSession({ headers: reqHeaders })
+    if (!session?.user) {
+      return NextResponse.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 })
+    }
+
+    await requirePermission(session.user.id, tenantCtx.organizationId, 'org.settings.write')
+
+    const updated = await StudioSubscriptionService.cancelPendingUpgrade(
+      tenantCtx.organizationId,
+      session.user.id,
+    )
+    if (!updated) {
+      return NextResponse.json({ error: 'Subscription not found', code: 'SUBSCRIPTION_NOT_FOUND' }, { status: 404 })
+    }
+
+    // Resume Stripe auto-renewal if a scheduled downgrade previously flagged cancel_at_period_end
+    if (updated.stripeSubscriptionId && process.env.STRIPE_SECRET_KEY) {
+      try {
+        const { getStripeClient } = await import('@stuvin/finance')
+        const stripe = getStripeClient()
+        await stripe.subscriptions.update(updated.stripeSubscriptionId, {
+          cancel_at_period_end: false,
+        })
+      } catch (stripeResumeErr) {
+        console.warn('[BillingUpgrade] Non-blocking Stripe resume failed:', stripeResumeErr)
+      }
+    }
+
+    await invalidateTenantCache({ slug: tenantCtx.slug }).catch(() => {})
+    await sendScheduledChangeCanceledEmail({
+      organizationId: tenantCtx.organizationId,
+      currentTier: updated.planTier,
+      currentPeriodEnd: updated.currentPeriodEnd,
+      ...(session.user.email ? { fallbackRecipient: { email: session.user.email, name: session.user.name } } : {}),
+    }).catch(() => {})
+
+    return NextResponse.json(
+      {
+        success: true,
+        planTier: updated.planTier,
+        pendingPlanTier: null,
+        cancelAtPeriodEnd: false,
       },
       { status: 200 },
     )

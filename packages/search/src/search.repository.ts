@@ -77,12 +77,12 @@ export class SearchRepository {
         title: name,
         subtitle: [phone, email].filter(Boolean).join(' • ') || undefined,
         meta: { status: r.status },
-        url: `/team?tab=instructors&instructorId=${r.id}`,
+        url: `/teachers/${r.id}`,
       }
     })
   }
 
-  async searchClasses(organizationId: string, query: string, limit: number): Promise<UnifiedSearchResult[]> {
+  async searchClasses(organizationId: string, query: string, limit: number, locale: 'en' | 'vi' = 'vi'): Promise<UnifiedSearchResult[]> {
     const records = await withTenantContext(organizationId, async (tx) => {
       return tx.classSchedule.findMany({
         where: {
@@ -104,13 +104,13 @@ export class SearchRepository {
       id: r.id,
       type: 'class',
       title: r.name,
-      subtitle: `Sĩ số tối đa: ${r.maxCapacity}`,
+      subtitle: locale === 'en' ? `Max capacity: ${r.maxCapacity}` : `Sĩ số tối đa: ${r.maxCapacity}`,
       meta: { status: r.status },
       url: `/classes/${r.id}`,
     }))
   }
 
-  async searchLeads(organizationId: string, query: string, limit: number): Promise<UnifiedSearchResult[]> {
+  async searchLeads(organizationId: string, query: string, limit: number, locale: 'en' | 'vi' = 'vi'): Promise<UnifiedSearchResult[]> {
     const records = await withTenantContext(organizationId, async (tx) => {
       return tx.lead.findMany({
         where: {
@@ -136,14 +136,14 @@ export class SearchRepository {
     return records.map((r) => ({
       id: r.id,
       type: 'lead',
-      title: r.displayName || 'Khách hàng tiềm năng',
+      title: r.displayName || (locale === 'en' ? 'Lead' : 'Khách hàng tiềm năng'),
       subtitle: [r.phone, r.email].filter(Boolean).join(' • ') || undefined,
       meta: { status: r.lifecycleStatus },
       url: `/marketing/leads/${r.id}`,
     }))
   }
 
-  async searchInvoices(organizationId: string, query: string, limit: number): Promise<UnifiedSearchResult[]> {
+  async searchInvoices(organizationId: string, query: string, limit: number, locale: 'en' | 'vi' = 'vi'): Promise<UnifiedSearchResult[]> {
     const records = await withTenantContext(organizationId, async (tx) => {
       return tx.invoice.findMany({
         where: {
@@ -163,8 +163,8 @@ export class SearchRepository {
     return records.map((r) => ({
       id: r.id,
       type: 'invoice',
-      title: `Mã hóa đơn: ${r.paymentCode}`,
-      subtitle: `${r.amount.toLocaleString()} VNĐ • ${r.status}`,
+      title: locale === 'en' ? `Invoice: ${r.paymentCode}` : `Mã hóa đơn: ${r.paymentCode}`,
+      subtitle: `${Number(r.amount).toLocaleString(locale === 'en' ? 'en-US' : 'vi-VN')} VND • ${r.status}`,
       meta: { amount: r.amount, status: r.status },
       url: `/finance?invoice=${r.id}`,
     }))

@@ -123,7 +123,7 @@ export default function CustomerFieldsPage() {
           </h1>
           <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] mt-2 max-w-3xl leading-relaxed">
             {isEn
-              ? 'Create customer information fields that will be associated with each of your customers. This could include customers birthdays, height/weight, personal best, etc. Once you create a information field, you will be able to add its value for each customer in their profile. Customers will also be able to add their own values.'
+              ? 'Create customer information fields that will be associated with each of your customers. This could include customers birthdays, height/weight, personal best, etc. Once you create an information field, you will be able to add its value for each customer in their profile. Customers will also be able to add their own values.'
               : 'Tạo các trường thông tin khách hàng gắn với từng hồ sơ khách hàng (ngày sinh, chiều cao/cân nặng, chỉ số cá nhân, mục tiêu tập luyện,...). Sau khi tạo trường, bạn có thể nhập giá trị cho từng khách hàng hoặc khách hàng tự cập nhật qua hồ sơ.'}
           </p>
         </div>

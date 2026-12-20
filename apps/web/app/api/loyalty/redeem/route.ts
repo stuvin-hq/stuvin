@@ -1,6 +1,7 @@
 import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
+import { requirePlanCapability } from '@/lib/app-gate'
 import { handleApiError } from '@/lib/api-response'
 import { auth, getUserPermissions, ForbiddenError } from '@stuvin/auth'
 import { createLoyaltyService } from '@/lib/service-factory'
@@ -18,6 +19,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!permissions.includes('pos.write') && !permissions.includes('customer.manage')) {
       throw new ForbiddenError('customer.manage')
     }
+    await requirePlanCapability(webCtx.organizationId, 'loyalty', 'PRO')
 
     const body = await req.json()
     const { credits, idempotencyKey, customerId } = body

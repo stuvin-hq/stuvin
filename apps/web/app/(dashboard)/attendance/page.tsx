@@ -3,11 +3,12 @@
 import { Suspense, useState, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { CaretLeft, Users, CalendarBlank, Check, X, Clock, Trash } from '@phosphor-icons/react'
+import { CaretLeft, Users, CalendarBlank, Check, X, Clock, Trash, QrCode } from '@phosphor-icons/react'
 import { apiClient } from '@stuvin/api-client'
 import { PageHeader, FilterBar, SearchInput } from '@/components/ui/shared'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { SessionQrModal } from '@/components/attendance/session-qr-modal'
 
 import { formatDate, formatTime } from '@/lib/date-formatters'
 import { useTranslations, useLocale } from 'next-intl'
@@ -220,6 +221,7 @@ function AttendanceContent() {
   const [selectedClassName, setSelectedClassName] = useState<string>('')
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(sessionIdParam)
   const [classSearch, setClassSearch] = useState('')
+  const [showSessionQrModal, setShowSessionQrModal] = useState(false)
 
   useEffect(() => {
     if (sessionIdParam) {
@@ -230,7 +232,11 @@ function AttendanceContent() {
 
   const { data: classesData, isLoading: isLoadingClasses } = useQuery({
     queryKey: ['classes-for-attendance'],
-    queryFn: () => apiClient.classes.list({ status: 'ONGOING' }),
+    queryFn: async () => {
+      const res = await apiClient.classes.list({})
+      const items = (res.data ?? []).filter((c) => !['CANCELLED', 'ARCHIVED'].includes(c.status))
+      return { ...res, data: items }
+    },
     enabled: step === 1,
   })
 
@@ -439,16 +445,30 @@ function AttendanceContent() {
       {/* STEP 3: ATTENDANCE ROSTER */}
       {step === 3 && (
         <>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
-            <Button variant="secondary" size="sm" icon={<CaretLeft size={16} />} onClick={handleBackToSessions}>
-              {isEn ? 'Back' : 'Quay lại'}
-            </Button>
-            {sessionDetails && (
-              <span style={{ fontSize: '14px', fontWeight: 700, fontFamily: 'var(--font-manrope)', color: 'var(--color-text-primary)' }}>
-                {sessionDetails.className} ({formatDate(sessionDetails.startsAt, 'Asia/Ho_Chi_Minh', isEn ? 'en-US' : 'vi-VN')})
-              </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Button variant="secondary" size="sm" icon={<CaretLeft size={16} />} onClick={handleBackToSessions}>
+                {isEn ? 'Back' : 'Quay lại'}
+              </Button>
+              {sessionDetails && (
+                <span style={{ fontSize: '14px', fontWeight: 700, fontFamily: 'var(--font-manrope)', color: 'var(--color-text-primary)' }}>
+                  {sessionDetails.className} ({formatDate(sessionDetails.startsAt, 'Asia/Ho_Chi_Minh', isEn ? 'en-US' : 'vi-VN')})
+                </span>
+              )}
+            </div>
+            {activeSessionId && !isSessionCancelled && (
+              <Button variant="primary" size="sm" icon={<QrCode size={16} />} onClick={() => setShowSessionQrModal(true)}>
+                {isEn ? 'Show Session Check-in QR' : 'Chiếu mã QR Check-in lớp'}
+              </Button>
             )}
           </div>
+
+          <SessionQrModal
+            sessionId={activeSessionId}
+            sessionTitle={sessionDetails?.className}
+            isOpen={showSessionQrModal}
+            onClose={() => setShowSessionQrModal(false)}
+          />
 
           {sessionDetails && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px', marginBottom: '16px' }}>

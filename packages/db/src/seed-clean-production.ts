@@ -28,7 +28,7 @@
  *      * Unified Inbox Conversations, Participants & Messages
  *    - Secondary Studio "Saigon Dance" (slug: saigon-dance, PROFESSIONAL plan)
  *      * Isolation test: Staff, 1 Location, 1 Room, 2 Schedules, 5 Customers
- *    - Trial Studio "Zen Pilates" (slug: zen-pilates, STARTER plan, TRIALING status)
+ *    - Starter Studio "Zen Pilates" (slug: zen-pilates, STARTER plan, ACTIVE status)
  *      * Isolation test: Staff, 1 Location, 1 Room, 1 Schedule, 3 Customers
  *
  * Usage:
@@ -98,6 +98,7 @@ import path from 'node:path'
 import { seedPlatformRbac } from './seed-platform-rbac'
 import { seedCanonicalPlanQuotas } from './seed-plan-quotas'
 import { assertDemoSeedSafe } from './demo-seed-guard'
+import { seedBlog } from './blog-seed-data/seed-blog-runner'
 
 // ============================================================================
 // ENVIRONMENT LOADER (WITH FALLBACK CANDIDATES)
@@ -3532,9 +3533,9 @@ export async function seedCleanProduction() {
   console.log('  ✅ Saigon Dance provisioned for multi-tenant isolation tests.\n')
 
   // =========================================================================
-  // STEP 5: STUDIO 3 — ZEN PILATES (slug: zen-pilates, STARTER plan, TRIALING)
+  // STEP 5: STUDIO 3 — ZEN PILATES (slug: zen-pilates, STARTER plan, ACTIVE)
   // =========================================================================
-  console.log('🧘 5. Provisioning Trial Studio: "Zen Pilates" (slug: zen-pilates)...')
+  console.log('🧘 5. Provisioning Starter Studio: "Zen Pilates" (slug: zen-pilates)...')
 
   const ZP_ORG_ID = 'org_zen_pilates'
   const ZP_SLUG = 'zen-pilates'
@@ -3570,17 +3571,17 @@ export async function seedCleanProduction() {
     },
   })
 
-  // Platform Subscription in TRIALING status
+  // Platform Subscription in ACTIVE status (Freemium model — no SaaS trial)
   await prisma.platformSubscription.create({
     data: {
       id: 'psub_zen_pilates',
       organizationId: zpOrg.id,
       planTier: 'STARTER' as PlanTier,
       billingCycle: 'MONTHLY' as BillingCycle,
-      status: 'TRIALING' as PlatformSubscriptionStatus,
-      trialEndsAt: makeVNRelativeDate(14, 23, 59),
+      status: 'ACTIVE' as PlatformSubscriptionStatus,
+      trialEndsAt: null,
       currentPeriodStart: makeVNRelativeDate(-2, 0, 0),
-      currentPeriodEnd: makeVNRelativeDate(14, 23, 59),
+      currentPeriodEnd: makeVNRelativeDate(28, 23, 59),
     },
   })
 
@@ -4354,8 +4355,8 @@ export async function seedCleanProduction() {
         severity: 'LOW',
         status: 'RESOLVED',
         priority: 3,
-        title: 'Hỏi về nâng cấp từ Starter lên Pro sau thời gian dùng thử',
-        description: 'Muốn kích hoạt tính năng Automation và Báo cáo nâng cao sau khi kết thúc 14 ngày trial.',
+        title: 'Hỏi về nâng cấp từ Starter lên Pro',
+        description: 'Muốn kích hoạt tính năng Automation và Báo cáo nâng cao khi mở rộng chi nhánh.',
         resolution: 'Đã tư vấn bảng giá STUVIN Pro và gửi hướng dẫn nâng cấp trực tiếp tại mục Billing.',
         assigneeId: 'usr_plt_finance',
         resolvedAt: makeVNRelativeDate(-1, 16, 0),
@@ -4394,84 +4395,16 @@ export async function seedCleanProduction() {
     ],
   })
 
-  // L. Public Blog CMS (Categories, Tags, Published Posts)
-  const bCatOps = await prisma.blogCategory.create({
-    data: { id: 'bcat_ops', name: 'Quản Trị Studio', slug: 'quan-tri-studio', description: 'Kinh nghiệm vận hành và tối ưu doanh thu cho chủ phòng tập.', sortOrder: 1 },
-  })
-  const bCatGrowth = await prisma.blogCategory.create({
-    data: { id: 'bcat_growth', name: 'Tăng Trưởng & Giữ Chân', slug: 'tang-truong-giu-chan', description: 'Chiến lược marketing, chăm sóc và gia hạn hội viên hiệu quả.', sortOrder: 2 },
-  })
-  const bCatProduct = await prisma.blogCategory.create({
-    data: { id: 'bcat_product', name: 'Hướng Dẫn STUVIN', slug: 'huong-dan-stuvin', description: 'Cập nhật tính năng mới và quy trình triển khai STUVIN.', sortOrder: 3 },
-  })
-
-  const bTagYoga = await prisma.blogTag.create({ data: { id: 'btag_yoga', name: 'Yoga & Pilates', slug: 'yoga-pilates' } })
-  const bTagVietqr = await prisma.blogTag.create({ data: { id: 'btag_vietqr', name: 'VietQR', slug: 'vietqr' } })
-  const bTagRetention = await prisma.blogTag.create({ data: { id: 'btag_retention', name: 'Giữ Chân Học Viên', slug: 'giu-chan-hoc-vien' } })
-  const bTagPos = await prisma.blogTag.create({ data: { id: 'btag_pos', name: 'POS & Thanh Toán', slug: 'pos-thanh-toan' } })
-
-  const blogPost1 = await prisma.blogPost.create({
-    data: {
-      id: 'bpost_stuvin_1',
-      title: '5 Bước Tự Động Hóa Check-in & Thanh Toán VietQR Cho Studio Yoga',
-      slug: '5-buoc-tu-dong-hoa-check-in-vietqr-studio-yoga',
-      excerpt: 'Giảm 80% thời gian thao tác tại quầy lễ tân nhờ QR check-in tự động và đối soát chuyển khoản VietQR tức thì trên STUVIN.',
-      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Việc đối soát ảnh chụp chuyển khoản thủ công khiến lễ tân quá tải vào giờ cao điểm. Với STUVIN và VietQR, mọi hóa đơn được gạch nợ tự động trong 3 giây.' }] }] },
-      contentHtml: '<p>Việc đối soát ảnh chụp chuyển khoản thủ công khiến lễ tân quá tải vào giờ cao điểm. Với <strong>STUVIN</strong> và VietQR, mọi hóa đơn được gạch nợ tự động trong 3 giây.</p>',
-      status: 'PUBLISHED',
-      authorId: 'usr_plt_admin',
-      authorName: 'STUVIN Editorial',
-      primaryCategoryId: bCatOps.id,
-      isFeatured: true,
-      readingTimeMinutes: 5,
-      seoTitle: 'Tự Động Hóa Check-in & VietQR Cho Studio | STUVIN',
-      seoDescription: 'Hướng dẫn thiết lập QR check-in và thanh toán VietQR tự động cho phòng tập Yoga, Pilates và Dance.',
-      publishedAt: makeVNRelativeDate(-7, 9, 0),
-    },
-  })
-  const blogPost2 = await prisma.blogPost.create({
-    data: {
-      id: 'bpost_stuvin_2',
-      title: 'Bí Quyết Tăng 35% Tỷ Lệ Gia Hạn Gói Tập Nhờ Automation Thông Minh',
-      slug: 'bi-quyet-tang-ty-le-gia-han-goi-tap-automation',
-      excerpt: 'Thiết lập kịch bản nhắc lịch trước 7 ngày và ưu đãi đúng thời điểm giúp giữ chân học viên bền vững.',
-      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Chăm sóc học viên khi gói tập còn 2 buổi hoặc sắp hết hạn 7 ngày là thời điểm vàng để tăng tỷ lệ gia hạn trên STUVIN.' }] }] },
-      contentHtml: '<p>Chăm sóc học viên khi gói tập còn 2 buổi hoặc sắp hết hạn 7 ngày là thời điểm vàng để tăng tỷ lệ gia hạn trên <strong>STUVIN</strong>.</p>',
-      status: 'PUBLISHED',
-      authorId: 'usr_plt_admin',
-      authorName: 'STUVIN Editorial',
-      primaryCategoryId: bCatGrowth.id,
-      isFeatured: false,
-      readingTimeMinutes: 4,
-      publishedAt: makeVNRelativeDate(-4, 10, 0),
-    },
-  })
-  const blogPost3 = await prisma.blogPost.create({
-    data: {
-      id: 'bpost_stuvin_3',
-      title: 'Hướng Dẫn Thiết Lập Bảng Lương HLV & Chốt Công Chuẩn Xác Trên STUVIN',
-      slug: 'huong-dan-thiet-lap-bang-luong-hlv-tren-stuvin',
-      excerpt: 'Tính lương theo ca, thưởng theo sĩ số học viên và khóa điểm danh minh bạch mỗi kỳ lương.',
-      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'STUVIN hỗ trợ đa dạng công thức lương cho HLV: lương cố định theo ca, phụ cấp sĩ số và tính công dạy thay tự động.' }] }] },
-      contentHtml: '<p><strong>STUVIN</strong> hỗ trợ đa dạng công thức lương cho HLV: lương cố định theo ca, phụ cấp sĩ số và tính công dạy thay tự động.</p>',
-      status: 'PUBLISHED',
-      authorId: 'usr_plt_admin',
-      authorName: 'STUVIN Editorial',
-      primaryCategoryId: bCatProduct.id,
-      isFeatured: false,
-      readingTimeMinutes: 6,
-      publishedAt: makeVNRelativeDate(-2, 14, 0),
-    },
-  })
-  await prisma.blogPostTag.createMany({
+  // L. Public Blog CMS (3 Core Categories, 24 Tags, 50 Bilingual Published Posts)
+  await prisma.blogCategory.createMany({
     data: [
-      { postId: blogPost1.id, tagId: bTagYoga.id },
-      { postId: blogPost1.id, tagId: bTagVietqr.id },
-      { postId: blogPost1.id, tagId: bTagPos.id },
-      { postId: blogPost2.id, tagId: bTagRetention.id },
-      { postId: blogPost3.id, tagId: bTagYoga.id },
+      { id: 'bcat_ops', name: 'Quản Trị Studio', slug: 'quan-tri-studio', description: 'Kinh nghiệm vận hành, xếp lịch, tính lương HLV và tối ưu biên lợi nhuận cho chủ phòng tập.', sortOrder: 1 },
+      { id: 'bcat_growth', name: 'Tăng Trưởng & Giữ Chân', slug: 'tang-truong-giu-chan', description: 'Chiến lược marketing, chăm sóc học viên mới, tự động hóa và gia hạn hội viên hiệu quả.', sortOrder: 2 },
+      { id: 'bcat_product', name: 'Hướng Dẫn STUVIN', slug: 'huong-dan-stuvin', description: 'Hướng dẫn từng bước triển khai và khai thác tối đa các tính năng trên nền tảng STUVIN.', sortOrder: 3 },
     ],
+    skipDuplicates: true,
   })
+  await seedBlog(prisma)
 
   console.log('  ✅ Full-System Extensions provisioned (Multi-Role, Discounts, Marketing, Media, Loyalty, Reviews, Network, Admin Console, Blog CMS)!\n')
 
@@ -4517,7 +4450,7 @@ export async function seedCleanProduction() {
   console.log('   • Quản Lý:            manager.dance@stuvin.com    | Phạm Thanh Tùng (OPERATOR)')
   console.log('   • HLV Dance:          instructor.dance@stuvin.com | Ngô Phương Linh (INSTRUCTOR)')
 
-  console.log('\n5. STUDIO 3 — ZEN PILATES (http://zen-pilates.localhost:4000 - STARTER TRIALING):')
+  console.log('\n5. STUDIO 3 — ZEN PILATES (http://zen-pilates.localhost:4000 - STARTER ACTIVE):')
   console.log('   • Chủ Studio:         owner.pilates@stuvin.com    | Hoàng Đức Minh (ADMIN)')
   console.log('   • HLV Pilates:        instructor.pilates@stuvin.com | Lý Thanh Hà (INSTRUCTOR)')
 

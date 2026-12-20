@@ -33,35 +33,39 @@ let currentSession: { user: { id: string; role?: string } } | null = {
 
 let userPermissions: string[] = ['org.settings.read', 'org.settings.write', 'finance.read']
 
-vi.mock('@stuvin/auth', () => ({
-  auth: {
-    api: {
-      getSession: vi.fn(async () => currentSession),
+vi.mock('@stuvin/auth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@stuvin/auth')>()
+  return {
+    ...actual,
+    auth: {
+      api: {
+        getSession: vi.fn(async () => currentSession),
+      },
     },
-  },
-  requirePermission: vi.fn(async (_userId: string, orgId: string, permKey: string) => {
-    if (orgId !== 'org_a') {
-      throw new ForbiddenError(permKey)
-    }
-    if (!userPermissions.includes(permKey)) {
-      throw new ForbiddenError(permKey)
-    }
-  }),
-  normalizePlanTier: (tier?: string | null) => {
-    if (!tier) return 'FREE'
-    const u = tier.toUpperCase()
-    if (u === 'PRO' || u === 'PROFESSIONAL') return 'PRO'
-    if (u === 'SCALE' || u === 'ENTERPRISE') return 'SCALE'
-    if (u === 'STARTER') return 'STARTER'
-    return 'FREE'
-  },
-  ForbiddenError: class ForbiddenError extends Error {
-    constructor(perm: string) {
-      super(`Permission denied: "${perm}" required`)
-      this.name = 'ForbiddenError'
-    }
-  },
-}))
+    requirePermission: vi.fn(async (_userId: string, orgId: string, permKey: string) => {
+      if (orgId !== 'org_a') {
+        throw new ForbiddenError(permKey)
+      }
+      if (!userPermissions.includes(permKey)) {
+        throw new ForbiddenError(permKey)
+      }
+    }),
+    normalizePlanTier: (tier?: string | null) => {
+      if (!tier) return 'FREE'
+      const u = tier.toUpperCase()
+      if (u === 'PRO' || u === 'PROFESSIONAL') return 'PRO'
+      if (u === 'SCALE' || u === 'ENTERPRISE') return 'SCALE'
+      if (u === 'STARTER') return 'STARTER'
+      return 'FREE'
+    },
+    ForbiddenError: class ForbiddenError extends Error {
+      constructor(perm: string) {
+        super(`Permission denied: "${perm}" required`)
+        this.name = 'ForbiddenError'
+      }
+    },
+  }
+})
 
 // Mock Prisma DB
 let mockOrg: any = null

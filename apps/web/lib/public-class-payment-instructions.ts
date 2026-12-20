@@ -18,10 +18,23 @@ export async function getPublicClassPaymentInstructions(tx: Prisma.TransactionCl
   if (!org) return unavailable
   const settings = org.settings && typeof org.settings === 'object' && !Array.isArray(org.settings) ? org.settings : {}
   const finance = 'finance' in settings && settings.finance && typeof settings.finance === 'object' && !Array.isArray(settings.finance) ? settings.finance : {}
+  const vietqr = 'vietqr' in settings && settings.vietqr && typeof settings.vietqr === 'object' && !Array.isArray(settings.vietqr) ? settings.vietqr : {}
   const providerDestination = provider?.isActive && provider.bankCode?.trim() && provider.bankAccount?.trim()
-  const bankCode = providerDestination ? provider.bankCode : ('bankCode' in finance && typeof finance.bankCode === 'string' ? finance.bankCode : null)
-  const bankAccount = providerDestination ? provider.bankAccount : ('bankAccount' in finance && typeof finance.bankAccount === 'string' ? finance.bankAccount : null)
-  const accountName = 'accountName' in finance && typeof finance.accountName === 'string' ? finance.accountName : org.name.toUpperCase()
+  const bankCode = providerDestination
+    ? provider.bankCode
+    : ('bankCode' in finance && typeof finance.bankCode === 'string' && finance.bankCode.trim()
+      ? finance.bankCode
+      : ('bankCode' in vietqr && typeof vietqr.bankCode === 'string' ? vietqr.bankCode : null))
+  const bankAccount = providerDestination
+    ? provider.bankAccount
+    : ('bankAccount' in finance && typeof finance.bankAccount === 'string' && finance.bankAccount.trim()
+      ? finance.bankAccount
+      : ('accountNumber' in vietqr && typeof vietqr.accountNumber === 'string' ? vietqr.accountNumber : null))
+  const accountName = ('accountName' in finance && typeof finance.accountName === 'string' && finance.accountName.trim())
+    ? finance.accountName
+    : (('accountHolder' in vietqr && typeof vietqr.accountHolder === 'string' && vietqr.accountHolder.trim())
+      ? vietqr.accountHolder
+      : org.name.toUpperCase())
   if (!bankCode?.trim() || !bankAccount?.trim()) return unavailable
   return { paymentCode, qrUrl: generateVietQRUrl({ bankCode, bankAccount, accountName, amount, paymentCode, template: 'compact2' }), bankInfo: { bankCode, bankAccount, accountName } }
 }

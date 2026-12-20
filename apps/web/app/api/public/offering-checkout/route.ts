@@ -12,6 +12,7 @@ import { platformPrisma, withTenantContext } from '@stuvin/db'
 import { auth } from '@stuvin/auth'
 import { getTenantContext } from '@/lib/tenant'
 import { generateVietQRUrl } from '@/lib/integrations/vietqr'
+import { createPublicStripeCheckoutSession } from '@/lib/public-payment-settlement'
 import { CustomerProfileService, normalizeEmail, normalizePhone } from '@stuvin/customer'
 
 export const dynamic = 'force-dynamic'
@@ -25,7 +26,56 @@ function generatePaymentCode(): string {
   return result
 }
 
+function zonedLocalDateTimeToUtc(dateStr: string, timeStr: string, timeZone: string): Date | null {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
+  const timeMatch = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(timeStr.trim())
+  if (!dateMatch || !timeMatch) return null
+
+  const year = Number(dateMatch[1])
+  const month = Number(dateMatch[2])
+  const day = Number(dateMatch[3])
+  const hour = Number(timeMatch[1])
+  const minute = Number(timeMatch[2])
+  const second = Number(timeMatch[3] || 0)
+
+  const utcGuessMs = Date.UTC(year, month - 1, day, hour, minute, second)
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+    const getPartsMs = (ms: number) => {
+      const parts = formatter.formatToParts(new Date(ms))
+      const map: Record<string, number> = {}
+      for (const p of parts) {
+        if (p.type !== 'literal') map[p.type] = Number(p.value)
+      }
+      return Date.UTC(
+        map.year ?? year,
+        (map.month ?? month) - 1,
+        map.day ?? day,
+        map.hour === 24 ? 0 : (map.hour ?? hour),
+        map.minute ?? minute,
+        map.second ?? second,
+      )
+    }
+    const offset1 = getPartsMs(utcGuessMs) - utcGuessMs
+    const candidate = utcGuessMs - offset1
+    const offset2 = getPartsMs(candidate) - candidate
+    return new Date(utcGuessMs - offset2)
+  } catch {
+    return new Date(utcGuessMs)
+  }
+}
+
 export async function POST(request: NextRequest) {
+  const isVi = request.cookies.get('stuvin_locale')?.value !== 'en'
   try {
     const body = await request.json()
     const {
@@ -43,19 +93,29 @@ export async function POST(request: NextRequest) {
       instructorProfileId,
       notes,
       recipientName,
+      giftMessage,
+      discountCode,
+      paymentMethod = 'VIETQR',
       idempotencyKey,
     } = body
 
     if (!offeringId || !email || !firstName || !lastName) {
       return NextResponse.json(
-        { error: 'Vui lòng cung cấp đầy đủ thông tin: Tên, Email và Dịch vụ cần mua.' },
+        {
+          error: isVi
+            ? 'Vui lòng cung cấp đầy đủ thông tin: Tên, Email và Dịch vụ cần mua.'
+            : 'Please provide your Name, Email, and selected service.',
+        },
         { status: 400 },
       )
     }
 
     const parsedQuantity = Number(quantity)
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1 || parsedQuantity > 99) {
-      return NextResponse.json({ error: 'Số lượng phải từ 1 đến 99.' }, { status: 400 })
+      return NextResponse.json(
+        { error: isVi ? 'Số lượng phải từ 1 đến 99.' : 'Quantity must be between 1 and 99.' },
+        { status: 400 },
+      )
     }
 
     // 1. Fetch Offering and Price (Platform DB discovery for public entry point)
@@ -76,13 +136,16 @@ export async function POST(request: NextRequest) {
     })
 
     if (!offering) {
-      return NextResponse.json({ error: 'Gói dịch vụ không tồn tại hoặc đã ngừng cung cấp.' }, { status: 404 })
-    }
-    if (offering.type === 'RETAIL_PRODUCT' || offering.type === 'GIFT_CARD') {
-      return NextResponse.json({ error: 'Vui lòng liên hệ studio để mua sản phẩm này.' }, { status: 409 })
+      return NextResponse.json(
+        { error: isVi ? 'Gói dịch vụ không tồn tại hoặc đã ngừng cung cấp.' : 'Offering not found or inactive.' },
+        { status: 404 },
+      )
     }
     if (!offering.prices[0] || Number(offering.prices[0].amount) < 0) {
-      return NextResponse.json({ error: 'Dịch vụ chưa có giá đang hiệu lực.' }, { status: 409 })
+      return NextResponse.json(
+        { error: isVi ? 'Dịch vụ chưa có giá đang hiệu lực.' : 'This offering does not have an active price.' },
+        { status: 409 },
+      )
     }
 
     // Tenant Subdomain Context Guard
@@ -271,18 +334,134 @@ export async function POST(request: NextRequest) {
         })
       }
 
+      // Retail stock check if an InventoryItem is linked to this offering
+      if (offering.type === 'RETAIL_PRODUCT') {
+        const inv = await tx.inventoryItem.findFirst({
+          where: { organizationId: org.id, offeringId: offering.id, deletedAt: null },
+          select: { id: true, currentStock: true, allowBackorder: true },
+        })
+        if (inv && !inv.allowBackorder && inv.currentStock < parsedQuantity) {
+          throw new Error(
+            `STOCK_UNAVAILABLE: ${
+              isVi
+                ? `Sản phẩm hiện chỉ còn ${inv.currentStock} trong kho.`
+                : `Only ${inv.currentStock} left in stock.`
+            }`,
+          )
+        }
+      }
+
+      const orgSettings = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>
+      const taxInfo = (typeof orgSettings.taxAndTipping === 'object' && orgSettings.taxAndTipping !== null ? orgSettings.taxAndTipping : {}) as Record<string, unknown>
+      const salesTaxIncluded = taxInfo.salesTaxIncluded !== false
+      const defaultTaxRatePercent = typeof taxInfo.defaultTaxRatePercent === 'number' && Number.isFinite(taxInfo.defaultTaxRatePercent)
+        ? Math.max(0, Math.min(100, taxInfo.defaultTaxRatePercent))
+        : 0
+
       const unitPrice = Number(offering.prices[0]!.amount)
       const qty = parsedQuantity
-      const totalAmount = unitPrice * qty
+      const subtotalAmount = unitPrice * qty
+
+      // Validate and apply explicit discountCode server-side (if supplied)
+      let appliedDiscountId: string | null = null
+      let appliedDiscountCode: string | null = null
+      let discountAmount = 0
+      const cleanDiscountCode = typeof discountCode === 'string' && discountCode.trim() ? discountCode.trim() : null
+      if (cleanDiscountCode) {
+        const discountWhere = {
+          organizationId: org.id,
+          isActive: true,
+          deletedAt: null,
+          OR: [{ validFrom: null }, { validFrom: { lte: now } }],
+          AND: [{ OR: [{ validUntil: null }, { validUntil: { gte: now } }] }],
+        }
+        const discount = await tx.discount.findFirst({
+          where: { ...discountWhere, code: cleanDiscountCode },
+        }) || (cleanDiscountCode !== cleanDiscountCode.toUpperCase()
+          ? await tx.discount.findFirst({ where: { ...discountWhere, code: cleanDiscountCode.toUpperCase() } })
+          : null)
+
+        if (!discount) {
+          throw new Error(
+            `DISCOUNT_INVALID: ${
+              isVi ? 'Mã giảm giá không tồn tại hoặc đã hết hạn.' : 'Promo code is invalid or expired.'
+            }`,
+          )
+        }
+        if (discount.maxUses !== null && discount.uses >= discount.maxUses) {
+          throw new Error(
+            `DISCOUNT_INVALID: ${
+              isVi ? 'Mã giảm giá đã đạt giới hạn số lần sử dụng.' : 'Promo code has reached its usage limit.'
+            }`,
+          )
+        }
+        if (
+          Array.isArray(discount.eligibleOfferingIds) &&
+          discount.eligibleOfferingIds.length > 0 &&
+          !discount.eligibleOfferingIds.includes(offering.id)
+        ) {
+          throw new Error(
+            `DISCOUNT_INVALID: ${
+              isVi ? 'Mã giảm giá không áp dụng cho dịch vụ này.' : 'Promo code is not eligible for this service.'
+            }`,
+          )
+        }
+        discountAmount = discount.type === 'PERCENTAGE'
+          ? Math.round((subtotalAmount * Number(discount.value)) / 100)
+          : Math.min(subtotalAmount, Number(discount.value))
+        appliedDiscountId = discount.id
+        appliedDiscountCode = discount.code
+      }
+
+      const taxableSubtotal = Math.max(0, subtotalAmount - discountAmount)
+      const taxAmount = !salesTaxIncluded && defaultTaxRatePercent > 0
+        ? Math.round((taxableSubtotal * defaultTaxRatePercent) / 100)
+        : 0
+      const totalAmount = Math.max(0, taxableSubtotal + taxAmount)
       const paymentCode = generatePaymentCode()
 
       const targetInstructorId = instructorProfileId || teacherId || null
 
       let appointmentRecordId: string | null = null
       if (offering.type === 'SERVICE' && appointmentDate && appointmentTime) {
-        const startDateTime = new Date(`${appointmentDate}T${appointmentTime}:00.000Z`)
+        const startDateTime = zonedLocalDateTimeToUtc(
+          String(appointmentDate),
+          String(appointmentTime),
+          org.timezone || 'Asia/Ho_Chi_Minh',
+        )
+        if (!startDateTime || Number.isNaN(startDateTime.getTime())) {
+          throw new Error(
+            `INVALID_DATETIME: ${
+              isVi ? 'Ngày hoặc giờ hẹn không hợp lệ.' : 'Invalid appointment date or time.'
+            }`,
+          )
+        }
         const dur = Number(durationMinutes) > 0 ? Number(durationMinutes) : 60
         const endDateTime = new Date(startDateTime.getTime() + dur * 60 * 1000)
+
+        // Prevent double-booking when an instructor is explicitly chosen
+        if (targetInstructorId) {
+          const conflictingAppointment = await tx.appointment.findFirst({
+            where: {
+              organizationId: org.id,
+              instructorProfileId: targetInstructorId,
+              deletedAt: null,
+              status: { in: ['REQUESTED', 'CONFIRMED'] },
+              startAt: { lt: endDateTime },
+              endAt: { gt: startDateTime },
+            },
+            select: { id: true },
+          })
+          if (conflictingAppointment) {
+            throw new Error(
+              `APPOINTMENT_CONFLICT: ${
+                isVi
+                  ? 'Huấn luyện viên đã có lịch hẹn trong khung giờ này. Vui lòng chọn giờ khác.'
+                  : 'The selected instructor is already booked for this time slot. Please pick another time.'
+              }`,
+            )
+          }
+        }
 
         let targetLocationId = locationId
         if (!targetLocationId) {
@@ -344,11 +523,16 @@ export async function POST(request: NextRequest) {
           ? `offering_checkout:${cleanIdempotencyKey}`
           : `offering:${offering.id}:${Date.now()}`
 
+        const invoiceSourceType = offering.type === 'RETAIL_PRODUCT' ? 'POS_CHECKOUT' : 'PACKAGE'
+        const qtySuffix = qty > 1 ? ` x${qty}` : ''
+        const giftSuffix = recipientName ? ` - Tặng: ${recipientName}` : ''
+        const discountSuffix = appliedDiscountCode ? ` [${appliedDiscountCode}]` : ''
+
         invoice = await tx.invoice.create({
           data: {
             organizationId: org.id,
             customerProfileId: customer.id,
-            sourceType: 'PACKAGE',
+            sourceType: invoiceSourceType,
             sourceId: offering.id,
             sourceKey,
             amount: totalAmount,
@@ -356,12 +540,19 @@ export async function POST(request: NextRequest) {
             status: totalAmount === 0 ? 'PAID' : 'PENDING',
             paidAt: totalAmount === 0 ? new Date() : null,
             dueAt: dueDate,
-            description: `${offering.name} (${fullName})${recipientName ? ` - Tặng: ${recipientName}` : ''}`.slice(0, 500),
+            description: `${offering.name}${qtySuffix} (${fullName})${giftSuffix}${discountSuffix}`.slice(0, 500),
             pricingSourceType: 'OFFERING',
             pricingSourceId: offering.id,
             paymentCode,
           },
         })
+
+        if (appliedDiscountId) {
+          await tx.discount.update({
+            where: { id: appliedDiscountId },
+            data: { uses: { increment: 1 } },
+          })
+        }
 
         // Emit OutboxEvent in the same transaction
         await tx.outboxEvent.create({
@@ -376,9 +567,16 @@ export async function POST(request: NextRequest) {
               organizationId: org.id,
               invoiceId: invoice.id,
               offeringId: offering.id,
+              offeringType: offering.type,
+              quantity: qty,
               customerProfileId: customer.id,
               customerEmail: normalizedEmail,
               amount: totalAmount,
+              discountCode: appliedDiscountCode,
+              discountAmount,
+              paymentMethod,
+              recipientName: recipientName || null,
+              giftMessage: giftMessage || null,
               appointmentId: appointmentRecordId,
             },
           },
@@ -393,15 +591,25 @@ export async function POST(request: NextRequest) {
         },
       })
 
-      const orgSettings = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>
       const financeSettings = (typeof orgSettings.finance === 'object' && orgSettings.finance !== null ? orgSettings.finance : {}) as Record<string, unknown>
-      const bankAccount = providerAccount?.bankAccount || (financeSettings.bankAccount as string | undefined) || null
-      const bankCode = providerAccount?.bankCode || (financeSettings.bankCode as string | undefined) || null
-      const accountName = (financeSettings.accountName as string | undefined) || org.name.toUpperCase()
+      const vietqrSettings = (typeof orgSettings.vietqr === 'object' && orgSettings.vietqr !== null ? orgSettings.vietqr : {}) as Record<string, unknown>
+      const bankAccount = providerAccount?.bankAccount
+        || (financeSettings.bankAccount as string | undefined)
+        || (vietqrSettings.accountNumber as string | undefined)
+        || null
+      const bankCode = providerAccount?.bankCode
+        || (financeSettings.bankCode as string | undefined)
+        || (vietqrSettings.bankCode as string | undefined)
+        || null
+      const accountName = (financeSettings.accountName as string | undefined)
+        || (vietqrSettings.accountHolder as string | undefined)
+        || org.name.toUpperCase()
 
       const effectivePaymentCode = invoice.paymentCode || paymentCode
       const effectiveAmount = Number(invoice.amount)
-      const bankInfo = (bankAccount && bankCode) ? { bankAccount, bankCode, accountName } : null
+      const bankInfo = (bankAccount && bankCode && paymentMethod === 'VIETQR')
+        ? { bankAccount, bankCode, accountName }
+        : null
 
       return {
         invoice,
@@ -412,6 +620,10 @@ export async function POST(request: NextRequest) {
         bankInfo,
         effectivePaymentCode,
         effectiveAmount,
+        subtotalAmount,
+        discountAmount,
+        taxAmount,
+        appliedDiscountCode,
       }
     })
 
@@ -424,9 +636,13 @@ export async function POST(request: NextRequest) {
       bankInfo,
       effectivePaymentCode,
       effectiveAmount,
+      subtotalAmount,
+      discountAmount,
+      taxAmount,
+      appliedDiscountCode,
     } = result
 
-    const qrUrl = (bankInfo && bankInfo.bankCode && bankInfo.bankAccount) ? generateVietQRUrl({
+    const qrUrl = (bankInfo && bankInfo.bankCode && bankInfo.bankAccount && effectiveAmount > 0) ? generateVietQRUrl({
       bankCode: bankInfo.bankCode,
       bankAccount: bankInfo.bankAccount,
       accountName: bankInfo.accountName,
@@ -435,13 +651,64 @@ export async function POST(request: NextRequest) {
       template: 'compact2',
     }) : null
 
+    let stripeCheckoutUrl: string | null = null
+    let stripeSessionId: string | null = null
+    if (paymentMethod === 'STRIPE' && effectiveAmount > 0 && invoice.status === 'PENDING') {
+      const origin = request.headers.get('origin') || new URL(request.url).origin
+      try {
+        const stripeCheckout = await createPublicStripeCheckoutSession({
+          organizationId: org.id,
+          studioName: org.name,
+          orgSettings: (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>,
+          checkoutType: 'PUBLIC_OFFERING_CHECKOUT',
+          invoiceId: invoice.id,
+          paymentCode: effectivePaymentCode,
+          amount: effectiveAmount,
+          currency: invoice.currency,
+          itemName: offering.name,
+          itemDescription: appointmentDate && appointmentTime
+            ? `${offering.name} (${appointmentDate} ${appointmentTime})`
+            : `${offering.name} x${parsedQuantity}`,
+          customerEmail: normalizedEmail,
+          offeringId: offering.id,
+          appointmentId: appointmentRecordId,
+          successUrl: `${origin}/?stripe_status=success&stripe_session_id={CHECKOUT_SESSION_ID}`,
+          cancelUrl: `${origin}/?stripe_status=cancelled`,
+        })
+        stripeCheckoutUrl = stripeCheckout.url
+        stripeSessionId = stripeCheckout.sessionId
+      } catch (stripeErr) {
+        // Clean up newly created unpaid appointment/invoice so failed Stripe init never leaves orphan records
+        await withTenantContext(org.id, async (tx) => {
+          if (appointmentRecordId) {
+            await tx.appointment.updateMany({
+              where: { organizationId: org.id, id: appointmentRecordId, status: 'REQUESTED' },
+              data: { status: 'CANCELLED', deletedAt: new Date() },
+            })
+          }
+          await tx.invoice.updateMany({
+            where: { organizationId: org.id, id: invoice.id, status: 'PENDING' },
+            data: { status: 'CANCELLED' },
+          })
+        }).catch(() => {})
+        throw stripeErr
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: {
         invoiceId: invoice.id,
         paymentCode: effectivePaymentCode,
+        subtotalAmount,
+        discountAmount,
+        discountCode: appliedDiscountCode,
+        taxAmount,
         totalAmount: effectiveAmount,
         currency: invoice.currency,
+        paymentMethod,
+        stripeCheckoutUrl,
+        stripeSessionId,
         customerId: customer.id,
         offeringName: offering.name,
         offeringType: offering.type,
@@ -458,8 +725,10 @@ export async function POST(request: NextRequest) {
           claimToken: claimToken ?? null,
           claimExpiresAt: claimExpiresAt ? claimExpiresAt.toISOString() : null,
           message: isIdentityVerified
-            ? 'Tài khoản hội viên đã được xác thực.'
-            : 'Đơn hàng được ghi nhận dưới dạng Khách vãng lai (Guest). Vui lòng xác nhận qua đường dẫn bảo mật để liên kết vào tài khoản hội viên.',
+            ? (isVi ? 'Tài khoản hội viên đã được xác thực.' : 'Member account verified.')
+            : (isVi
+                ? 'Đơn hàng được ghi nhận dưới dạng Khách vãng lai (Guest). Vui lòng xác nhận qua đường dẫn bảo mật để liên kết vào tài khoản hội viên.'
+                : 'Order recorded as Guest. Use the verification link to link it to your member account.'),
         },
         vietqr: bankInfo ? {
           qrUrl,
@@ -472,12 +741,34 @@ export async function POST(request: NextRequest) {
       },
     })
   } catch (error: unknown) {
-    if (error instanceof Error && error.message.startsWith('IDEMPOTENCY_CONFLICT:')) {
-      return NextResponse.json({ error: error.message.replace('IDEMPOTENCY_CONFLICT: ', '') }, { status: 409 })
+    if (error instanceof Error) {
+      if (error.message.startsWith('IDEMPOTENCY_CONFLICT:')) {
+        return NextResponse.json({ error: error.message.replace('IDEMPOTENCY_CONFLICT: ', '') }, { status: 409 })
+      }
+      if (error.message.startsWith('APPOINTMENT_CONFLICT:')) {
+        return NextResponse.json({ error: error.message.replace('APPOINTMENT_CONFLICT: ', '') }, { status: 409 })
+      }
+      if (error.message.startsWith('STOCK_UNAVAILABLE:')) {
+        return NextResponse.json({ error: error.message.replace('STOCK_UNAVAILABLE: ', '') }, { status: 409 })
+      }
+      if (error.message.startsWith('DISCOUNT_INVALID:')) {
+        return NextResponse.json({ error: error.message.replace('DISCOUNT_INVALID: ', '') }, { status: 400 })
+      }
+      if (error.message.startsWith('INVALID_DATETIME:')) {
+        return NextResponse.json({ error: error.message.replace('INVALID_DATETIME: ', '') }, { status: 400 })
+      }
+      if (error.message.startsWith('STRIPE_NOT_CONFIGURED:') || error.message.startsWith('STRIPE_INVALID_AMOUNT:') || error.message.startsWith('STRIPE_SESSION_URL_MISSING:')) {
+        const [, ...msg] = error.message.split(':')
+        return NextResponse.json({ error: msg.join(':').trim() }, { status: 400 })
+      }
     }
     console.error('[Public Offering Checkout Error]:', error)
     return NextResponse.json(
-      { error: 'Có lỗi xảy ra khi xử lý đặt mua dịch vụ. Vui lòng thử lại sau.' },
+      {
+        error: isVi
+          ? 'Có lỗi xảy ra khi xử lý đặt mua dịch vụ. Vui lòng thử lại sau.'
+          : 'An error occurred while processing your booking. Please try again.',
+      },
       { status: 500 },
     )
   }

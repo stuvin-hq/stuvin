@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { auth, checkPermission } from '@stuvin/auth'
 import { CustomerRelationshipService, CustomerTimelineService } from '@stuvin/customer'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 
 export async function POST(
   request: NextRequest,
@@ -32,9 +32,11 @@ export async function POST(
 
     let resolvedProfileId = targetId
     // Check if targetId is in customerProfile
-    const profile = await prisma.customerProfile.findFirst({
-      where: { id: targetId, organizationId: webCtx.organizationId, deletedAt: null },
-    })
+    const profile = await withTenantContext(webCtx.organizationId, (tx) =>
+      tx.customerProfile.findFirst({
+        where: { id: targetId, organizationId: webCtx.organizationId, deletedAt: null },
+      }),
+    )
     if (profile) {
       resolvedProfileId = profile.id
     }
@@ -78,7 +80,13 @@ export async function POST(
 
     return NextResponse.json(relationship, { status: 201 })
   } catch (error: unknown) {
-    const err = error as { message?: string; status?: number }
+    const err = error as { code?: string; message?: string; status?: number }
+    if (err.code === 'P2002') {
+      return NextResponse.json(
+        { error: 'Mối quan hệ này đã tồn tại giữa hai hồ sơ' },
+        { status: 409 },
+      )
+    }
     return NextResponse.json(
       { error: err.message || 'Không thể liên kết học viên' },
       { status: err.status || 500 }

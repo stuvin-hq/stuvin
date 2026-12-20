@@ -11,7 +11,6 @@
  * - Monthly stats: sessions count
  */
 
-import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@stuvin/auth'
 import { prisma, withTenantContext } from '@stuvin/db'
@@ -19,7 +18,7 @@ import { getTenantContext } from '@/lib/tenant'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_req: NextRequest): Promise<Response> {
+export async function GET(): Promise<Response> {
   try {
     const headersList = await headers()
     const session = await auth.api.getSession({ headers: headersList })
@@ -132,7 +131,7 @@ export async function GET(_req: NextRequest): Promise<Response> {
               status: true,
               classScheduleId: true,
               enrollments: {
-                where: { status: 'ACTIVE' },
+                where: { status: { in: ['ACTIVE', 'BOOKED', 'ATTENDED'] }, deletedAt: null },
                 select: { id: true },
               },
             },
@@ -150,7 +149,7 @@ export async function GET(_req: NextRequest): Promise<Response> {
               status: true,
               classScheduleId: true,
               enrollments: {
-                where: { status: 'ACTIVE' },
+                where: { status: { in: ['ACTIVE', 'BOOKED', 'ATTENDED'] }, deletedAt: null },
                 select: { id: true },
               },
             },

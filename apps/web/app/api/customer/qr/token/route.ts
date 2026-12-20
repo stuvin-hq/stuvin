@@ -7,6 +7,7 @@ import { PortalAccessService, PortalAccessDeniedError, PortalDomainError, lockCu
 import { signMemberCheckInQrToken } from '@stuvin/crypto'
 import type { MemberQrTokenView } from '@stuvin/api-client'
 import { hasSameRequestOrigin } from '@/lib/request-origin'
+import { resolveQrSigningSecret } from '@/lib/qr-signing-secret'
 
 export const dynamic = 'force-dynamic'
 const NO_CACHE_HEADERS = { 'Cache-Control': 'no-store, private', Pragma: 'no-cache', Vary: 'Cookie' }
@@ -34,8 +35,8 @@ async function issue(request: NextRequest): Promise<Response> {
       fail('Tài khoản hoặc phiên đăng nhập đã thay đổi.', 'QR_SCOPE_CHANGED', 409)
     if (request.method === 'POST' && request.headers.get('origin') !== 'stuvin://' && !hasSameRequestOrigin(request))
       fail('Nguồn yêu cầu không hợp lệ.', 'QR_ORIGIN_REQUIRED', 403)
-    const secret = process.env.QR_SIGNING_SECRET
-    if (!secret || Buffer.byteLength(secret.trim(), 'utf8') < 32)
+    const secret = resolveQrSigningSecret()
+    if (!secret)
       fail('Dịch vụ tạo mã QR chưa được cấu hình khóa bảo mật.', 'QR_SIGNING_SECRET_UNAVAILABLE', 503)
 
     const result = await withTenantContext(organizationId, async tx => {

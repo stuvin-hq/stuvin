@@ -26,6 +26,7 @@ import styles from "./mobile-nav.module.css";
 interface MobileNavProps {
   orgName?: string | undefined;
   orgSlug?: string | undefined;
+  orgLogo?: string | null | undefined;
   permissions?: string[] | undefined;
   featureFlags?: Record<string, boolean> | undefined;
   entitlements?: Record<string, boolean> | string[] | undefined;
@@ -37,6 +38,7 @@ interface MobileNavProps {
 
 export function MobileTopBar({
   orgName,
+  orgLogo,
   permissions = [],
   featureFlags = {},
   entitlements,
@@ -53,7 +55,16 @@ export function MobileTopBar({
   const locale = useLocale();
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [orgLogo]);
+
+  const trimmedOrgName = orgName?.trim() || "";
+  const hasStudioLogo = Boolean(orgLogo && !logoError);
+  const studioInitial = trimmedOrgName ? trimmedOrgName.charAt(0).toUpperCase() : "S";
   const [expandedAccordionId, setExpandedAccordionId] = useState<string | null>(
     null,
   );
@@ -145,15 +156,26 @@ export function MobileTopBar({
           </button>
 
           <Link href="/dashboard" className="flex items-center gap-1.5 min-w-0">
-            <div className="flex h-6 w-6 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-primary)] p-1 text-white shadow-xs">
-              <img
-                src="/logo-icon.png"
-                alt="STUVIN"
-                className="h-full w-full object-contain"
-              />
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-primary)] text-white font-manrope text-xs font-extrabold shadow-xs overflow-hidden">
+              {hasStudioLogo ? (
+                <img
+                  src={orgLogo!}
+                  alt={trimmedOrgName || "Studio"}
+                  onError={() => setLogoError(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : trimmedOrgName ? (
+                <span>{studioInitial}</span>
+              ) : (
+                <img
+                  src="/logo-icon.png"
+                  alt="STUVIN"
+                  className="h-full w-full object-contain p-1"
+                />
+              )}
             </div>
-            <span className="font-manrope text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate max-w-[80px] sm:max-w-[140px]">
-              {orgName || "STUVIN"}
+            <span className="font-manrope text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate max-w-[110px] sm:max-w-[160px]">
+              {trimmedOrgName || "STUVIN"}
             </span>
           </Link>
         </div>
@@ -200,7 +222,7 @@ export function MobileTopBar({
             disabled={!mounted}
             onClick={toggleLanguage}
             aria-label={en ? "Language Switcher" : "Đổi ngôn ngữ"}
-            className="flex h-8 items-center gap-1 px-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-muted)] text-[10px] sm:text-[11px] font-bold text-[var(--text-primary)] cursor-pointer"
+            className="no-min-touch flex h-8 items-center gap-1 px-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-muted)] text-[10px] sm:text-[11px] font-bold text-[var(--text-primary)] cursor-pointer"
           >
             <Globe size={12} weight="bold" />
             <span>{locale.toUpperCase()}</span>
@@ -263,16 +285,27 @@ export function MobileTopBar({
           >
             {/* Drawer Header */}
             <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-default)] px-4">
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--brand-primary)] p-1 text-white">
-                  <img
-                    src="/logo-icon.png"
-                    alt="STUVIN"
-                    className="h-full w-full object-contain"
-                  />
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-primary)] text-white font-manrope text-xs font-extrabold overflow-hidden">
+                  {hasStudioLogo ? (
+                    <img
+                      src={orgLogo!}
+                      alt={trimmedOrgName || "Studio"}
+                      onError={() => setLogoError(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : trimmedOrgName ? (
+                    <span>{studioInitial}</span>
+                  ) : (
+                    <img
+                      src="/logo-icon.png"
+                      alt="STUVIN"
+                      className="h-full w-full object-contain p-1"
+                    />
+                  )}
                 </div>
                 <span className="font-manrope text-sm font-bold text-[var(--text-primary)] truncate max-w-[180px]">
-                  {orgName || "STUVIN Studio"}
+                  {trimmedOrgName || "STUVIN Studio"}
                 </span>
               </div>
 
@@ -401,7 +434,21 @@ export function MobileTopBar({
                                 />
                               ) : null}
                               <span className="truncate">
-                                {tNav(child.labelKey)}
+                                {(() => {
+                                  try {
+                                    const res = tNav(child.labelKey);
+                                    if (
+                                      res &&
+                                      res !== child.labelKey &&
+                                      !res.startsWith("navigation.")
+                                    ) {
+                                      return res;
+                                    }
+                                    return child.label || child.labelKey;
+                                  } catch {
+                                    return child.label || child.labelKey;
+                                  }
+                                })()}
                               </span>
                             </Link>
                           );

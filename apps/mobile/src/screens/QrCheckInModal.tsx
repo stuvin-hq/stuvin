@@ -20,6 +20,7 @@ import { authService } from '../services/auth'
 import { tenantService } from '../services/tenant'
 import { QrCodeView } from '../components/QrCodeView'
 import { StuvinIcon } from '../components/StuvinIcon'
+import { useLanguage } from '../i18n'
 
 export interface QrCheckInModalProps {
   onClose: () => void
@@ -37,6 +38,7 @@ export function QrCheckInModal({ onClose }: QrCheckInModalProps) {
 function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: string | null }) {
   const { width } = useWindowDimensions()
   const isDarkMode = useColorScheme() === 'dark'
+  const { l } = useLanguage()
   const activeTenant = tenantService.getActiveTenant()
 
   const [loading, setLoading] = useState<boolean>(true)
@@ -59,7 +61,7 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
       if (owns()) {
         data.current = value; setQrData(value)
         setSecondsRemaining(value ? qrCheckInService.getRemainingSeconds(value.expiresAt) : 0)
-        if (!value) setError('Chưa lấy được mã hiện hành. Vui lòng thử lại hoặc liên hệ studio.')
+        if (!value) setError(l('Chưa lấy được mã hiện hành. Vui lòng thử lại hoặc liên hệ studio.', 'Could not fetch a live check-in code. Please try again or contact the studio.'))
       }
     } finally {
       if (owns()) { flight.current = false; setLoading(false) }
@@ -75,7 +77,7 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
     const networkChanged = (state: Network.NetworkState) => {
       networkVersion++
       connected.current = state.isConnected === true && state.isInternetReachable !== false
-      if (!connected.current) pause.current('Mã đang ẩn. Kết nối mạng để lấy mã mới.')
+      if (!connected.current) pause.current(l('Mã đang ẩn. Kết nối mạng để lấy mã mới.', 'Code hidden. Reconnect to the internet to fetch a new code.'))
       else if (foreground.current && !data.current) void run.current()
     }
     probe.current = () => {
@@ -83,22 +85,22 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
       void Network.getNetworkStateAsync().then(state => {
         if (live.current && version === networkVersion) networkChanged(state)
       }).catch(() => {
-        if (live.current && version === networkVersion) { connected.current = false; pause.current('Chưa kiểm tra được kết nối. Vui lòng thử lại.') }
+        if (live.current && version === networkVersion) { connected.current = false; pause.current(l('Chưa kiểm tra được kết nối. Vui lòng thử lại.', 'Could not check connection. Please try again.')) }
       })
     }
     const network = Network.addNetworkStateListener(networkChanged)
     const app = AppState.addEventListener('change', state => {
       foreground.current = state === 'active'
-      if (!foreground.current) pause.current('Mã đang ẩn. Mở lại ứng dụng để lấy mã mới.')
+      if (!foreground.current) pause.current(l('Mã đang ẩn. Mở lại ứng dụng để lấy mã mới.', 'Code hidden. Return to the app to fetch a new code.'))
       else { connected.current = false; probe.current() }
     })
-    const blur = AppState.addEventListener('blur', () => { foreground.current = false; pause.current('Mã đang ẩn. Mở lại ứng dụng để lấy mã mới.') })
+    const blur = AppState.addEventListener('blur', () => { foreground.current = false; pause.current(l('Mã đang ẩn. Mở lại ứng dụng để lấy mã mới.', 'Code hidden. Return to the app to fetch a new code.')) })
     const focus = AppState.addEventListener('focus', () => {
       foreground.current = AppState.currentState === 'active'
       if (foreground.current) { connected.current = false; probe.current() }
     })
     const signal = authService.getAbortSignal()
-    const changedScope = () => pause.current('Tài khoản, phiên đăng nhập hoặc studio đã thay đổi. Vui lòng mở lại mã check-in.')
+    const changedScope = () => pause.current(l('Tài khoản, phiên đăng nhập hoặc studio đã thay đổi. Vui lòng mở lại mã check-in.', 'Account, session, or studio changed. Please reopen check-in pass.'))
     signal.addEventListener('abort', changedScope, { once: true })
     const interval = setInterval(() => {
       if (!data.current || !foreground.current || !connected.current) return
@@ -107,7 +109,7 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
       if (remaining <= 5) void run.current()
     }, 1000)
     if (scope) probe.current()
-    else pause.current('Vui lòng đăng nhập và chọn studio có quyền truy cập để lấy mã check-in.')
+    else pause.current(l('Vui lòng đăng nhập và chọn studio có quyền truy cập để lấy mã check-in.', 'Please sign in and select an accessible studio to get a check-in code.'))
     return () => {
       live.current = false; networkVersion++; sequence.current++; data.current = null; flight.current = false
       qrCheckInService.clear(); clearInterval(interval)
@@ -116,7 +118,7 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
   }, [scope])
   const refresh = () => {
     if (flight.current || !scope || currentMemberQrScope() !== scope) return
-    pause.current('Đang kiểm tra kết nối…'); probe.current()
+    pause.current(l('Đang kiểm tra kết nối…', 'Checking connection…')); probe.current()
   }
 
   return (
@@ -141,13 +143,13 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
         <View style={styles.header}>
           <View style={{ flex: 1, paddingRight: 8 }}>
             <Text style={[styles.headerTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-              Thẻ Check-in Hội Viên
+              {l('Thẻ Check-in Hội Viên', 'Member Check-In Pass')}
             </Text>
             <Text style={[styles.headerSub, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-              {qrData?.organizationName ?? activeTenant?.name ?? 'Chưa chọn studio'}
+              {qrData?.organizationName ?? activeTenant?.name ?? l('Chưa chọn studio', 'No studio selected')}
             </Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Đóng mã check-in" onPress={onClose} style={styles.closeBtn}>
+          <Pressable accessibilityRole="button" accessibilityLabel={l('Đóng mã check-in', 'Close check-in code')} onPress={onClose} style={styles.closeBtn}>
             <Text style={styles.closeText}>✕</Text>
           </Pressable>
         </View>
@@ -161,15 +163,15 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
               <QrCodeView value={qrData.token} size={220} maxSize={Math.min(width - 26, 378)} isDarkMode={isDarkMode} />
               <View style={styles.countdownBadge}>
                 <Text style={styles.countdownText}>
-                  Tự động đổi mã sau: <Text style={styles.countdownBold}>{secondsRemaining}s</Text>
+                  {l('Tự động đổi mã sau:', 'Auto-refreshes in:')} <Text style={styles.countdownBold}>{secondsRemaining}s</Text>
                 </Text>
               </View>
             </View>
           ) : (
             <View style={styles.errorBox}>
-              <Text accessibilityRole="alert" style={styles.errorText}>{error ?? 'Không thể tạo mã điểm danh'}</Text>
+              <Text accessibilityRole="alert" style={styles.errorText}>{error ?? l('Không thể tạo mã điểm danh', 'Unable to generate check-in code')}</Text>
               <Pressable accessibilityRole="button" disabled={!scope || loading} onPress={refresh} style={styles.retryBtn}>
-                <Text style={styles.retryText}>Thử lại</Text>
+                <Text style={styles.retryText}>{l('Thử lại', 'Retry')}</Text>
               </Pressable>
             </View>
           )}
@@ -186,17 +188,19 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
           ]}
         >
           <Text style={[styles.memberName, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-            {qrData?.customerName ?? 'Chưa có thông tin học viên'}
+            {qrData?.customerName ?? l('Chưa có thông tin học viên', 'Member info unavailable')}
           </Text>
           <Text style={[styles.memberSecurity, { color: '#4f46e5' }]}>
-            {qrData ? 'Mã chỉ có hiệu lực trong thời gian hiển thị.' : 'Chỉ hiển thị thông tin sau khi studio cấp mã hiện hành.'}
+            {qrData
+              ? l('Mã chỉ có hiệu lực trong thời gian hiển thị.', 'Code is valid only while displayed.')
+              : l('Chỉ hiển thị thông tin sau khi studio cấp mã hiện hành.', 'Details appear once the studio issues an active code.')}
           </Text>
         </View>
 
         {/* Action Button */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Làm mới mã QR"
+          accessibilityLabel={l('Làm mới mã QR', 'Refresh QR code')}
           accessibilityState={{ disabled: loading || !scope }}
           disabled={loading || !scope}
           onPress={refresh}
@@ -210,7 +214,7 @@ function MemberQrSession({ scope, onClose }: QrCheckInModalProps & { scope: stri
           ) : (
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <StuvinIcon name="ArrowsClockwise" size={16} color="#ffffff" />
-              <Text style={styles.refreshBtnText}>Làm mới mã QR</Text>
+              <Text style={styles.refreshBtnText}>{l('Làm mới mã QR', 'Refresh QR Code')}</Text>
             </View>
           )}
         </Pressable>

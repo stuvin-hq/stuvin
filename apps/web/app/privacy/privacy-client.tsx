@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import {
@@ -21,7 +21,7 @@ export function PrivacyClient() {
   const isVi = locale === 'vi'
   const [activeSection, setActiveSection] = useState('section-1')
 
-  const sections = [
+  const sections = useMemo(() => [
     { id: 'section-1', num: '01', title: isVi ? 'Cam kết Bảo mật Thông tin' : 'Our Privacy Commitment' },
     { id: 'section-2', num: '02', title: isVi ? 'Dữ liệu Thu thập & Nguồn gốc' : 'Information We Collect' },
     { id: 'section-3', num: '03', title: isVi ? 'Mục đích Xử lý Dữ liệu' : 'Purposes of Data Processing' },
@@ -32,7 +32,7 @@ export function PrivacyClient() {
     { id: 'section-8', num: '08', title: isVi ? 'Quyền của Chủ thể Dữ liệu' : 'Your Data Protection Rights' },
     { id: 'section-9', num: '09', title: isVi ? 'Cập nhật Chính sách' : 'Policy Updates & Notifications' },
     { id: 'section-10', num: '10', title: isVi ? 'Cán bộ Bảo vệ Dữ liệu (DPO)' : 'Data Protection Officer (DPO)' },
-  ]
+  ], [isVi])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -683,10 +683,10 @@ export function PrivacyClient() {
                         <strong>Email DPO:</strong> <a href="mailto:privacy@stuvin.com" style={{ color: '#0D9488', textDecoration: 'none', fontWeight: 600 }}>privacy@stuvin.com</a>
                       </div>
                       <div>
-                        <strong>Email An ninh mạng:</strong> <a href="mailto:security@stuvin.com" style={{ color: '#0D9488', textDecoration: 'none', fontWeight: 600 }}>security@stuvin.com</a>
+                        <strong>{isVi ? 'Email An ninh mạng:' : 'Security Email:'}</strong> <a href="mailto:security@stuvin.com" style={{ color: '#0D9488', textDecoration: 'none', fontWeight: 600 }}>security@stuvin.com</a>
                       </div>
                       <div>
-                        <strong>Hotline hỗ trợ:</strong> 1900 888 626 (8:30 - 18:00, Thứ 2 - Thứ 7)
+                        <strong>{isVi ? 'Hotline hỗ trợ:' : 'Support Hotline:'}</strong> {isVi ? '1900 888 626 (8:30 - 18:00, Thứ 2 - Thứ 7)' : '1900 888 626 (8:30 AM - 6:00 PM ICT, Mon - Sat)'}
                       </div>
                       <div>
                         <strong>{isVi ? 'Trụ sở chính:' : 'Corporate Office:'}</strong> {isVi ? 'Tầng 6, STUVIN Tech Tower, Ba Đình, Hà Nội, Việt Nam' : '6th Floor, STUVIN Tech Tower, Ba Dinh District, Hanoi, Vietnam'}

@@ -1,5 +1,6 @@
 import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
+import { getLocale } from 'next-intl/server'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
 import { auth, getUserPermissions, ForbiddenError } from '@stuvin/auth'
@@ -33,10 +34,17 @@ export async function GET(req: NextRequest): Promise<Response> {
       ...(typesParam ? { types: typesParam } : {}),
     })
 
+    let locale = 'vi'
+    try {
+      locale = await getLocale()
+    } catch {
+      locale = 'vi'
+    }
     const service = createSearchService()
     const results = await service.search(webCtx.organizationId, validated.q, {
       limit: validated.limit,
       types: validated.types,
+      locale: locale === 'en' ? 'en' : 'vi',
     })
 
     return Response.json({ data: results }, { status: 200 })

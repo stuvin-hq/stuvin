@@ -68,27 +68,30 @@ export async function GET(_req: NextRequest): Promise<Response> {
       permsByRole.set(rp.role, existing)
     }
 
-    // Count members per role
-    const memberCounts = await prisma.membership.groupBy({
-      by: ['role'],
-      where: {
-        organizationId,
-        deletedAt: null,
-        role: { in: staffRoleValues as ('ADMIN' | 'OPERATOR' | 'FRONT_DESK' | 'INSTRUCTOR')[] },
-      },
-      _count: { id: true },
+    // Count members per role & load org settings within tenant RLS context
+    const { memberCounts, org } = await withTenantContext(organizationId, async (tx) => {
+      const [counts, organization] = await Promise.all([
+        tx.membership.groupBy({
+          by: ['role'],
+          where: {
+            organizationId,
+            deletedAt: null,
+            role: { in: staffRoleValues as ('ADMIN' | 'OPERATOR' | 'FRONT_DESK' | 'INSTRUCTOR')[] },
+          },
+          _count: { id: true },
+        }),
+        tx.organization.findUnique({
+          where: { id: organizationId },
+          select: { settings: true },
+        }),
+      ])
+      return { memberCounts: counts, org: organization }
     })
 
     const countMap = new Map<string, number>()
     for (const row of memberCounts) {
       countMap.set(row.role, row._count.id)
     }
-
-    // Load organization settings for roleOverrides and customRoles
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { settings: true },
-    })
 
     const settings = (org?.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, any>
     const roleOverrides: Record<string, string[]> =
@@ -138,6 +141,7 @@ export async function GET(_req: NextRequest): Promise<Response> {
         slug: getRoleSlug(roleKey),
         label: display.label,
         description: display.description,
+        descriptionEn: display.descriptionEn,
         color: display.color,
         isDefault: display.isDefault,
         requiresMFA: display.requiresMFA,
@@ -226,10 +230,12 @@ export async function POST(req: NextRequest): Promise<Response> {
       )
     }
 
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { settings: true },
-    })
+    const org = await withTenantContext(organizationId, (tx) =>
+      tx.organization.findUnique({
+        where: { id: organizationId },
+        select: { settings: true },
+      }),
+    )
 
     const settings = (org?.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, any>
     const existingCustomRoles: any[] = Array.isArray(settings.customRoles) ? settings.customRoles : []
@@ -341,10 +347,12 @@ export async function PATCH(req: NextRequest): Promise<Response> {
       )
     }
 
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { settings: true },
-    })
+    const org = await withTenantContext(organizationId, (tx) =>
+      tx.organization.findUnique({
+        where: { id: organizationId },
+        select: { settings: true },
+      }),
+    )
 
     const settings = (org?.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, any>
 
@@ -499,10 +507,12 @@ export async function DELETE(req: NextRequest): Promise<Response> {
       )
     }
 
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { settings: true },
-    })
+    const org = await withTenantContext(organizationId, (tx) =>
+      tx.organization.findUnique({
+        where: { id: organizationId },
+        select: { settings: true },
+      }),
+    )
 
     const settings = (org?.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, any>
     const customRoles: any[] = Array.isArray(settings.customRoles) ? settings.customRoles : []

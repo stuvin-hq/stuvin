@@ -37,6 +37,9 @@ import { compressLogoImage } from '@/lib/image-compress'
 import { AiAgentSettingsSection } from './components/ai-agent-settings-section'
 import { LocationsSettingsSection } from './components/locations-settings-section'
 import { StripeMerchantSettingsSection } from './components/stripe-merchant-settings-section'
+import { DeveloperPlatformSettingsSection } from './components/developer-platform-settings-section'
+import { AttendanceMediaSettingsSection } from './components/attendance-media-settings-section'
+import { EinvoiceDunningSettingsSection } from './components/einvoice-dunning-settings-section'
 
 type SettingsTabType =
   | 'account'
@@ -55,6 +58,8 @@ type SettingsTabType =
   | 'messaging'
   | 'developer'
   | 'ai-agent'
+  | 'attendance'
+  | 'media'
 
 interface TeamInvitationItem {
   id: string
@@ -87,42 +92,44 @@ const SETTINGS_CATEGORIES_GRID: SettingCategoryItem[] = [
     id: 'host-account',
     title: 'Host account',
     titleVi: 'Tài khoản Host',
-    description: 'Edit your email address, profile picture, time zone of your studio',
-    descriptionVi: 'Chỉnh sửa email, ảnh đại diện, múi giờ và thông tin studio của bạn',
+    description: 'Edit your business info, domain, time zone, security and payment methods',
+    descriptionVi: 'Chỉnh sửa thông tin studio, tên miền riêng, múi giờ, bảo mật và phương thức thanh toán',
     icon: User,
     links: [
       { id: 'info', label: 'Info', labelVi: 'Thông tin chung', section: 'info' },
       { id: 'general', label: 'General setup', labelVi: 'Thiết lập tổng quan', section: 'general' },
-      { id: 'membership-settings', label: 'Membership settings', labelVi: 'Cấu hình gói hội viên', href: '/memberships' },
       { id: 'wording', label: 'Wording customizations', labelVi: 'Tùy chỉnh thuật ngữ', section: 'wording' },
-      { id: 'security', label: 'Security', labelVi: 'Bảo mật', section: 'team' },
-      { id: 'custom-payment-methods', label: 'Custom payment methods', labelVi: 'Phương thức thanh toán tùy chỉnh', section: 'payments' },
+      { id: 'custom-domain', label: 'Custom Domain', labelVi: 'Tên miền riêng (Custom Domain)', href: '/settings/custom-domain' },
+      { id: 'security', label: 'Security & 2FA', labelVi: 'Bảo mật & 2FA', href: '/account?tab=security' },
+      { id: 'custom-payment-methods', label: 'Custom payment methods', labelVi: 'Phương thức thanh toán tùy chỉnh', href: '/settings?tab=payments&sub=custom-methods' },
     ],
   },
   {
     id: 'studio',
     title: 'Studio',
     titleVi: 'Studio & Chi nhánh',
-    description: 'Manage instructors, set up pay rates, manage locations.',
-    descriptionVi: 'Quản lý giáo viên hướng dẫn, cấu hình lương, cơ sở & phòng tập.',
+    description: 'Manage instructors, pay rates, locations, rooms, spots and check-in kiosk.',
+    descriptionVi: 'Quản lý giáo viên hướng dẫn, cấu hình lương, cơ sở, phòng tập, sơ đồ chỗ và Kiosk check-in.',
     icon: Buildings,
     links: [
       { id: 'instructors', label: 'Instructors', labelVi: 'Giáo viên', href: '/teachers' },
       { id: 'pay-rates', label: 'Pay rates', labelVi: 'Bảng lương & thù lao', href: '/payroll/pay-rates' },
-      { id: 'locations-tax', label: 'Locations, Rooms & Tax settings', labelVi: 'Cơ sở, Phòng tập & Cấu hình thuế', section: 'locations' },
-      { id: 'spot-scheduling', label: 'Spot scheduling', labelVi: 'Đặt vị trí tập (Spot)', section: 'locations' },
+      { id: 'locations-rooms', label: 'Locations & Rooms', labelVi: 'Cơ sở & Phòng tập', section: 'locations' },
+      { id: 'spot-scheduling', label: 'Spot scheduling', labelVi: 'Đặt vị trí tập (Spot)', href: '/settings?tab=locations&sub=spots' },
+      { id: 'attendance-kiosk', label: 'Attendance & Self Check-in Kiosk', labelVi: 'Điểm danh & Kiosk tự check-in', section: 'attendance' },
     ],
   },
   {
     id: 'staff-management',
     title: 'Staff management',
     titleVi: 'Quản lý Nhân sự',
-    description: 'Manage staff accounts, roles, permissions, hourly rates and staff tasks.',
-    descriptionVi: 'Quản lý tài khoản nhân viên, vai trò, phân quyền, chấm công và nhiệm vụ.',
+    description: 'Manage staff accounts, roles, invitations, hourly rates and staff tasks.',
+    descriptionVi: 'Quản lý tài khoản nhân viên, vai trò, lời mời, chấm công và nhiệm vụ.',
     icon: Users,
     links: [
       { id: 'staff-accounts', label: 'Staff accounts', labelVi: 'Tài khoản nhân viên', href: '/team/staff-accounts' },
-      { id: 'roles', label: 'Roles', labelVi: 'Vai trò & Phân quyền', href: '/team/roles' },
+      { id: 'roles', label: 'Roles & Permissions', labelVi: 'Vai trò & Phân quyền', href: '/team/roles' },
+      { id: 'team-invitations', label: 'Team invitations', labelVi: 'Lời mời tham gia đội ngũ', section: 'team' },
       { id: 'hourly-rates', label: 'Hourly rates', labelVi: 'Mức lương theo giờ', href: '/payroll/hourly-rates' },
       { id: 'manage-staff-hours', label: 'Manage staff hours', labelVi: 'Quản lý giờ làm việc', href: '/payroll/hours' },
       { id: 'staff-tasks', label: 'Staff tasks', labelVi: 'Nhiệm vụ nhân viên', href: '/tasks' },
@@ -132,15 +139,16 @@ const SETTINGS_CATEGORIES_GRID: SettingCategoryItem[] = [
     id: 'customers',
     title: 'Customers',
     titleVi: 'Khách hàng & Hội viên',
-    description: 'Manage cancellations, memberships, custom info fields.',
-    descriptionVi: 'Quản lý chính sách hủy lịch, bảo lưu, trường thông tin tùy chỉnh.',
+    description: 'Manage policies, custom info fields, lead pipelines, tags and digital waivers.',
+    descriptionVi: 'Quản lý chính sách bảo lưu/hủy lịch, trường tùy chỉnh, phễu leads, nhãn và điều khoản.',
     icon: IdentificationCard,
     links: [
       { id: 'custom-info-fields', label: 'Custom info fields', labelVi: 'Trường thông tin tùy chỉnh', href: '/customers/fields' },
-      { id: 'freeze-policy', label: 'Freeze policy', labelVi: 'Chính sách đóng băng / bảo lưu', section: 'policies' },
-      { id: 'cancellation-policy', label: 'Cancellation policy', labelVi: 'Chính sách hủy lịch', section: 'policies' },
+      { id: 'freeze-cancel-policy', label: 'Freeze & Cancellation policies', labelVi: 'Chính sách bảo lưu & hủy lịch', section: 'policies' },
       { id: 'customer-referrals', label: 'Customer referrals', labelVi: 'Giới thiệu khách hàng', href: '/customer-referrals' },
       { id: 'tags', label: 'Tags', labelVi: 'Nhãn phân loại (Tags)', href: '/customers/tags' },
+      { id: 'belt-tracking', label: 'Belt & Level Tracking', labelVi: 'Đai đẳng & Cấp độ học viên', href: '/customers/belts' },
+      { id: 'lead-pipelines', label: 'Lead Pipelines & Stages', labelVi: 'Phễu bán hàng & Giai đoạn Lead', href: '/settings/lead-pipelines' },
       { id: 'agreements-waivers', label: 'Agreements, Waivers & Privacy policy', labelVi: 'Điều khoản miễn trừ & Quyền riêng tư', section: 'waivers' },
     ],
   },
@@ -148,56 +156,60 @@ const SETTINGS_CATEGORIES_GRID: SettingCategoryItem[] = [
     id: 'administrative',
     title: 'Administrative',
     titleVi: 'Hành chính & Kế toán',
-    description: 'Manage your billing and payouts.',
-    descriptionVi: 'Quản lý thanh toán hóa đơn studio và cổng nhận tiền.',
+    description: 'Manage payment gateways, e-invoices, billing, taxes, tipping and sale documents.',
+    descriptionVi: 'Quản lý cổng nhận tiền, hóa đơn điện tử, gói dịch vụ, thuế, tip và mẫu chứng từ.',
     icon: Bank,
     links: [
       { id: 'get-paid', label: 'Get paid (Stripe / SePay)', labelVi: 'Cổng nhận tiền (Stripe / SePay)', section: 'payments' },
+      { id: 'einvoice-dunning', label: 'VNPT E-Invoice & Dunning', labelVi: 'Hóa đơn điện tử VNPT & Thu hồi công nợ', href: '/settings?tab=payments&sub=einvoice' },
       { id: 'billing', label: 'Billing', labelVi: 'Gói thuê bao phần mềm', href: '/billing' },
-      { id: 'sale-documents', label: 'Sale documents', labelVi: 'Mẫu chứng từ bán hàng', section: 'taxes' },
-      { id: 'tipping', label: 'Tipping', labelVi: 'Cấu hình tiền tip', section: 'taxes' },
+      { id: 'taxes-tipping', label: 'Taxes & Tipping', labelVi: 'Thuế VAT & Tiền tip', section: 'taxes' },
+      { id: 'sale-documents', label: 'Sale documents & Receipt template', labelVi: 'Mẫu chứng từ & Biên lai bán hàng', href: '/settings?tab=taxes&sub=sale-documents' },
     ],
   },
   {
     id: 'offerings',
     title: 'Offerings',
     titleVi: 'Gói dịch vụ & Bảng giá',
-    description: 'Manage the set-up and customizations of your offerings.',
-    descriptionVi: 'Quản lý thiết lập và tùy chỉnh các dịch vụ của bạn.',
+    description: 'Manage classes, appointments, portal branding, website embeds, pricing and media.',
+    descriptionVi: 'Quản lý lớp học, lịch hẹn, giao diện portal, mã nhúng website, quy tắc giá và video.',
     icon: CalendarDots,
     links: [
       { id: 'class-settings', label: 'Class settings', labelVi: 'Cấu hình lớp học', href: '/classes' },
       { id: 'appointment-settings', label: 'Appointment settings', labelVi: 'Cấu hình lịch hẹn dịch vụ', href: '/appointments' },
-      { id: 'branding', label: 'Branding', labelVi: 'Thương hiệu & Giao diện', section: 'info' },
+      { id: 'membership-settings', label: 'Memberships & Packs', labelVi: 'Gói hội viên & Thẻ buổi', href: '/memberships' },
+      { id: 'branding-portal', label: 'Branding & Customer Portal', labelVi: 'Thương hiệu & Cổng học viên', href: '/settings/portal' },
+      { id: 'website-embeds', label: 'Website Embeds & Widgets', labelVi: 'Mã nhúng Lịch & Widget Website', section: 'embeds' },
       { id: 'gift-card-page', label: 'Gift card creation page', labelVi: 'Trang tạo thẻ quà tặng', href: '/memberships?tab=gift-cards' },
-      { id: 'price-rules', label: 'Price rules', labelVi: 'Quy tắc giá động', section: 'offerings' },
-      { id: 'waitlist-settings', label: 'Waitlist settings', labelVi: 'Cấu hình danh sách chờ', section: 'offerings' },
+      { id: 'waitlist-settings', label: 'Booking & Waitlist rules', labelVi: 'Quy tắc đặt lịch & Danh sách chờ', section: 'offerings' },
+      { id: 'price-rules', label: 'Price & Discount rules', labelVi: 'Quy tắc giá động & Ưu đãi', href: '/settings?tab=offerings&sub=price-rules' },
+      { id: 'on-demand-media', label: 'On-Demand Video & Certificates', labelVi: 'Video theo yêu cầu & Chứng chỉ', section: 'media' },
     ],
   },
   {
     id: 'messaging',
     title: 'Messaging',
     titleVi: 'Tin nhắn & Thông báo',
-    description: 'Manage interactions with your customers.',
-    descriptionVi: 'Quản lý tương tác và chăm sóc khách hàng.',
+    description: 'Manage omnichannel gateways, notification triggers, templates and customer inbox.',
+    descriptionVi: 'Quản lý cổng gửi tin đa kênh, kịch bản thông báo tự động, mẫu email và hộp thư.',
     icon: ChatDots,
     links: [
       { id: 'email-templates', label: 'Email templates', labelVi: 'Mẫu email tự động', href: '/marketing/templates' },
       { id: 'sent-messages', label: 'Sent messages', labelVi: 'Lịch sử gửi tin', href: '/inbox/email-journal' },
-      { id: 'phone-number', label: 'Phone number', labelVi: 'Cấu hình số điện thoại / SMS', href: '/settings/messaging' },
+      { id: 'phone-number', label: 'Messaging Gateways (Email / SMS / Zalo)', labelVi: 'Cổng gửi tin (Email / SMS / Zalo)', href: '/settings/messaging' },
+      { id: 'notification-triggers', label: 'Automated notification triggers', labelVi: 'Kịch bản thông báo tự động', section: 'messaging' },
       { id: 'inbox', label: 'Inbox', labelVi: 'Hộp thư đến', href: '/inbox' },
-      { id: 'ai-agent-comm', label: 'AI Support Agent', labelVi: 'Trợ lý AI CSKH (24/7)', section: 'ai-agent' },
     ],
   },
   {
     id: 'ai-automations',
     title: 'AI & Automations',
     titleVi: 'Trí tuệ nhân tạo (AI) & Tự động hóa',
-    description: 'Configure autonomous 24/7 AI Support Agent, custom FAQs, tone and safety handoff.',
-    descriptionVi: 'Cấu hình Trợ lý AI CSKH 24/7, cơ sở tri thức FAQ, phong cách phản hồi và quy tắc chuyển tiếp.',
+    description: 'Configure autonomous 24/7 AI Support Agent, marketing sequences and Spotfiller.',
+    descriptionVi: 'Cấu hình Trợ lý AI CSKH 24/7, chuỗi tự động hóa tiếp thị và lấp chỗ trống thông minh.',
     icon: Robot,
     links: [
-      { id: 'ai-agent', label: 'AI Support Agent', labelVi: 'Trợ lý AI CSKH (24/7)', section: 'ai-agent' },
+      { id: 'ai-agent', label: 'AI Support Agent (24/7)', labelVi: 'Trợ lý AI CSKH (24/7)', href: '/settings/ai-agent' },
       { id: 'marketing-automations', label: 'Marketing Sequences', labelVi: 'Chuỗi tự động hóa tiếp thị', href: '/marketing/automations' },
       { id: 'spotfiller-app', label: 'Spotfiller occupancy rules', labelVi: 'Lấp chỗ trống thông minh', href: '/marketing/spotfiller' },
     ],
@@ -206,14 +218,16 @@ const SETTINGS_CATEGORIES_GRID: SettingCategoryItem[] = [
     id: 'apps-integrations',
     title: 'Apps & integrations',
     titleVi: 'Ứng dụng & Tích hợp',
-    description: 'Install apps and explore our integrations.',
-    descriptionVi: 'Cài đặt ứng dụng và khám phá các tiện ích kết nối mở rộng.',
+    description: 'Install apps, configure API keys, webhooks, Zoom, Google Calendar and CSV import/export.',
+    descriptionVi: 'Cài đặt ứng dụng, khóa API, webhooks, Zoom, Google Calendar và nhập/xuất CSV.',
     icon: CirclesFour,
     links: [
       { id: 'integrations', label: 'Integrations', labelVi: 'Tích hợp bên thứ ba', href: '/apps/integrations' },
-      { id: 'apps', label: 'Apps', labelVi: 'Kho ứng dụng (App Store)', href: '/apps' },
-      { id: 'developer-api', label: 'Developer API', labelVi: 'API dành cho lập trình viên', section: 'developer' },
-      { id: 'csv-imports', label: 'CSV imports', labelVi: 'Nhập / Xuất dữ liệu CSV', href: '/settings/data-export' },
+      { id: 'apps', label: 'Apps Marketplace', labelVi: 'Kho ứng dụng (App Store)', href: '/apps' },
+      { id: 'developer-api', label: 'STUVIN API v1 & Webhooks', labelVi: 'STUVIN API v1 & Webhooks', section: 'developer' },
+      { id: 'zoom-integration', label: 'Zoom Video Meetings', labelVi: 'Tích hợp Zoom Online', href: '/settings?tab=developer&sub=zoom' },
+      { id: 'google-calendar', label: 'Google Calendar Sync', labelVi: 'Đồng bộ Google Calendar', href: '/settings?tab=developer&sub=google-calendar' },
+      { id: 'csv-import-export', label: 'Data Import & Export (CSV / JSON)', labelVi: 'Nhập & Xuất dữ liệu (CSV / JSON)', href: '/settings/data-export' },
     ],
   },
 ]
@@ -266,6 +280,13 @@ function SettingsPageContent() {
     location: 'locations',
     'ai-agent': 'ai-agent',
     ai: 'ai-agent',
+    attendance: 'attendance',
+    kiosk: 'attendance',
+    media: 'media',
+    'on-demand': 'media',
+    zoom: 'developer',
+    'google-calendar': 'developer',
+    einvoice: 'payments',
   }
   const currentTab: SettingsTabType = (tabAliasMap[rawTab || ''] || rawTab || 'general') as SettingsTabType
   const [copied, setCopied] = useState(false)
@@ -278,10 +299,15 @@ function SettingsPageContent() {
     queryKey: ['organization'],
     queryFn: () => apiClient.organization.get(),
   })
-  const landingUrl = orgData?.slug && typeof window !== 'undefined'
-    ? window.location.hostname.includes('localhost')
-      ? `http://${orgData.slug}.localhost:${window.location.port || '4000'}`
-      : `https://${orgData.slug}.${window.location.host.split('.').slice(-2).join('.')}`
+  const [clientOrigin, setClientOrigin] = useState('')
+  useEffect(() => {
+    setClientOrigin(window.location.origin)
+  }, [])
+
+  const landingUrl = orgData?.slug && clientOrigin
+    ? clientOrigin.includes('localhost')
+      ? `http://${orgData.slug}.localhost:${new URL(clientOrigin).port || '4000'}`
+      : `https://${orgData.slug}.${new URL(clientOrigin).host.split('.').slice(-2).join('.')}`
     : null
 
   // Payment settings state
@@ -295,12 +321,53 @@ function SettingsPageContent() {
       apiClient.finance.providerAccounts.create(input),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['finance', 'provider-accounts'] })
-      alert(isEn ? 'Payment provider configuration saved successfully!' : 'Đã lưu cấu hình cổng thanh toán thành công!')
+      showNotice('success', isEn ? 'Payment provider configuration saved successfully!' : 'Đã lưu cấu hình cổng thanh toán thành công!')
     },
     onError: () => {
-      alert(isEn ? 'Error saving payment provider configuration.' : 'Lỗi khi lưu cấu hình cổng thanh toán.')
+      showNotice('error', isEn ? 'Error saving payment provider configuration.' : 'Lỗi khi lưu cấu hình cổng thanh toán.')
     },
   })
+
+  const [settingsNotice, setSettingsNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const showNotice = (type: 'success' | 'error', text: string) => {
+    setSettingsNotice({ type, text })
+    setTimeout(() => setSettingsNotice(null), 4000)
+  }
+
+  // Custom Payment Methods (persisted in Organization.settings.customPaymentMethods)
+  const [customMethods, setCustomMethods] = useState<Array<{ id: string; name: string; instructions: string; enabled: boolean }>>([])
+  const [newMethodName, setNewMethodName] = useState('')
+  const [newMethodInstructions, setNewMethodInstructions] = useState('')
+
+  // Sale Documents / Receipt Template (persisted in Organization.settings.saleDocuments)
+  const [legalEntityName, setLegalEntityName] = useState('')
+  const [taxCode, setTaxCode] = useState('')
+  const [businessAddress, setBusinessAddress] = useState('')
+  const [receiptPrefix, setReceiptPrefix] = useState('INV')
+  const [receiptFooter, setReceiptFooter] = useState('')
+
+  // Dynamic Pricing Rules (persisted in Organization.settings.pricingRules)
+  const [earlyBirdDiscountPercent, setEarlyBirdDiscountPercent] = useState(0)
+  const [earlyBirdHoursBefore, setEarlyBirdHoursBefore] = useState(48)
+  const [offPeakDiscountPercent, setOffPeakDiscountPercent] = useState(0)
+  const [memberDropInDiscountPercent, setMemberDropInDiscountPercent] = useState(0)
+
+  const subSection = searchParams.get('sub')
+  useEffect(() => {
+    if (!subSection) return
+    const targetIdMap: Record<string, string> = {
+      'custom-methods': 'settings-custom-payment-methods',
+      einvoice: 'settings-einvoice-section',
+      'sale-documents': 'settings-sale-documents',
+      'price-rules': 'settings-price-rules',
+    }
+    const targetId = targetIdMap[subSection]
+    if (targetId) {
+      setTimeout(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 120)
+    }
+  }, [subSection, currentTab])
 
   // Org preference & profile local state
   const orgDataAny = orgData as (typeof orgData & { country?: string; logo?: string | null; settings?: Record<string, unknown> }) | undefined
@@ -318,6 +385,7 @@ function SettingsPageContent() {
   const [websiteUrl, setWebsiteUrl] = useState('')
   const [instagramHandle, setInstagramHandle] = useState('')
   const [allowTimezoneSwitch, setAllowTimezoneSwitch] = useState(true)
+  const [showShopProductsTab, setShowShopProductsTab] = useState(false)
   const [checkoutLanguage, setCheckoutLanguage] = useState('vi-VN')
 
   const [infoSaveSuccess, setInfoSaveSuccess] = useState(false)
@@ -364,7 +432,7 @@ function SettingsPageContent() {
     },
   })
 
-  // Live Messaging Config status for Messaging tab
+  // Live Messaging Config & Email Provider status for Messaging tab
   const { data: settingsMessagingConfig } = useQuery<{
     exists?: boolean
     telnyx?: { enabled?: boolean }
@@ -375,6 +443,19 @@ function SettingsPageContent() {
     queryKey: ['messaging-config'],
     queryFn: async () => {
       const res = await fetch('/api/messaging-config')
+      if (!res.ok) return {}
+      return res.json()
+    },
+    enabled: currentTab === 'messaging',
+  })
+
+  const { data: settingsEmailStatus } = useQuery<{
+    resend?: { configured?: boolean; from?: string | null }
+    brevo?: { configured?: boolean; from?: string | null }
+  }>({
+    queryKey: ['email-provider-status'],
+    queryFn: async () => {
+      const res = await fetch('/api/messaging-config/email-status')
       if (!res.ok) return {}
       return res.json()
     },
@@ -422,6 +503,8 @@ function SettingsPageContent() {
       if (business.allowTimezoneSwitch !== undefined) {
         setAllowTimezoneSwitch(Boolean(business.allowTimezoneSwitch))
       }
+      const storefront = (typeof orgSettings.storefront === 'object' && orgSettings.storefront !== null ? orgSettings.storefront : {}) as Record<string, unknown>
+      setShowShopProductsTab(storefront.showShopProducts === true)
       setCheckoutLanguage((business.checkoutLanguage as string) || orgDataAny.locale || 'vi-VN')
 
       const offeringsCfg = (typeof orgSettings.offerings === 'object' && orgSettings.offerings !== null ? orgSettings.offerings : {}) as Record<string, unknown>
@@ -433,8 +516,92 @@ function SettingsPageContent() {
       if (Array.isArray(orgSettings.messagingTriggers) && orgSettings.messagingTriggers.length === 5) {
         setNotificationTriggers(orgSettings.messagingTriggers.map(Boolean))
       }
+
+      if (Array.isArray(orgSettings.customPaymentMethods)) {
+        setCustomMethods(
+          orgSettings.customPaymentMethods.filter(
+            (m): m is { id: string; name: string; instructions: string; enabled: boolean } =>
+              typeof m === 'object' && m !== null && typeof (m as { name?: unknown }).name === 'string',
+          ),
+        )
+      }
+
+      const saleDocs = (typeof orgSettings.saleDocuments === 'object' && orgSettings.saleDocuments !== null ? orgSettings.saleDocuments : {}) as Record<string, unknown>
+      setLegalEntityName((saleDocs.legalEntityName as string) || '')
+      setTaxCode((saleDocs.taxCode as string) || '')
+      setBusinessAddress((saleDocs.businessAddress as string) || '')
+      setReceiptPrefix((saleDocs.receiptPrefix as string) || 'INV')
+      setReceiptFooter((saleDocs.receiptFooter as string) || '')
+
+      const pricing = (typeof orgSettings.pricingRules === 'object' && orgSettings.pricingRules !== null ? orgSettings.pricingRules : {}) as Record<string, unknown>
+      if (typeof pricing.earlyBirdDiscountPercent === 'number') setEarlyBirdDiscountPercent(pricing.earlyBirdDiscountPercent)
+      if (typeof pricing.earlyBirdHoursBefore === 'number') setEarlyBirdHoursBefore(pricing.earlyBirdHoursBefore)
+      if (typeof pricing.offPeakDiscountPercent === 'number') setOffPeakDiscountPercent(pricing.offPeakDiscountPercent)
+      if (typeof pricing.memberDropInDiscountPercent === 'number') setMemberDropInDiscountPercent(pricing.memberDropInDiscountPercent)
     }
   }, [orgDataAny])
+
+  const saveCustomMethodsMutation = useMutation({
+    mutationFn: async (nextMethods: Array<{ id: string; name: string; instructions: string; enabled: boolean }>) => {
+      const currentSettings = (typeof orgDataAny?.settings === 'object' && orgDataAny.settings !== null ? orgDataAny.settings : {}) as Record<string, unknown>
+      return apiClient.organization.update({
+        settings: {
+          ...currentSettings,
+          customPaymentMethods: nextMethods,
+        },
+      })
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['organization'] })
+      showNotice('success', isEn ? 'Custom payment methods updated!' : 'Đã cập nhật phương thức thanh toán tùy chỉnh!')
+    },
+    onError: (err: Error) => showNotice('error', err.message || (isEn ? 'Failed to save payment methods' : 'Không thể lưu phương thức thanh toán')),
+  })
+
+  const saveSaleDocumentsMutation = useMutation({
+    mutationFn: async () => {
+      const currentSettings = (typeof orgDataAny?.settings === 'object' && orgDataAny.settings !== null ? orgDataAny.settings : {}) as Record<string, unknown>
+      return apiClient.organization.update({
+        settings: {
+          ...currentSettings,
+          saleDocuments: {
+            legalEntityName: legalEntityName.trim(),
+            taxCode: taxCode.trim(),
+            businessAddress: businessAddress.trim(),
+            receiptPrefix: receiptPrefix.trim() || 'INV',
+            receiptFooter: receiptFooter.trim(),
+          },
+        },
+      })
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['organization'] })
+      showNotice('success', isEn ? 'Sale document template saved!' : 'Đã lưu mẫu chứng từ & biên lai bán hàng!')
+    },
+    onError: (err: Error) => showNotice('error', err.message || (isEn ? 'Failed to save sale documents' : 'Không thể lưu mẫu chứng từ')),
+  })
+
+  const savePricingRulesMutation = useMutation({
+    mutationFn: async () => {
+      const currentSettings = (typeof orgDataAny?.settings === 'object' && orgDataAny.settings !== null ? orgDataAny.settings : {}) as Record<string, unknown>
+      return apiClient.organization.update({
+        settings: {
+          ...currentSettings,
+          pricingRules: {
+            earlyBirdDiscountPercent: Math.max(0, Math.min(100, earlyBirdDiscountPercent)),
+            earlyBirdHoursBefore: Math.max(1, Math.min(720, earlyBirdHoursBefore)),
+            offPeakDiscountPercent: Math.max(0, Math.min(100, offPeakDiscountPercent)),
+            memberDropInDiscountPercent: Math.max(0, Math.min(100, memberDropInDiscountPercent)),
+          },
+        },
+      })
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['organization'] })
+      showNotice('success', isEn ? 'Pricing rules saved!' : 'Đã lưu quy tắc giá động!')
+    },
+    onError: (err: Error) => showNotice('error', err.message || (isEn ? 'Failed to save pricing rules' : 'Không thể lưu quy tắc giá')),
+  })
 
   const saveOfferingsMutation = useMutation({
     mutationFn: async () => {
@@ -555,10 +722,6 @@ function SettingsPageContent() {
   }
 
   const handleRemoveLogo = async () => {
-    if (!confirm(isEn ? 'Are you sure you want to remove the studio logo?' : 'Bạn có chắc chắn muốn xóa logo studio?')) {
-      return
-    }
-
     setIsUploadingLogo(true)
     try {
       const res = await fetch('/api/organization/logo', {
@@ -600,13 +763,14 @@ function SettingsPageContent() {
       setTimeout(() => setInfoSaveSuccess(false), 3000)
     },
     onError: (err: Error) => {
-      alert(err.message || (isEn ? 'Failed to save studio info' : 'Lỗi khi lưu thông tin studio'))
+      showNotice('error', err.message || (isEn ? 'Failed to save studio info' : 'Lỗi khi lưu thông tin studio'))
     },
   })
 
   const saveGeneralMutation = useMutation({
     mutationFn: async () => {
       return apiClient.organization.update({
+        ...(studioName.trim() ? { name: studioName.trim() } : {}),
         country,
         currency,
         timezone,
@@ -614,13 +778,16 @@ function SettingsPageContent() {
         settings: {
           business: {
             bio: studioBio,
-            email: studioEmail,
+            email: studioEmail.trim(),
             phone: studioPhone,
             industry,
             website: websiteUrl,
             instagram: instagramHandle,
             allowTimezoneSwitch,
             checkoutLanguage,
+          },
+          storefront: {
+            showShopProducts: showShopProductsTab,
           },
         },
       })
@@ -631,7 +798,7 @@ function SettingsPageContent() {
       setTimeout(() => setGeneralSaveSuccess(false), 3000)
     },
     onError: (err: Error) => {
-      alert(err.message || (isEn ? 'Failed to save general settings' : 'Lỗi khi lưu thiết lập tổng quan'))
+      showNotice('error', err.message || (isEn ? 'Failed to save general settings' : 'Lỗi khi lưu thiết lập tổng quan'))
     },
   })
 
@@ -648,7 +815,7 @@ function SettingsPageContent() {
       setTimeout(() => setWordingSaveSuccess(false), 3000)
     },
     onError: (err: Error) => {
-      alert(err.message || (isEn ? 'Failed to save wording settings' : 'Lỗi khi lưu tùy chỉnh thuật ngữ'))
+      showNotice('error', err.message || (isEn ? 'Failed to save wording settings' : 'Lỗi khi lưu tùy chỉnh thuật ngữ'))
     },
   })
 
@@ -674,10 +841,10 @@ function SettingsPageContent() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['organization', 'policies'] })
-      alert(isEn ? 'Studio policies and settings updated successfully!' : 'Đã cập nhật chính sách và cài đặt studio thành công!')
+      showNotice('success', isEn ? 'Studio policies and settings updated successfully!' : 'Đã cập nhật chính sách và cài đặt studio thành công!')
     },
     onError: (err: Error) => {
-      alert(err.message || (isEn ? 'Error saving policies' : 'Lỗi khi lưu chính sách'))
+      showNotice('error', err.message || (isEn ? 'Error saving policies' : 'Lỗi khi lưu chính sách'))
     },
   })
 
@@ -883,16 +1050,63 @@ function SettingsPageContent() {
           <span>
             {currentTab === 'info'
               ? (isEn ? 'Your account - Info' : 'Tài khoản của bạn - Thông tin')
-              : currentTab === 'general'
+              : currentTab === 'general' || currentTab === 'account'
               ? (isEn ? 'General setup' : 'Thiết lập tổng quan')
               : currentTab === 'wording'
               ? (isEn ? 'Wording customizations' : 'Tùy chỉnh thuật ngữ')
+              : currentTab === 'locations'
+              ? (isEn ? 'Locations, Rooms & Spot Scheduling' : 'Cơ sở, Phòng tập & Đặt vị trí')
+              : currentTab === 'team'
+              ? (isEn ? 'Team Invitations & Access' : 'Lời mời đội ngũ & Phân quyền')
+              : currentTab === 'customers'
+              ? (isEn ? 'Customer Tags & Custom Fields' : 'Nhãn & Trường thông tin Khách hàng')
+              : currentTab === 'offerings'
+              ? (isEn ? 'Booking, Waitlist & Price Rules' : 'Quy tắc Đặt lịch, Danh sách chờ & Giá')
+              : currentTab === 'payments'
+              ? (isEn ? 'Payments, Gateways & E-Invoice' : 'Thanh toán, Cổng nhận tiền & Hóa đơn điện tử')
+              : currentTab === 'taxes'
+              ? (isEn ? 'Taxes, Tipping & Sale Documents' : 'Thuế, Tiền tip & Mẫu chứng từ')
+              : currentTab === 'policies'
+              ? (isEn ? 'Freeze & Cancellation Policies' : 'Chính sách Bảo lưu & Hủy lịch')
+              : currentTab === 'waivers'
+              ? (isEn ? 'Agreements, Waivers & Privacy Policy' : 'Điều khoản Miễn trừ & Quyền riêng tư')
+              : currentTab === 'embeds'
+              ? (isEn ? 'Website Embeds & Plugin Widgets' : 'Mã nhúng Lịch & Widget Website')
+              : currentTab === 'messaging'
+              ? (isEn ? 'Automated Notification Triggers' : 'Kịch bản Thông báo Tự động')
               : currentTab === 'ai-agent'
               ? (isEn ? 'AI Support Agent' : 'Trợ lý AI CSKH (AI Support Agent)')
+              : currentTab === 'attendance'
+              ? (isEn ? 'Attendance & Self Check-in Kiosk' : 'Điểm danh & Kiosk tự check-in')
+              : currentTab === 'media'
+              ? (isEn ? 'On-Demand Video & Certificates' : 'Video theo yêu cầu & Chứng chỉ')
+              : currentTab === 'developer'
+              ? (isEn ? 'STUVIN API, Webhooks & Integrations' : 'STUVIN API, Webhooks & Tích hợp')
               : (isEn ? 'Back to Settings' : 'Quay lại Cài đặt')}
           </span>
         </button>
       </div>
+
+      {settingsNotice && (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            fontSize: '13.5px',
+            fontWeight: 600,
+            backgroundColor: settingsNotice.type === 'success' ? 'var(--state-success-bg)' : 'var(--state-danger-bg)',
+            color: settingsNotice.type === 'success' ? 'var(--state-success-text)' : 'var(--state-danger-text)',
+            border: `1px solid ${settingsNotice.type === 'success' ? 'var(--state-success-border)' : 'var(--state-danger-border)'}`,
+          }}
+        >
+          {settingsNotice.type === 'success' ? <CheckCircle size={17} weight="fill" /> : <WarningCircle size={17} weight="fill" />}
+          <span>{settingsNotice.text}</span>
+        </div>
+      )}
 
       {/* TAB: INFO (Your account - Info) - Screenshot 1 Parity */}
       {currentTab === 'info' && (
@@ -1215,20 +1429,26 @@ function SettingsPageContent() {
               <input
                 type="text"
                 value={studioName}
-                disabled
+                onChange={(e) => setStudioName(e.target.value)}
                 style={{
                   width: '100%',
                   padding: '9px 12px',
                   borderRadius: '8px',
-                  border: '1px solid var(--border-default, #E5E7EB)',
-                  backgroundColor: 'var(--bg-surface-muted, #F3F4F6)',
-                  color: 'var(--text-secondary, #4B5563)',
+                  border: '1px solid var(--border-strong)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
                   fontSize: '14px',
-                  cursor: 'not-allowed',
                 }}
               />
               <p style={{ fontSize: '12px', color: 'var(--text-muted, #6B7280)', margin: '4px 0 0' }}>
-                {isEn ? 'Please contact support to change your name' : 'Vui lòng liên hệ bộ phận hỗ trợ để đổi tên'}
+                {isEn ? 'Displayed on your public booking page, receipts, and notifications. Need to change your subdomain? ' : 'Hiển thị trên trang đặt lịch công khai, biên lai và thông báo. Cần đổi subdomain? '}
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('stuvin:open-support'))}
+                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--brand-text)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', fontSize: '12px' }}
+                >
+                  {isEn ? 'Contact STUVIN Support' : 'Liên hệ Hỗ trợ STUVIN'}
+                </button>
               </p>
             </div>
 
@@ -1240,20 +1460,20 @@ function SettingsPageContent() {
               <input
                 type="email"
                 value={studioEmail}
-                disabled
+                onChange={(e) => setStudioEmail(e.target.value)}
+                placeholder="hello@yourstudio.com"
                 style={{
                   width: '100%',
                   padding: '9px 12px',
                   borderRadius: '8px',
-                  border: '1px solid var(--border-default, #E5E7EB)',
-                  backgroundColor: 'var(--bg-surface-muted, #F3F4F6)',
-                  color: 'var(--text-secondary, #4B5563)',
+                  border: '1px solid var(--border-strong)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
                   fontSize: '14px',
-                  cursor: 'not-allowed',
                 }}
               />
               <p style={{ fontSize: '12px', color: 'var(--text-muted, #6B7280)', margin: '4px 0 0' }}>
-                {isEn ? 'Please contact support to change your email' : 'Vui lòng liên hệ bộ phận hỗ trợ để đổi email'}
+                {isEn ? 'Public contact & reply-to email shown to your members.' : 'Email liên hệ công khai hiển thị cho học viên và khách hàng.'}
               </p>
             </div>
 
@@ -1584,6 +1804,82 @@ function SettingsPageContent() {
                 <span title={isEn ? 'Customers booking from overseas can toggle schedule times to their own local clock' : 'Khách hàng đặt lịch từ các múi giờ khác nhau có thể chuyển đổi lịch tập sang giờ địa phương của họ'}>
                   <Question size={14} color="var(--text-muted)" />
                 </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 2.5: Public Storefront Tabs */}
+          <div
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border-default)',
+              borderRadius: '12px',
+              padding: '28px 32px',
+              boxShadow: '0 1px 3px rgba(0, 0, 0, 0.04)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+            }}
+          >
+            <div>
+              <h2 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 4px' }}>
+                {isEn ? 'Public Storefront & Booking Page' : 'Trang Đặt Lịch Công Khai (Public Storefront)'}
+              </h2>
+              <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: 0 }}>
+                {isEn
+                  ? 'Control which public navigation tabs appear on your studio booking page.'
+                  : 'Tùy chỉnh các tab hiển thị trên trang đặt lịch công khai của studio.'}
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <button
+                type="button"
+                role="switch"
+                id="toggle-show-shop-products"
+                aria-checked={showShopProductsTab}
+                aria-label={isEn ? 'Show Shop Products tab on public storefront' : 'Hiển thị tab Shop Products trên trang đặt lịch công khai'}
+                onClick={() => setShowShopProductsTab((prev) => !prev)}
+                style={{
+                  position: 'relative',
+                  display: 'inline-flex',
+                  height: '24px',
+                  width: '44px',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                  borderRadius: '9999px',
+                  border: '2px solid transparent',
+                  backgroundColor: showShopProductsTab ? 'var(--brand-primary)' : 'var(--border-strong)',
+                  transition: 'background-color 200ms ease',
+                  outline: 'none',
+                  padding: 0,
+                }}
+              >
+                <span
+                  style={{
+                    pointerEvents: 'none',
+                    display: 'inline-block',
+                    height: '20px',
+                    width: '20px',
+                    borderRadius: '50%',
+                    backgroundColor: '#FFFFFF',
+                    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
+                    transform: showShopProductsTab ? 'translateX(20px)' : 'translateX(0px)',
+                    transition: 'transform 200ms ease',
+                  }}
+                />
+              </button>
+              <div>
+                <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  {isEn
+                    ? 'Show Shop Products tab alongside Class Schedule & Book Appointments'
+                    : 'Hiển thị tab Shop Products cùng hàng với Đặt lịch & Đặt lịch hẹn'}
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {isEn
+                    ? 'Hidden by default. Turn on when you want customers to browse and purchase retail products online.'
+                    : 'Mặc định ẩn. Chỉ bật khi studio muốn khách hàng xem và mua sản phẩm bán lẻ trực tuyến.'}
+                </div>
               </div>
             </div>
           </div>
@@ -1954,7 +2250,7 @@ function SettingsPageContent() {
                           </span>
                         </td>
                         <td style={{ padding: '8px 12px', color: 'var(--color-text-secondary)' }}>
-                          {new Date(inv.createdAt).toLocaleDateString('vi-VN')}
+                          {new Date(inv.createdAt).toLocaleDateString(isEn ? 'en-US' : 'vi-VN')}
                         </td>
                       </tr>
                     ))}
@@ -2201,6 +2497,85 @@ function SettingsPageContent() {
             </div>
           </div>
 
+          {/* Price & Discount Rules */}
+          <div
+            id="settings-price-rules"
+            style={{
+              backgroundColor: 'var(--color-surface)',
+              border: subSection === 'price-rules' ? '2px solid var(--brand-primary)' : '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-card)',
+              padding: '24px',
+            }}
+          >
+            <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '17px', fontWeight: 700, margin: '0 0 6px', color: 'var(--color-text-primary)' }}>
+              {isEn ? 'Price & Dynamic Discount Rules' : 'Quy Tắc Giá Động & Ưu Đãi'}
+            </h2>
+            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '20px' }}>
+              {isEn
+                ? 'Configure automatic early-bird, off-peak, and active member drop-in discount percentages.'
+                : 'Thiết lập ưu đãi tự động đặt sớm (Early-bird), khung giờ thấp điểm và giảm giá buổi lẻ cho hội viên.'}
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+                  {isEn ? 'Early-Bird Discount (%)' : 'Giảm giá đặt sớm (%)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={earlyBirdDiscountPercent}
+                  onChange={(e) => setEarlyBirdDiscountPercent(Number(e.target.value) || 0)}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '14px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+                  {isEn ? 'Early-Bird Window (Hours Before)' : 'Đặt sớm trước (Giờ)'}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={earlyBirdHoursBefore}
+                  onChange={(e) => setEarlyBirdHoursBefore(Number(e.target.value) || 48)}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '14px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+                  {isEn ? 'Off-Peak Class Discount (%)' : 'Giảm giá khung giờ thấp điểm (%)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={offPeakDiscountPercent}
+                  onChange={(e) => setOffPeakDiscountPercent(Number(e.target.value) || 0)}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '14px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+                  {isEn ? 'Member Drop-In Discount (%)' : 'Ưu đãi buổi lẻ cho Hội viên (%)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={memberDropInDiscountPercent}
+                  onChange={(e) => setMemberDropInDiscountPercent(Number(e.target.value) || 0)}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '14px' }}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '18px' }}>
+              <Button variant="primary" disabled={savePricingRulesMutation.isPending} onClick={() => savePricingRulesMutation.mutate()}>
+                {savePricingRulesMutation.isPending ? (isEn ? 'Saving...' : 'Đang lưu...') : (isEn ? 'Save Price Rules' : 'Lưu quy tắc giá')}
+              </Button>
+            </div>
+          </div>
+
           {/* Catalog Taxonomy */}
           <div style={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-card)', padding: '24px' }}>
             <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '17px', fontWeight: 700, margin: '0 0 6px', color: 'var(--color-text-primary)' }}>
@@ -2317,6 +2692,163 @@ function SettingsPageContent() {
               </Button>
             </form>
           </div>
+
+          {/* Custom Payment Methods */}
+          <div
+            id="settings-custom-payment-methods"
+            style={{
+              marginTop: '24px',
+              backgroundColor: 'var(--color-surface)',
+              border: subSection === 'custom-methods' ? '2px solid var(--brand-primary)' : '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-card)',
+              padding: '24px',
+            }}
+          >
+            <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '17px', fontWeight: 700, margin: '0 0 6px', color: 'var(--color-text-primary)' }}>
+              {isEn ? 'Custom Payment Methods' : 'Phương Thức Thanh Toán Tùy Chỉnh'}
+            </h2>
+            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '16px' }}>
+              {isEn
+                ? 'Define studio-specific offline payment methods (e.g., External Card Terminal, Corporate Voucher, MoMo QR) recorded at POS.'
+                : 'Định nghĩa các phương thức thu tiền tại quầy riêng của studio (VD: Máy cà thẻ POS ngoài, Ví MoMo, Voucher doanh nghiệp).'}
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+              {customMethods.length === 0 ? (
+                <div style={{ fontSize: '13px', color: 'var(--color-text-muted)' }}>
+                  {isEn ? 'No custom payment methods added yet.' : 'Chưa có phương thức thanh toán tùy chỉnh nào.'}
+                </div>
+              ) : (
+                customMethods.map((method) => (
+                  <div
+                    key={method.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: 'var(--color-surface-raised)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--color-text-primary)' }}>{method.name}</div>
+                      {method.instructions && (
+                        <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>{method.instructions}</div>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = customMethods.map((m) => (m.id === method.id ? { ...m, enabled: !m.enabled } : m))
+                          setCustomMethods(next)
+                          saveCustomMethodsMutation.mutate(next)
+                        }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--color-border)',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          backgroundColor: method.enabled ? 'var(--state-success-bg)' : 'var(--bg-surface-muted)',
+                          color: method.enabled ? 'var(--state-success-text)' : 'var(--text-muted)',
+                        }}
+                      >
+                        {method.enabled ? (isEn ? 'Enabled' : 'Đang bật') : (isEn ? 'Disabled' : 'Đã tắt')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = customMethods.filter((m) => m.id !== method.id)
+                          setCustomMethods(next)
+                          saveCustomMethodsMutation.mutate(next)
+                        }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--state-danger-border)',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          backgroundColor: 'transparent',
+                          color: 'var(--state-danger-text)',
+                        }}
+                      >
+                        {isEn ? 'Remove' : 'Xóa'}
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!newMethodName.trim()) return
+                const next = [
+                  ...customMethods,
+                  {
+                    id: `pm_${Date.now()}`,
+                    name: newMethodName.trim(),
+                    instructions: newMethodInstructions.trim(),
+                    enabled: true,
+                  },
+                ]
+                setCustomMethods(next)
+                setNewMethodName('')
+                setNewMethodInstructions('')
+                saveCustomMethodsMutation.mutate(next)
+              }}
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', alignItems: 'end' }}
+            >
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                  {isEn ? 'Method Name *' : 'Tên phương thức *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newMethodName}
+                  onChange={(e) => setNewMethodName(e.target.value)}
+                  placeholder={isEn ? 'e.g., External Card Terminal' : 'VD: Máy cà thẻ POS ngoài'}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                  {isEn ? 'Staff Note / Instructions' : 'Ghi chú / Hướng dẫn thu ngân'}
+                </label>
+                <input
+                  type="text"
+                  value={newMethodInstructions}
+                  onChange={(e) => setNewMethodInstructions(e.target.value)}
+                  placeholder={isEn ? 'Optional note for front desk...' : 'Ghi chú tùy chọn cho lễ tân...'}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13px' }}
+                />
+              </div>
+              <div>
+                <Button type="submit" variant="secondary" disabled={saveCustomMethodsMutation.isPending}>
+                  {isEn ? 'Add Method' : 'Thêm phương thức'}
+                </Button>
+              </div>
+            </form>
+          </div>
+
+          <div
+            id="settings-einvoice-section"
+            style={{
+              marginTop: '24px',
+              borderRadius: '14px',
+              outline: subSection === 'einvoice' ? '2px solid var(--brand-primary)' : 'none',
+            }}
+          >
+            <EinvoiceDunningSettingsSection />
+          </div>
         </div>
       )}
 
@@ -2412,6 +2944,95 @@ function SettingsPageContent() {
               {savePoliciesMutation.isPending ? (isEn ? 'Saving...' : 'Đang lưu...') : (isEn ? 'Save Tax & Tipping Settings' : 'Lưu Cài Đặt Thuế & Tip')}
             </Button>
           </form>
+
+          {/* Sale Documents & Receipt Template */}
+          <div
+            id="settings-sale-documents"
+            style={{
+              marginTop: '28px',
+              paddingTop: '24px',
+              borderTop: '1px solid var(--color-border)',
+              borderRadius: '10px',
+              padding: subSection === 'sale-documents' ? '20px' : '24px 0 0',
+              border: subSection === 'sale-documents' ? '2px solid var(--brand-primary)' : undefined,
+            }}
+          >
+            <h3 style={{ fontFamily: 'var(--font-manrope)', fontSize: '16px', fontWeight: 700, margin: '0 0 6px', color: 'var(--color-text-primary)' }}>
+              {isEn ? 'Sale Documents & Receipt Template' : 'Mẫu Chứng Từ & Biên Lai Bán Hàng'}
+            </h3>
+            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '16px' }}>
+              {isEn
+                ? 'Customize legal business info, tax registration number, invoice prefix, and footer note printed on receipts.'
+                : 'Tùy chỉnh tên pháp lý doanh nghiệp, mã số thuế, tiền tố mã chứng từ và ghi chú cuối biên lai.'}
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px', maxWidth: '640px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '5px' }}>
+                  {isEn ? 'Legal Entity / Studio Name' : 'Tên pháp lý đơn vị / Hộ kinh doanh'}
+                </label>
+                <input
+                  type="text"
+                  value={legalEntityName}
+                  onChange={(e) => setLegalEntityName(e.target.value)}
+                  placeholder={studioName || 'STUVIN Studio'}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13.5px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '5px' }}>
+                  {isEn ? 'Tax ID / VAT Registration Number' : 'Mã số thuế (MST)'}
+                </label>
+                <input
+                  type="text"
+                  value={taxCode}
+                  onChange={(e) => setTaxCode(e.target.value)}
+                  placeholder="0312345678"
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13.5px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '5px' }}>
+                  {isEn ? 'Receipt / Invoice Prefix' : 'Tiền tố mã hóa đơn'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={12}
+                  value={receiptPrefix}
+                  onChange={(e) => setReceiptPrefix(e.target.value.toUpperCase())}
+                  placeholder="INV"
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13.5px', fontFamily: 'monospace' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '5px' }}>
+                  {isEn ? 'Registered Business Address' : 'Địa chỉ kinh doanh trên hóa đơn'}
+                </label>
+                <input
+                  type="text"
+                  value={businessAddress}
+                  onChange={(e) => setBusinessAddress(e.target.value)}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13.5px' }}
+                />
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '5px' }}>
+                  {isEn ? 'Receipt Footer Note' : 'Ghi chú chân trang biên lai'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={receiptFooter}
+                  onChange={(e) => setReceiptFooter(e.target.value)}
+                  placeholder={isEn ? 'Thank you for practicing with us!' : 'Cảm ơn quý khách đã đồng hành cùng studio!'}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13.5px' }}
+                />
+              </div>
+            </div>
+            <div style={{ marginTop: '14px' }}>
+              <Button variant="primary" disabled={saveSaleDocumentsMutation.isPending} onClick={() => saveSaleDocumentsMutation.mutate()}>
+                {saveSaleDocumentsMutation.isPending ? (isEn ? 'Saving...' : 'Đang lưu...') : (isEn ? 'Save Sale Document Template' : 'Lưu mẫu chứng từ bán hàng')}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2639,7 +3260,7 @@ function SettingsPageContent() {
               <textarea
                 readOnly
                 rows={3}
-                value={`<iframe src="${landingUrl || (typeof window !== 'undefined' ? window.location.origin : '')}" width="100%" height="800" frameborder="0" style="border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);"></iframe>`}
+                value={`<iframe src="${landingUrl || clientOrigin}" width="100%" height="800" frameborder="0" style="border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);"></iframe>`}
                 style={{ width: '100%', padding: '10px', fontFamily: 'monospace', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}
               />
               <div style={{ marginTop: '8px' }}>
@@ -2649,7 +3270,7 @@ function SettingsPageContent() {
                     if (typeof window !== 'undefined') {
                       const base = landingUrl || window.location.origin
                       navigator.clipboard.writeText(`<iframe src="${base}" width="100%" height="800" frameborder="0" style="border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);"></iframe>`)
-                      alert(isEn ? 'Copied schedule embed code to clipboard!' : 'Đã sao chép mã nhúng lịch học!')
+                      showNotice('success', isEn ? 'Copied schedule embed code to clipboard!' : 'Đã sao chép mã nhúng lịch học!')
                     }
                   }}
                 >
@@ -2671,7 +3292,7 @@ function SettingsPageContent() {
               <textarea
                 readOnly
                 rows={3}
-                value={`<iframe src="${landingUrl || (typeof window !== 'undefined' ? window.location.origin : '')}?tab=memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`}
+                value={`<iframe src="${landingUrl || clientOrigin}/customer/memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`}
                 style={{ width: '100%', padding: '10px', fontFamily: 'monospace', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}
               />
               <div style={{ marginTop: '8px' }}>
@@ -2680,8 +3301,8 @@ function SettingsPageContent() {
                   onClick={() => {
                     if (typeof window !== 'undefined') {
                       const base = landingUrl || window.location.origin
-                      navigator.clipboard.writeText(`<iframe src="${base}?tab=memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`)
-                      alert(isEn ? 'Copied membership widget embed code to clipboard!' : 'Đã sao chép mã nhúng bảng giá!')
+                      navigator.clipboard.writeText(`<iframe src="${base}/customer/memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`)
+                      showNotice('success', isEn ? 'Copied membership widget embed code to clipboard!' : 'Đã sao chép mã nhúng bảng giá!')
                     }
                   }}
                 >
@@ -2716,9 +3337,9 @@ function SettingsPageContent() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {[
-                { name: isEn ? 'Transactional Email (Resend)' : 'Email giao dịch (Resend)', desc: isEn ? 'High-deliverability booking confirmations, invoices, and password resets.' : 'Gửi email xác nhận đặt chỗ, hóa đơn thanh toán và đặt lại mật khẩu.', enabled: true },
+                { name: isEn ? 'Transactional Email (Resend / Brevo)' : 'Email giao dịch (Resend / Brevo)', desc: isEn ? 'High-deliverability booking confirmations, invoices, and password resets.' : 'Gửi email xác nhận đặt chỗ, hóa đơn thanh toán và đặt lại mật khẩu.', enabled: Boolean(settingsEmailStatus?.resend?.configured || settingsEmailStatus?.brevo?.configured) },
                 { name: isEn ? 'Zalo ZNS (Vietnam Official)' : 'Zalo ZNS (Doanh nghiệp chính thức)', desc: isEn ? 'Branded template notifications sent directly to member Zalo accounts.' : 'Thông báo mẫu có tên thương hiệu gửi trực tiếp đến Zalo của học viên.', enabled: Boolean(settingsMessagingConfig?.zalo?.enabled) },
-                { name: isEn ? 'In-App & Push Notifications' : 'Thông báo ứng dụng & Push', desc: isEn ? 'Real-time mobile app and PWA push notifications for schedule changes.' : 'Thông báo đẩy tức thì trên ứng dụng di động và PWA khi có đổi lịch.', enabled: true },
+                { name: isEn ? 'In-App Notifications' : 'Thông báo trong ứng dụng (In-App)', desc: isEn ? 'Real-time studio and member portal notifications for schedule changes.' : 'Thông báo tức thì trên hệ thống quản trị và cổng học viên khi có đổi lịch.', enabled: true },
                 { name: isEn ? 'SMS Gateway (Twilio / Telnyx / Android GW)' : 'SMS Brandname / Twilio / Telnyx', desc: isEn ? 'Fallback SMS channel for critical security and payment OTP alerts.' : 'Kênh SMS dự phòng cho mã OTP bảo mật và thông báo khẩn cấp.', enabled: Boolean(settingsMessagingConfig?.twilio?.enabled || settingsMessagingConfig?.telnyx?.enabled || settingsMessagingConfig?.androidGw?.enabled) },
               ].map((ch, idx) => (
                 <div
@@ -2804,15 +3425,17 @@ function SettingsPageContent() {
       {/* TAB 8: DEVELOPER & DATA */}
       {currentTab === 'developer' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* API Keys & Webhooks */}
+          <DeveloperPlatformSettingsSection />
+
+          {/* Incoming Payment Webhook & Tenant ID */}
           <div style={{ backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-card)', padding: '24px' }}>
             <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '17px', fontWeight: 700, margin: '0 0 6px', color: 'var(--color-text-primary)' }}>
-              {isEn ? 'Developer API Keys & Webhooks' : 'API Khóa & Webhook Lập Trình'}
+              {isEn ? 'Incoming Webhook Endpoints & Tenant ID' : 'Webhook nhận dữ liệu & Mã Studio Tenant'}
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', marginBottom: '20px' }}>
               {isEn
-                ? 'REST API credentials and incoming webhook endpoints for custom studio integrations.'
-                : 'Thông tin kết nối REST API và đường dẫn webhook phục vụ tích hợp kỹ thuật tùy chỉnh.'}
+                ? 'Configure these endpoints on external payment gateways (SePay / VietQR).'
+                : 'Cấu hình đường dẫn này trên cổng thanh toán bên ngoài (SePay / VietQR).'}
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -2823,7 +3446,7 @@ function SettingsPageContent() {
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
                     readOnly
-                    value={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/webhooks/sepay`}
+                    value={`${clientOrigin}/api/webhooks/sepay`}
                     style={{ flex: 1, padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', fontSize: '13px', fontFamily: 'monospace', backgroundColor: 'var(--color-surface-raised)' }}
                   />
                   <Button
@@ -2831,7 +3454,7 @@ function SettingsPageContent() {
                     onClick={() => {
                       if (typeof window !== 'undefined') {
                         navigator.clipboard.writeText(`${window.location.origin}/api/webhooks/sepay`)
-                        alert(isEn ? 'Copied webhook URL!' : 'Đã sao chép URL webhook!')
+                        showNotice('success', isEn ? 'Copied webhook URL!' : 'Đã sao chép URL webhook!')
                       }
                     }}
                   >
@@ -2888,6 +3511,20 @@ function SettingsPageContent() {
       {currentTab === 'ai-agent' && (
         <div style={{ maxWidth: '1080px', width: '100%' }}>
           <AiAgentSettingsSection />
+        </div>
+      )}
+
+      {/* TAB: ATTENDANCE & KIOSK */}
+      {currentTab === 'attendance' && (
+        <div style={{ maxWidth: '920px', width: '100%' }}>
+          <AttendanceMediaSettingsSection mode="attendance" />
+        </div>
+      )}
+
+      {/* TAB: ON-DEMAND MEDIA & CERTIFICATES */}
+      {currentTab === 'media' && (
+        <div style={{ maxWidth: '920px', width: '100%' }}>
+          <AttendanceMediaSettingsSection mode="media" />
         </div>
       )}
     </div>

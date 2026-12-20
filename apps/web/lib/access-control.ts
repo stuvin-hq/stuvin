@@ -17,6 +17,7 @@ import { evaluatePlatformCapability } from "@stuvin/auth/platform-lifecycle";
 import {
   PLAN_TIER_ENTITLEMENTS,
   CANONICAL_PLAN_CATALOG,
+  hasPlanEntitlement,
 } from "@stuvin/auth/platform-commercial-catalog";
 import type {
   CapabilityResolutionContext,
@@ -92,23 +93,13 @@ export function evaluateAccessControl(
     let isEntitled = false;
 
     if (Array.isArray(entitlements)) {
-      isEntitled = entitlements.includes(requirements.entitlement);
+      isEntitled =
+        entitlements.includes("*") ||
+        entitlements.includes(requirements.entitlement);
     } else if (entitlements && typeof entitlements === "object") {
       isEntitled = Boolean(entitlements[requirements.entitlement]);
     } else {
-      // Default plan entitlement evaluation logic
-      const planTier = (context.planTier || "FREE").toUpperCase();
-      if (
-        planTier === "SCALE" ||
-        planTier === "ENTERPRISE" ||
-        planTier === "PRO" ||
-        planTier === "PROFESSIONAL" ||
-        planTier === "STARTER"
-      ) {
-        isEntitled = true;
-      } else {
-        isEntitled = false;
-      }
+      isEntitled = hasPlanEntitlement(context.planTier, requirements.entitlement);
     }
 
     if (!isEntitled) {

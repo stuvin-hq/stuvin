@@ -28,8 +28,7 @@ export interface HourlyRateConfig {
   instructorProfileId: string
   roleName: string
   hourlyRateVnd: number
-  weekendMultiplier: number
-  overtimeMultiplier: number
+  effectiveFrom: string
 }
 
 function HourlyRatesContent() {
@@ -172,7 +171,7 @@ function HourlyRatesContent() {
               margin: 0,
             }}
           >
-            {isEn ? 'Hourly Roles & Wages' : 'Mức Lương Theo Giờ Theo Vị Trí'}
+            {isEn ? 'Instructor Hourly Rates' : 'Mức Lương Theo Giờ Nhân Sự'}
           </h1>
           <p
             style={{
@@ -184,8 +183,8 @@ function HourlyRatesContent() {
             }}
           >
             {isEn
-              ? 'Define hourly pay rates, weekend shift multipliers, and overtime (OT) scales for staff'
-              : 'Thiết lập định mức thù lao theo giờ, hệ số ca cuối tuần và hệ số ca tăng ca cho nhân sự'}
+              ? 'Configure active hourly pay rates for instructors and staff members'
+              : 'Thiết lập định mức thù lao theo giờ đang áp dụng cho giáo viên và nhân sự'}
           </p>
         </div>
 
@@ -218,7 +217,7 @@ function HourlyRatesContent() {
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold shadow-xs hover:bg-[var(--brand-primary-hover)] cursor-pointer"
           >
             <Plus size={15} weight="bold" />
-            <span>{isEn ? 'Add Role Wage' : 'Thêm mức lương theo giờ'}</span>
+            <span>{isEn ? 'Add Hourly Rate' : 'Thêm mức lương theo giờ'}</span>
           </button>
         </div>
       </div>
@@ -229,8 +228,8 @@ function HourlyRatesContent() {
           <div className="flex items-center gap-2">
             <h3 className="font-bold text-sm text-[var(--text-primary)] font-manrope">
               {isEn
-                ? `Hourly Wages by Role (${hourlyRatesList.length} roles)`
-                : `Mức lương theo giờ theo Vị trí (${hourlyRatesList.length} vị trí)`}
+                ? `Active Hourly Rates (${hourlyRatesList.length} ${hourlyRatesList.length === 1 ? 'rate' : 'rates'})`
+                : `Mức lương theo giờ đang áp dụng (${hourlyRatesList.length} cấu hình)`}
             </h3>
           </div>
         </div>
@@ -239,10 +238,10 @@ function HourlyRatesContent() {
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] font-bold border-b border-[var(--border-default)]">
-                <th className="p-3.5">{isEn ? 'Role' : 'Vị trí nhân sự'}</th>
+                <th className="p-3.5">{isEn ? 'Staff / Instructor' : 'Nhân sự / Giảng viên'}</th>
                 <th className="p-3.5">{isEn ? 'Base Hourly Rate' : 'Mức lương cơ bản / giờ'}</th>
-                <th className="p-3.5">{isEn ? 'Weekend Multiplier' : 'Hệ số ca Cuối tuần'}</th>
-                <th className="p-3.5">{isEn ? 'Overtime (OT) Multiplier' : 'Hệ số ca Tăng ca (OT)'}</th>
+                <th className="p-3.5">{isEn ? 'Effective From' : 'Hiệu lực từ'}</th>
+                <th className="p-3.5">{isEn ? 'Status' : 'Trạng thái'}</th>
                 <th className="p-3.5 text-right">{isEn ? 'Actions' : 'Thao tác'}</th>
               </tr>
             </thead>
@@ -250,7 +249,7 @@ function HourlyRatesContent() {
               {isLoadingHourlyRates ? (
                 <tr>
                   <td colSpan={5} className="p-8 text-center text-[var(--text-muted)]">
-                    {isEn ? 'Loading role wages...' : 'Đang tải bảng lương theo giờ...'}
+                    {isEn ? 'Loading hourly rates...' : 'Đang tải bảng lương theo giờ...'}
                   </td>
                 </tr>
               ) : hourlyRatesList.length === 0 ? (
@@ -266,8 +265,16 @@ function HourlyRatesContent() {
                     <td className="p-3.5 font-extrabold text-[var(--brand-primary)] font-manrope">
                       {formatMoney(hrRate.hourlyRateVnd, 'VND')} {isEn ? '/ hr' : '/ giờ'}
                     </td>
-                    <td className="p-3.5 font-semibold">x{hrRate.weekendMultiplier}</td>
-                    <td className="p-3.5 font-semibold text-emerald-600">x{hrRate.overtimeMultiplier}</td>
+                    <td className="p-3.5 text-[var(--text-secondary)]">
+                      {hrRate.effectiveFrom
+                        ? new Date(hrRate.effectiveFrom).toLocaleDateString(isEn ? 'en-US' : 'vi-VN')
+                        : '—'}
+                    </td>
+                    <td className="p-3.5">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--state-success-bg)] text-[var(--state-success-text)]">
+                        {isEn ? 'Active' : 'Đang áp dụng'}
+                      </span>
+                    </td>
                     <td className="p-3.5 text-right">
                       <button
                         id={`btn-delete-hourly-rate-${hrRate.id}`}
@@ -291,13 +298,25 @@ function HourlyRatesContent() {
         </div>
       </div>
 
-      {/* Modal: Add Hourly Role Rate */}
+      {/* Modal: Add Hourly Rate */}
       {showAddHourlyRateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl p-6 space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in"
+          onClick={() => setShowAddHourlyRateModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setShowAddHourlyRateModal(false)
+            }}
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl p-6 space-y-4"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-default)]">
               <h3 className="text-base font-bold text-[var(--text-primary)] font-manrope">
-                {isEn ? 'Add Role Hourly Wage' : 'Thêm mức lương theo giờ'}
+                {isEn ? 'Add Hourly Rate' : 'Thêm mức lương theo giờ'}
               </h3>
               <button
                 type="button"
@@ -367,7 +386,7 @@ function HourlyRatesContent() {
                     ? 'Saving...'
                     : 'Đang lưu...'
                   : isEn
-                    ? 'Add Role Wage'
+                    ? 'Add Hourly Rate'
                     : 'Thêm mức lương'}
               </button>
             </div>

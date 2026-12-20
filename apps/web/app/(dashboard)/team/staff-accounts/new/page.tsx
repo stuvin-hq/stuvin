@@ -7,8 +7,8 @@
  * Real DB persistence, zero mock data.
  */
 
-import React, { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import React, { useState, Suspense } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import {
@@ -21,8 +21,11 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { DEFAULT_STAFF_ROLES, ROLE_DISPLAY, type StaffRoleKey } from '@/lib/config/roles'
 
-export default function CreateNewStaffPage() {
+const VALID_ROLE_KEYS = new Set<StaffRoleKey>(['ADMIN', 'OPERATOR', 'FRONT_DESK', 'INSTRUCTOR'])
+
+function CreateNewStaffContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const queryClient = useQueryClient()
   const locale = useLocale()
   const isVi = locale !== 'en'
@@ -38,8 +41,11 @@ export default function CreateNewStaffPage() {
     return viLabels[roleKey] ?? ROLE_DISPLAY[roleKey].label
   }
 
+  const rawRoleParam = searchParams.get('role')?.trim().toUpperCase() as StaffRoleKey | undefined
   // Form states
-  const [selectedRole, setSelectedRole] = useState<StaffRoleKey>('FRONT_DESK')
+  const [selectedRole, setSelectedRole] = useState<StaffRoleKey>(
+    rawRoleParam && VALID_ROLE_KEYS.has(rawRoleParam) ? rawRoleParam : 'FRONT_DESK',
+  )
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false)
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
@@ -219,7 +225,7 @@ export default function CreateNewStaffPage() {
                 className="flex-1 px-3.5 py-2.5 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#554FE6] focus:ring-1 focus:ring-[#554FE6] transition-all"
               />
               <Link
-                href="/payroll?tab=hourly-rates"
+                href="/payroll/hourly-rates"
                 title={isVi ? 'Quản lý mức lương theo giờ' : 'Manage hourly rates'}
                 className="p-2.5 rounded-xl bg-[var(--bg-surface-muted)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] border border-[var(--border-default)] transition-colors shrink-0"
               >
@@ -298,5 +304,13 @@ export default function CreateNewStaffPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function CreateNewStaffPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-[var(--text-muted)]">Loading...</div>}>
+      <CreateNewStaffContent />
+    </Suspense>
   )
 }

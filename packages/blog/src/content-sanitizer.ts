@@ -5,13 +5,15 @@ const ALLOWED_TAGS = [
   'p', 'span', 'b', 'i', 'strong', 'em', 'strike', 's', 'u', 'sub', 'sup',
   'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'hr', 'br',
   'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
-  'img', 'a', 'div', 'iframe', 'figure', 'figcaption',
+  'img', 'a', 'div', 'iframe', 'figure', 'figcaption', 'video', 'source',
 ]
 
 const ALLOWED_ATTRIBUTES = {
   a: ['href', 'name', 'target', 'rel', 'title', 'class'],
   img: ['src', 'alt', 'title', 'width', 'height', 'loading', 'class'],
   iframe: ['src', 'width', 'height', 'frameborder', 'allow', 'allowfullscreen', 'class'],
+  video: ['src', 'poster', 'controls', 'preload', 'playsinline', 'width', 'height', 'class'],
+  source: ['src', 'type'],
   table: ['class', 'border'],
   th: ['colspan', 'rowspan', 'scope', 'class'],
   td: ['colspan', 'rowspan', 'class'],
@@ -32,13 +34,31 @@ const ALLOWED_IFRAME_HOSTNAMES = [
   'player.vimeo.com',
 ]
 
+function isSafeMediaUrl(url: string | undefined): boolean {
+  if (!url) return false
+  const trimmed = url.trim()
+  if (/^\/(?!\/)/.test(trimmed)) return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 /** Old stored HTML must pass today's policy as well as newly edited content. */
 export function renderBlogDisplayHtml(post: { content?: unknown; contentHtml?: string | null }): string {
+  const htmlFallback = typeof post.contentHtml === 'string' ? post.contentHtml : ''
   if (post.content && typeof post.content === 'object') {
     const rendered = renderStructuredDocToHtml(post.content)
+    // Preserve sanitized contentHtml when it contains an embedded <video> player omitted from TipTap JSON
+    if (/<video\b/i.test(htmlFallback) && !/<video\b/i.test(rendered)) {
+      const sanitizedFallback = sanitizeRichHtml(htmlFallback)
+      if (sanitizedFallback.trim()) return sanitizedFallback
+    }
     if (rendered.trim()) return rendered
   }
-  return sanitizeRichHtml(post.contentHtml ?? '')
+  return sanitizeRichHtml(htmlFallback)
 }
 
 /**
@@ -61,6 +81,13 @@ export function sanitizeRichHtml(rawHtml: string): string {
         } catch {
           return true
         }
+      }
+      if (frame.tag === 'source') {
+        return !isSafeMediaUrl(frame.attribs.src)
+      }
+      if (frame.tag === 'video') {
+        if (frame.attribs.src && !isSafeMediaUrl(frame.attribs.src)) return true
+        if (frame.attribs.poster && !isSafeMediaUrl(frame.attribs.poster)) return true
       }
       return false
     },

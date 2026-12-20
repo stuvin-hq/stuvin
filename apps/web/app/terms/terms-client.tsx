@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import {
@@ -21,7 +21,7 @@ export function TermsClient() {
   const isVi = locale === 'vi'
   const [activeSection, setActiveSection] = useState('section-1')
 
-  const sections = [
+  const sections = useMemo(() => [
     { id: 'section-1', num: '01', title: isVi ? 'Giới thiệu & Phạm vi áp dụng' : 'Introduction & Scope' },
     { id: 'section-2', num: '02', title: isVi ? 'Tài khoản Studio & Bảo mật' : 'Studio Accounts & Security' },
     { id: 'section-3', num: '03', title: isVi ? 'Không gian Studio & Tên miền phụ' : 'Studio Workspaces & Subdomains' },
@@ -32,7 +32,7 @@ export function TermsClient() {
     { id: 'section-8', num: '08', title: isVi ? 'Chấm dứt & Đóng tài khoản' : 'Termination & Account Closure' },
     { id: 'section-9', num: '09', title: isVi ? 'Luật điều chỉnh & Tranh chấp' : 'Governing Law & Disputes' },
     { id: 'section-10', num: '10', title: isVi ? 'Liên hệ & Hỗ trợ Pháp lý' : 'Legal Inquiries & Support' },
-  ]
+  ], [isVi])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -633,7 +633,7 @@ export function TermsClient() {
                         <strong>Email:</strong> <a href="mailto:legal@stuvin.com" style={{ color: '#0D9488', textDecoration: 'none', fontWeight: 600 }}>legal@stuvin.com</a>
                       </div>
                       <div>
-                        <strong>Hotline:</strong> 1900 888 626 (8:30 - 18:00, Thứ 2 - Thứ 7)
+                        <strong>Hotline:</strong> {isVi ? '1900 888 626 (8:30 - 18:00, Thứ 2 - Thứ 7)' : '1900 888 626 (8:30 AM - 6:00 PM ICT, Mon - Sat)'}
                       </div>
                       <div>
                         <strong>{isVi ? 'Trụ sở:' : 'Headquarters:'}</strong> {isVi ? 'Tầng 6, STUVIN Tech Tower, Ba Đình, Hà Nội, Việt Nam' : '6th Floor, STUVIN Tech Tower, Ba Dinh District, Hanoi, Vietnam'}

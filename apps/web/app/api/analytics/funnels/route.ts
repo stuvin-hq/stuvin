@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
 import { auth, requirePermission } from '@stuvin/auth'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 
 const percent = (numerator: number, denominator: number) =>
   denominator > 0 ? Math.round((numerator / denominator) * 100) : 0
@@ -27,44 +27,48 @@ export async function GET(req: NextRequest): Promise<Response> {
     const sinceDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
     // All stages use the same acquired-lead cohort. A later stage is only counted
     // when the lead can be linked to the preceding stage by customer identity.
-    const leads = await prisma.lead.findMany({
-      where: { organizationId, deletedAt: null, createdAt: { gte: sinceDate } },
-      select: { id: true, source: true, convertedCustomerProfileId: true },
-    })
-    const customerIds = [...new Set(leads.flatMap((lead) =>
-      lead.convertedCustomerProfileId ? [lead.convertedCustomerProfileId] : []))]
+    const { leads, trials, paidInvoices, attended } = await withTenantContext(organizationId, async (tx) => {
+      const leads = await tx.lead.findMany({
+        where: { organizationId, deletedAt: null, createdAt: { gte: sinceDate } },
+        select: { id: true, source: true, convertedCustomerProfileId: true },
+      })
+      const customerIds = [...new Set(leads.flatMap((lead) =>
+        lead.convertedCustomerProfileId ? [lead.convertedCustomerProfileId] : []))]
 
-    const [trials, paidInvoices] = await Promise.all([
-      prisma.enrollment.findMany({
+      const [trials, paidInvoices] = await Promise.all([
+        tx.enrollment.findMany({
+          where: {
+            organizationId,
+            customerProfileId: { in: customerIds },
+            isTrial: true,
+            deletedAt: null,
+            status: { in: ['BOOKED', 'ACTIVE', 'ATTENDED', 'NO_SHOW', 'COMPLETED'] },
+          },
+          select: { id: true, customerProfileId: true, status: true },
+        }),
+        tx.invoice.findMany({
+          where: {
+            organizationId,
+            customerProfileId: { in: customerIds },
+            status: 'PAID',
+            amount: { gt: 0 },
+          },
+          select: { id: true, customerProfileId: true },
+        }),
+      ])
+
+      const attended = trials.length > 0 ? await tx.attendanceRecord.findMany({
         where: {
           organizationId,
-          customerProfileId: { in: customerIds },
-          isTrial: true,
+          enrollmentId: { in: trials.map((trial) => trial.id) },
+          status: { in: ['PRESENT', 'LATE'] },
           deletedAt: null,
-          status: { in: ['BOOKED', 'ACTIVE', 'ATTENDED', 'NO_SHOW', 'COMPLETED'] },
         },
-        select: { id: true, customerProfileId: true, status: true },
-      }),
-      prisma.invoice.findMany({
-        where: {
-          organizationId,
-          customerProfileId: { in: customerIds },
-          status: 'PAID',
-          amount: { gt: 0 },
-        },
-        select: { id: true, customerProfileId: true },
-      }),
-    ])
+        select: { enrollmentId: true },
+      }) : []
 
-    const attended = trials.length > 0 ? await prisma.attendanceRecord.findMany({
-      where: {
-        organizationId,
-        enrollmentId: { in: trials.map((trial) => trial.id) },
-        status: { in: ['PRESENT', 'LATE'] },
-        deletedAt: null,
-      },
-      select: { enrollmentId: true },
-    }) : []
+      return { leads, trials, paidInvoices, attended }
+    })
     const attendedEnrollmentIds = new Set(attended.map((record) => record.enrollmentId))
     const bookedCustomers = new Set(trials.map((trial) => trial.customerProfileId))
     const attendedCustomers = new Set(trials.filter((trial) =>

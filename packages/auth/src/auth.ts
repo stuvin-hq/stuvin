@@ -149,6 +149,37 @@ export const auth: Auth<StudioAuthOptions> = betterAuth<StudioAuthOptions>({
 
   // Trusted origins — cho phép requests từ subdomains
   trustedOrigins: buildTrustedOrigins(),
+
+  // Honor verified 5-digit OTP proof created by /api/auth/verify-code so OTP-verified signups
+  // are created with emailVerified = true in production while keeping requireEmailVerification active.
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          const normalizedEmail = typeof user.email === 'string' ? user.email.trim().toLowerCase() : ''
+          if (!normalizedEmail || user.emailVerified) {
+            return { data: user }
+          }
+          try {
+            const verifiedProof = await prisma.verification.findFirst({
+              where: {
+                identifier: `signup-otp-verified:${normalizedEmail}`,
+                expiresAt: { gt: new Date() },
+              },
+              orderBy: { createdAt: 'desc' },
+            })
+            if (verifiedProof) {
+              await prisma.verification.delete({ where: { id: verifiedProof.id } }).catch(() => {})
+              return { data: { ...user, emailVerified: true } }
+            }
+          } catch {
+            // Fail closed: keep emailVerified unchanged if lookup fails.
+          }
+          return { data: user }
+        },
+      },
+    },
+  },
 })
 
 export type Session = typeof auth.$Infer.Session

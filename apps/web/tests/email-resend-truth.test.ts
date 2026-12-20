@@ -207,7 +207,7 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
       );
       vi.stubEnv("EMAIL_PAYLOAD_PREVIOUS_KEYS", "");
       vi.stubEnv("EMAIL_FROM", fixture.runtime.sender);
-      vi.stubEnv("EMAIL_PROVIDER", "brevo");
+      vi.stubEnv("EMAIL_PROVIDER", "unsupported_provider");
       try {
         expect(() => createEmailDeliveryRuntime()).toThrow(
           "EMAIL_PROVIDER_UNSUPPORTED",

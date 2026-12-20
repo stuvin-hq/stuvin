@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import {
@@ -158,34 +158,61 @@ export function OpeningStudioClient() {
 
   const [demoModalOpen, setDemoModalOpen] = useState(false)
   const [demoSubmitted, setDemoSubmitted] = useState(false)
+  const [demoSubmitting, setDemoSubmitting] = useState(false)
+  const [demoError, setDemoError] = useState<string | null>(null)
   const [demoName, setDemoName] = useState('')
   const [demoPhone, setDemoPhone] = useState('')
   const [demoDiscipline, setDemoDiscipline] = useState('')
+  const demoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (demoCloseTimerRef.current) clearTimeout(demoCloseTimerRef.current)
+    }
+  }, [])
 
   const handleDemoSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (demoSubmitting) return
+    if (demoPhone.trim().length < 8) {
+      setDemoError(isVi ? 'Số điện thoại phải có ít nhất 8 chữ số.' : 'Phone number must be at least 8 characters.')
+      return
+    }
+    setDemoSubmitting(true)
+    setDemoError(null)
     try {
-      await fetch('/api/public/webchat/lead', {
+      const res = await fetch('/api/public/webchat/lead', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studioSlug: 'stuvin-platform',
-          name: demoName.trim() || 'Opening Studio Lead',
-          phone: demoPhone.trim() || '0900000000',
+          name: demoName.trim(),
+          phone: demoPhone.trim(),
           message: `[Opening Studio] ${demoDiscipline.trim()}`,
         }),
       })
+      const json = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok) {
+        setDemoError(
+          json.error ||
+            (isVi ? 'Không thể gửi yêu cầu lúc này. Vui lòng thử lại.' : 'Unable to submit consultation request right now.'),
+        )
+        return
+      }
+      setDemoSubmitted(true)
+      setDemoName('')
+      setDemoPhone('')
+      setDemoDiscipline('')
+      if (demoCloseTimerRef.current) clearTimeout(demoCloseTimerRef.current)
+      demoCloseTimerRef.current = setTimeout(() => {
+        setDemoSubmitted(false)
+        setDemoModalOpen(false)
+      }, 2500)
     } catch {
-      // Non-fatal fallback
+      setDemoError(isVi ? 'Lỗi kết nối mạng. Vui lòng thử lại.' : 'Network error. Please try again.')
+    } finally {
+      setDemoSubmitting(false)
     }
-    setDemoSubmitted(true)
-    setDemoName('')
-    setDemoPhone('')
-    setDemoDiscipline('')
-    setTimeout(() => {
-      setDemoSubmitted(false)
-      setDemoModalOpen(false)
-    }, 2500)
   }
 
   return (
@@ -1388,8 +1415,8 @@ export function OpeningStudioClient() {
               ? 'Đội ngũ chuyên viên STUVIN sẽ hỗ trợ bạn cài đặt hệ thống, import bảng giá và đào tạo nhân sự trực tiếp.'
               : 'Our dedicated specialists will guide you through system setup, pricing configuration, and team onboarding.'
           }
-          ctaText={isVi ? 'Đặt lịch tư vấn & Demo' : 'Book a demo'}
-          ctaHref="/register?type=demo"
+          ctaText={isVi ? 'Bắt đầu miễn phí ngay' : 'Get started free'}
+          ctaHref="/register?type=studio"
           isHomepage={true}
         />
       </div>
@@ -1474,9 +1501,27 @@ export function OpeningStudioClient() {
                 </h3>
                 <p style={{ fontSize: '13.5px', color: '#64748B', margin: '0 0 24px 0', lineHeight: 1.5 }}>
                   {isVi
-                    ? 'Nhận trọn bộ cẩm nang dự toán chi phí, bảng giá mẫu và trải nghiệm 14 ngày nền tảng STUVIN.'
-                    : 'Get the complete cost estimation guide, sample pricing models, and a 14-day full STUVIN experience.'}
+                    ? 'Nhận trọn bộ cẩm nang dự toán chi phí, bảng giá mẫu và bắt đầu miễn phí trọn đời trên nền tảng STUVIN.'
+                    : 'Get the complete cost estimation guide, sample pricing models, and get started free forever on STUVIN.'}
                 </p>
+
+                {demoError && (
+                  <div
+                    role="alert"
+                    style={{
+                      marginBottom: '16px',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      backgroundColor: '#FEF2F2',
+                      border: '1px solid #FECACA',
+                      color: '#991B1B',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {demoError}
+                  </div>
+                )}
 
                 <form onSubmit={handleDemoSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                   <div>
@@ -1509,6 +1554,7 @@ export function OpeningStudioClient() {
                     </label>
                     <input
                       required
+                      minLength={8}
                       type="tel"
                       name="phone"
                       value={demoPhone}
@@ -1553,6 +1599,7 @@ export function OpeningStudioClient() {
 
                   <button
                     type="submit"
+                    disabled={demoSubmitting}
                     style={{
                       marginTop: '8px',
                       padding: '13px',
@@ -1562,7 +1609,8 @@ export function OpeningStudioClient() {
                       fontSize: '14px',
                       fontWeight: 800,
                       border: 'none',
-                      cursor: 'pointer',
+                      cursor: demoSubmitting ? 'not-allowed' : 'pointer',
+                      opacity: demoSubmitting ? 0.65 : 1,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1571,7 +1619,11 @@ export function OpeningStudioClient() {
                       fontFamily: 'var(--font-inter)',
                     }}
                   >
-                    <span>{isVi ? 'Xác nhận đặt lịch tư vấn' : 'Confirm Consultation Request'}</span>
+                    <span>
+                      {demoSubmitting
+                        ? (isVi ? 'Đang gửi...' : 'Submitting...')
+                        : (isVi ? 'Xác nhận đặt lịch tư vấn' : 'Confirm Consultation Request')}
+                    </span>
                     <ArrowRight size={16} weight="bold" />
                   </button>
                 </form>

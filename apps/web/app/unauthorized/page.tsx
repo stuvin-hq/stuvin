@@ -6,7 +6,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale()
   const isVi = locale !== 'en'
   return {
-    title: isVi ? 'Không có quyền truy cập | STUVIN' : 'Access Denied | STUVIN',
+    title: isVi ? 'Không có quyền truy cập' : 'Access Denied',
   }
 }
 

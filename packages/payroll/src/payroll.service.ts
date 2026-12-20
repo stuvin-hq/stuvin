@@ -89,6 +89,15 @@ export class PayrollService {
     private readonly orgRepo?: OrganizationRepository,
   ) {}
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private runInTenant<T>(ctx: TenantContext, fn: (tx: any) => Promise<T>): Promise<T> {
+    if (typeof this.periodRepo.runInTenant === 'function') {
+      return this.periodRepo.runInTenant(ctx, fn)
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return fn((this.periodRepo as any).anyDb)
+  }
+
   // ----------------------------------------------------------------
   // calculatePeriod — luồng tính lương chính
   // ----------------------------------------------------------------
@@ -144,12 +153,85 @@ export class PayrollService {
         nextPeriodStartUtc,
       )
 
-      // [5] Xác định danh sách giáo viên cần tính
-      const teacherIds =
+      // [5] Xác định danh sách giáo viên / nhân sự cần tính (hợp nhất TeacherPayConfig + PayRate + Completed Sessions + Approved StaffHour)
+      const explicitIds =
         (input.instructorProfileIds?.length ? input.instructorProfileIds : null) ??
         (input.staffProfileIds?.length ? input.staffProfileIds : null) ??
-        (input.teacherIds?.length ? input.teacherIds : null) ??
-        (await this.payConfigRepo.findTeacherIdsWithConfig(ctx))
+        (input.teacherIds?.length ? input.teacherIds : null)
+
+      const candidateIdSet = new Set<string>(
+        explicitIds ?? (await this.payConfigRepo.findTeacherIdsWithConfig(ctx)),
+      )
+
+      const orgCurrency = await this.runInTenant(ctx, async (anyDb) => {
+        const currency = await (async () => {
+          if (!anyDb?.organization?.findUnique) return 'VND'
+          const org = await anyDb.organization
+            .findUnique({ where: { id: ctx.organizationId }, select: { currency: true } })
+            .catch(() => null)
+          return (org?.currency as string | undefined) || 'VND'
+        })()
+
+        if (!explicitIds && anyDb?.payRate?.findMany) {
+          const [activePayRates, approvedHours] = await Promise.all([
+            anyDb.payRate
+              .findMany({
+                where: {
+                  organizationId: ctx.organizationId,
+                  deletedAt: null,
+                  effectiveFrom: { lt: nextPeriodStartUtc },
+                  OR: [{ effectiveTo: null }, { effectiveTo: { gte: periodStartUtc } }],
+                },
+                select: { instructorProfileId: true },
+              })
+              .catch(() => [] as Array<{ instructorProfileId: string }>),
+            anyDb.staffHour?.findMany
+              ? anyDb.staffHour
+                  .findMany({
+                    where: {
+                      organizationId: ctx.organizationId,
+                      status: 'APPROVED',
+                      deletedAt: null,
+                      startAt: { gte: periodStartUtc, lt: nextPeriodStartUtc },
+                    },
+                    select: { staffProfileId: true },
+                  })
+                  .catch(() => [] as Array<{ staffProfileId: string }>)
+              : Promise.resolve([] as Array<{ staffProfileId: string }>),
+          ])
+          for (const r of activePayRates) {
+            if (r.instructorProfileId) candidateIdSet.add(r.instructorProfileId)
+          }
+          for (const s of completedSessions) {
+            const effId =
+              (s as { overrideInstructorProfileId?: string | null; instructorProfileId?: string | null; teacherId?: string | null }).overrideInstructorProfileId ??
+              (s as { instructorProfileId?: string | null }).instructorProfileId ??
+              (s as { teacherId?: string | null }).teacherId
+            if (effId) candidateIdSet.add(effId)
+          }
+          if (approvedHours.length > 0 && anyDb?.instructorProfile?.findMany) {
+            const staffIds: string[] = Array.from(
+              new Set<string>(approvedHours.map((h: { staffProfileId: string }) => h.staffProfileId)),
+            )
+            const instMap = new Map<string, string>()
+            const insts = await anyDb.instructorProfile
+              .findMany({
+                where: { organizationId: ctx.organizationId, staffProfileId: { in: staffIds }, deletedAt: null },
+                select: { id: true, staffProfileId: true },
+              })
+              .catch(() => [] as Array<{ id: string; staffProfileId: string | null }>)
+            for (const i of insts) {
+              if (i.staffProfileId) instMap.set(i.staffProfileId, i.id)
+            }
+            for (const sid of staffIds) {
+              candidateIdSet.add(instMap.get(sid) ?? sid)
+            }
+          }
+        }
+        return currency
+      })
+
+      const teacherIds = Array.from(candidateIdSet)
 
       const calculatedRecordsData: Array<{
         teacherId: string
@@ -161,48 +243,211 @@ export class PayrollService {
 
       let totalOrgAmount = 0
 
-      // [6] Tính từng giáo viên
+      // [6] Tính từng giáo viên / nhân sự
       for (const teacherId of teacherIds) {
         const configs = await this.payConfigRepo.findForTeacher(ctx, teacherId)
+        const components: ComponentDraft[] = []
+        let resolvedCurrency = orgCurrency
 
-        let rateSnapshot
-        try {
+        // 6A. Legacy TeacherPayConfig (baseSalary + flat ratePerSession)
+        if (configs.length > 0) {
           const currencies = new Set(configs.map((c) => c.currency))
           if (currencies.size > 1) {
             throw new PayrollCurrencyMismatchError(
-              `Teacher ${teacherId} has pay configs in multiple currencies (${Array.from(currencies).join(', ')}). Cross-currency payroll is forbidden.`
+              `Teacher ${teacherId} has pay configs in multiple currencies (${Array.from(currencies).join(', ')}). Cross-currency payroll is forbidden.`,
             )
           }
-
-          // [5] Snapshot rate tại periodStartUtc — deterministic
-          rateSnapshot = findRateForPeriod(
-            configs.map((c) => ({
-              baseSalary: c.baseSalary != null ? Number(c.baseSalary) : null,
-              ratePerSession: c.ratePerSession != null ? Number(c.ratePerSession) : null,
-              currency: c.currency,
-              effectiveFrom: c.effectiveFrom,
-              effectiveTo: c.effectiveTo,
-            })),
-            periodStartUtc,
-          )
-        } catch (err) {
-          if (err instanceof PayrollCurrencyMismatchError) throw err
-          // Giáo viên không có config tại thời điểm này → skip
-          continue
+          try {
+            const rateSnapshot = findRateForPeriod(
+              configs.map((c) => ({
+                baseSalary: c.baseSalary != null ? Number(c.baseSalary) : null,
+                ratePerSession: c.ratePerSession != null ? Number(c.ratePerSession) : null,
+                currency: c.currency,
+                effectiveFrom: c.effectiveFrom,
+                effectiveTo: c.effectiveTo,
+              })),
+              periodStartUtc,
+            )
+            resolvedCurrency = rateSnapshot.currency
+            const baseSalaryComp = calculateBaseSalary(rateSnapshot, periodLabel)
+            const perSessionComp = calculatePerSession(
+              completedSessions,
+              teacherId,
+              rateSnapshot,
+              periodLabel,
+            )
+            if (baseSalaryComp) components.push(baseSalaryComp)
+            if (perSessionComp) components.push(perSessionComp)
+          } catch (err) {
+            if (err instanceof PayrollCurrencyMismatchError) throw err
+          }
         }
 
-        // [6] Tính từng component bằng pure functions
-        const baseSalaryComp = calculateBaseSalary(rateSnapshot, periodLabel)
-        const perSessionComp = calculatePerSession(
-          completedSessions,
-          teacherId,
-          rateSnapshot,
-          periodLabel,
-        )
+        // 6B. Unified Modern Payroll: PayRate (PER_CLASS/PER_HEAD/HOURLY) + SessionPayrollRecord + Approved StaffHour
+        if (components.length === 0) {
+          await this.runInTenant(ctx, async (anyDb) => {
+            if (!anyDb?.payRate?.findMany) return
+            const [instructorRec, modernRates] = await Promise.all([
+              anyDb.instructorProfile?.findFirst
+                ? anyDb.instructorProfile
+                    .findFirst({
+                      where: {
+                        organizationId: ctx.organizationId,
+                        OR: [{ id: teacherId }, { staffProfileId: teacherId }],
+                      },
+                      select: { id: true, staffProfileId: true },
+                    })
+                    .catch(() => null)
+                : Promise.resolve(null),
+              anyDb.payRate
+                .findMany({
+                  where: {
+                    organizationId: ctx.organizationId,
+                    instructorProfileId: teacherId,
+                    deletedAt: null,
+                    effectiveFrom: { lt: nextPeriodStartUtc },
+                    OR: [{ effectiveTo: null }, { effectiveTo: { gte: periodStartUtc } }],
+                  },
+                  orderBy: { effectiveFrom: 'desc' },
+                })
+                .catch(() => [] as Array<{ type: string; amount: number }>),
+            ])
 
-        const components = [baseSalaryComp, perSessionComp].filter(
-          (c): c is NonNullable<typeof c> => c !== null,
-        )
+            const targetInstructorId = instructorRec?.id ?? teacherId
+            const targetStaffId = instructorRec?.staffProfileId ?? teacherId
+
+            const perClassRate = modernRates.find((r: { type: string }) => r.type === 'PER_CLASS')
+            const perHeadRate = modernRates.find((r: { type: string }) => r.type === 'PER_HEAD')
+            const hourlyRate = modernRates.find((r: { type: string }) => r.type === 'HOURLY')
+
+            // Completed teaching sessions for this instructor in period
+            const teacherSessions = completedSessions.filter((s) => {
+              const eff =
+                (s as { overrideInstructorProfileId?: string | null; instructorProfileId?: string | null; teacherId?: string | null }).overrideInstructorProfileId ??
+                (s as { instructorProfileId?: string | null }).instructorProfileId ??
+                (s as { teacherId?: string | null }).teacherId
+              return eff === targetInstructorId || eff === teacherId
+            })
+
+            if (teacherSessions.length > 0 && (perClassRate || perHeadRate || hourlyRate)) {
+              let classPaySum = 0
+              let headcountBonusSum = 0
+              for (const sess of teacherSessions) {
+                const starts = new Date((sess as { startsAt?: Date | string }).startsAt ?? periodStartUtc)
+                const ends = new Date((sess as { endsAt?: Date | string }).endsAt ?? starts)
+                const durationHrs = Math.max(0.25, (ends.getTime() - starts.getTime()) / 3_600_000)
+
+                const basePay = perClassRate
+                  ? Number(perClassRate.amount)
+                  : hourlyRate
+                    ? Math.round(Number(hourlyRate.amount) * durationHrs)
+                    : 0
+                let attendeeCount = 0
+                if (anyDb.attendanceRecord?.count) {
+                  attendeeCount = await anyDb.attendanceRecord
+                    .count({
+                      where: {
+                        organizationId: ctx.organizationId,
+                        classSessionId: sess.id,
+                        status: { in: ['PRESENT', 'LATE'] },
+                        deletedAt: null,
+                      },
+                    })
+                    .catch(() => 0)
+                }
+                const bonusPay = perHeadRate ? attendeeCount * Number(perHeadRate.amount) : 0
+                classPaySum += basePay
+                headcountBonusSum += bonusPay
+
+                if (anyDb.sessionPayrollRecord?.upsert) {
+                  const isSub = Boolean((sess as { overrideInstructorProfileId?: string | null }).overrideInstructorProfileId)
+                  await anyDb.sessionPayrollRecord
+                    .upsert({
+                      where: { classSessionId: sess.id },
+                      create: {
+                        organizationId: ctx.organizationId,
+                        classSessionId: sess.id,
+                        instructorProfileId: targetInstructorId,
+                        staffProfileId: instructorRec?.staffProfileId ?? null,
+                        isSubstitute: isSub,
+                        attendeeCount,
+                        basePay,
+                        bonusPay,
+                        totalPay: basePay + bonusPay,
+                        currency: resolvedCurrency,
+                        calculatedAt: new Date(),
+                        calculatedBy: processedBy,
+                      },
+                      update: {
+                        instructorProfileId: targetInstructorId,
+                        staffProfileId: instructorRec?.staffProfileId ?? null,
+                        isSubstitute: isSub,
+                        attendeeCount,
+                        basePay,
+                        bonusPay,
+                        totalPay: basePay + bonusPay,
+                        currency: resolvedCurrency,
+                        calculatedAt: new Date(),
+                        calculatedBy: processedBy,
+                      },
+                    })
+                    .catch(() => {})
+                }
+              }
+
+              const totalTeachingPay = classPaySum + headcountBonusSum
+              if (totalTeachingPay > 0) {
+                components.push({
+                  type: 'PER_SESSION',
+                  amount: totalTeachingPay,
+                  sessionCount: teacherSessions.length,
+                  ratePerSession: Math.round(totalTeachingPay / teacherSessions.length),
+                  description:
+                    headcountBonusSum > 0
+                      ? `Lương ca dạy (${teacherSessions.length} buổi) + thưởng sĩ số (${periodLabel})`
+                      : `Lương ca dạy (${teacherSessions.length} buổi) - ${periodLabel}`,
+                })
+              }
+            }
+
+            // Approved hourly shifts (StaffHour) in period
+            if (anyDb.staffHour?.findMany && targetStaffId) {
+              const approvedShifts = await anyDb.staffHour
+                .findMany({
+                  where: {
+                    organizationId: ctx.organizationId,
+                    staffProfileId: targetStaffId,
+                    status: 'APPROVED',
+                    deletedAt: null,
+                    startAt: { gte: periodStartUtc, lt: nextPeriodStartUtc },
+                  },
+                  select: { rateAmount: true, startAt: true, endAt: true },
+                })
+                .catch(() => [] as Array<{ rateAmount: unknown; startAt: Date; endAt: Date }>)
+
+              let shiftHoursTotal = 0
+              let shiftPayTotal = 0
+              for (const sh of approvedShifts) {
+                const hrs = Math.max(
+                  0,
+                  (new Date(sh.endAt).getTime() - new Date(sh.startAt).getTime()) / 3_600_000,
+                )
+                const rate = sh.rateAmount != null ? Number(sh.rateAmount) : hourlyRate ? Number(hourlyRate.amount) : 0
+                if (hrs > 0 && rate > 0) {
+                  shiftHoursTotal += hrs
+                  shiftPayTotal += Math.round(hrs * rate)
+                }
+              }
+              if (shiftPayTotal > 0) {
+                components.push({
+                  type: 'BASE_SALARY',
+                  amount: shiftPayTotal,
+                  description: `Lương ca trực theo giờ (${shiftHoursTotal.toFixed(1)} giờ) - ${periodLabel}`,
+                })
+              }
+            }
+          })
+        }
 
         if (components.length === 0) continue
 
@@ -211,7 +456,7 @@ export class PayrollService {
         calculatedRecordsData.push({
           teacherId,
           totalAmount,
-          currency: rateSnapshot.currency,
+          currency: resolvedCurrency,
           calculatedBy: processedBy,
           components,
         })
@@ -396,10 +641,28 @@ export class PayrollService {
 
     const lines = await Promise.all(
       records.map(async (r) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const teacher = await (this.periodRepo as any).anyDb?.teacher?.findUnique({
-          where: { id: r.teacherId },
-          select: { fullName: true },
+        const targetId = r.instructorProfileId ?? r.staffProfileId ?? r.teacherId
+        const resolvedName = await this.runInTenant(ctx, async (anyDb) => {
+          let name: string | null = null
+          if (anyDb?.instructorProfile?.findFirst) {
+            const inst = await anyDb.instructorProfile
+              .findFirst({
+                where: { organizationId: ctx.organizationId, OR: [{ id: targetId }, { staffProfileId: targetId }] },
+                select: { fullName: true, staffProfile: { select: { fullName: true } } },
+              })
+              .catch(() => null)
+            name = inst?.staffProfile?.fullName ?? inst?.fullName ?? null
+          }
+          if (!name && anyDb?.staffProfile?.findFirst) {
+            const staff = await anyDb.staffProfile
+              .findFirst({
+                where: { organizationId: ctx.organizationId, id: r.staffProfileId ?? targetId },
+                select: { fullName: true },
+              })
+              .catch(() => null)
+            name = staff?.fullName ?? null
+          }
+          return name
         })
         const components = await this.componentRepo.findByRecord(ctx, r.id)
 
@@ -412,7 +675,7 @@ export class PayrollService {
 
         return {
           teacherId: r.teacherId,
-          teacherName: teacher?.fullName ?? r.teacherId,
+          teacherName: resolvedName ?? r.teacherId,
           baseSalary: baseSalaryComp?.amount ? Number(baseSalaryComp.amount) : 0,
           ratePerSession: psComp?.ratePerSession ? Number(psComp.ratePerSession) : psComp?.rate ? Number(psComp.rate) : 0,
           sessionCount: psComp?.sessionCount ? Number(psComp.sessionCount) : psComp?.quantity ? Number(psComp.quantity) : 0,
@@ -440,11 +703,13 @@ export class PayrollService {
   async getTeacherRecord(
     ctx: TenantContext,
     teacherId: string,
-    period: string,
+    periodOrId: string,
   ): Promise<PayrollRecord | null> {
     this.policies.requireRead(ctx)
 
-    const payrollPeriod = await this.periodRepo.findByPeriod(ctx, period)
+    const payrollPeriod =
+      (await this.periodRepo.findById(ctx, periodOrId)) ??
+      (await this.periodRepo.findByPeriod(ctx, periodOrId))
     if (!payrollPeriod) return null
 
     return this.recordRepo.findByTeacherAndPeriod(ctx, teacherId, payrollPeriod.id)
@@ -456,14 +721,39 @@ export class PayrollService {
   ): Promise<PayrollPeriod[]> {
     this.policies.requireRead(ctx)
     const periods = await this.periodRepo.listPeriods(ctx, limit)
-    return periods.map(p => {
+    const periodIds = periods.map((p) => p.id)
+    const aggMap = new Map<string, { totalAmount: number; staffCount: number; currency: string }>()
+
+    if (periodIds.length > 0) {
+      await this.runInTenant(ctx, async (anyDb) => {
+        if (!anyDb?.payrollRecord?.findMany) return
+        const records = await anyDb.payrollRecord
+          .findMany({
+            where: { organizationId: ctx.organizationId, periodId: { in: periodIds } },
+            select: { periodId: true, totalAmount: true, currency: true },
+          })
+          .catch(() => [] as Array<{ periodId: string; totalAmount: unknown; currency: string }>)
+        for (const rec of records) {
+          const entry = aggMap.get(rec.periodId) ?? { totalAmount: 0, staffCount: 0, currency: rec.currency || 'VND' }
+          entry.totalAmount += Number(rec.totalAmount ?? 0)
+          entry.staffCount += 1
+          aggMap.set(rec.periodId, entry)
+        }
+      })
+    }
+
+    return periods.map((p) => {
       const year = Number(p.period.split('-')[0])
       const month = Number(p.period.split('-')[1])
+      const agg = aggMap.get(p.id)
       return {
         ...p,
         year,
         month,
-      } as PayrollPeriod
+        totalAmount: agg?.totalAmount ?? 0,
+        staffCount: agg?.staffCount ?? 0,
+        currency: agg?.currency ?? 'VND',
+      } as unknown as PayrollPeriod
     })
   }
 
@@ -584,12 +874,24 @@ export class PayrollService {
         orderBy: { effectiveFrom: 'desc' },
       })
 
-      const perClassRate = payRates.find((r: any) => r.type === 'PER_CLASS' || r.type === 'HOURLY')
+      const perClassRate = payRates.find((r: any) => r.type === 'PER_CLASS')
+      const hourlyRate = payRates.find((r: any) => r.type === 'HOURLY')
       const perHeadRate = payRates.find((r: any) => r.type === 'PER_HEAD')
 
-      const baseAmount = perClassRate ? Number(perClassRate.amount) : 0
+      const durationHours = Math.max(
+        0.25,
+        (new Date(session.endsAt).getTime() - new Date(session.startsAt).getTime()) / 3_600_000,
+      )
+      const baseAmount = perClassRate
+        ? Number(perClassRate.amount)
+        : hourlyRate
+          ? Math.round(Number(hourlyRate.amount) * durationHours)
+          : 0
       const perStudentBonus = perHeadRate ? Number(perHeadRate.amount) : 0
-      const currency = 'VND'
+      const org = tx.organization?.findUnique
+        ? await tx.organization.findUnique({ where: { id: ctx.organizationId }, select: { currency: true } }).catch(() => null)
+        : null
+      const currency = (org?.currency as string | undefined) || 'VND'
 
       // 6. Tính toán thu nhập: totalPay = baseAmount + (attendeeCount * perStudentBonus)
       const basePay = baseAmount
@@ -817,12 +1119,24 @@ export class PayrollService {
         orderBy: { effectiveFrom: 'desc' },
       })
 
-      const perClassRate = payRates.find((r: any) => r.type === 'PER_CLASS' || r.type === 'HOURLY')
+      const perClassRate = payRates.find((r: any) => r.type === 'PER_CLASS')
+      const hourlyRate = payRates.find((r: any) => r.type === 'HOURLY')
       const perHeadRate = payRates.find((r: any) => r.type === 'PER_HEAD')
 
-      const baseAmount = perClassRate ? Number(perClassRate.amount) : 0
+      const durationHours = Math.max(
+        0.25,
+        (new Date(session.endsAt).getTime() - new Date(session.startsAt).getTime()) / 3_600_000,
+      )
+      const baseAmount = perClassRate
+        ? Number(perClassRate.amount)
+        : hourlyRate
+          ? Math.round(Number(hourlyRate.amount) * durationHours)
+          : 0
       const perStudentBonus = perHeadRate ? Number(perHeadRate.amount) : 0
-      const currency = 'VND'
+      const org = tx.organization?.findUnique
+        ? await tx.organization.findUnique({ where: { id: ctx.organizationId }, select: { currency: true } }).catch(() => null)
+        : null
+      const currency = (org?.currency as string | undefined) || 'VND'
       const basePay = baseAmount
       const bonusPay = attendeeCount * perStudentBonus
       const totalPay = basePay + bonusPay

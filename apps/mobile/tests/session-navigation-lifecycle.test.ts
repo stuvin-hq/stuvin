@@ -23,6 +23,7 @@ vi.mock('../src/screens/ClassDetailModal', () => ({ ClassDetailModal: 'ClassDeta
 vi.mock('../src/screens/AppointmentBookingModal', () => ({ AppointmentBookingModal: 'AppointmentBookingModal' }))
 vi.mock('../src/screens/CustomerBookingsScreen', () => ({ CustomerBookingsScreen: 'CustomerBookingsScreen' }))
 vi.mock('../src/screens/MembershipsScreen', () => ({ MembershipsScreen: 'MembershipsScreen' }))
+vi.mock('../src/screens/PaymentHistoryScreen', () => ({ PaymentHistoryScreen: 'PaymentHistoryScreen' }))
 vi.mock('../src/screens/PaymentCheckoutModal', () => ({ PaymentCheckoutModal: 'PaymentCheckoutModal' }))
 vi.mock('../src/screens/CustomerInboxScreen', () => ({ CustomerInboxScreen: 'CustomerInboxScreen' }))
 vi.mock('../src/screens/ConversationDetailScreen', () => ({ ConversationDetailScreen: 'ConversationDetailScreen' }))

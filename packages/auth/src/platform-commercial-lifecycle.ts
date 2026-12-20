@@ -89,7 +89,7 @@ export class CommercialLifecycleService {
     }
 
     const currentSub = org.platformSubscription
-    const fromStatus: PlatformSubscriptionStatus = currentSub?.status ?? 'TRIAL'
+    const fromStatus: PlatformSubscriptionStatus = currentSub?.status ?? 'ACTIVE'
 
     // Normalize comparison
     const normFrom = fromStatus === 'TRIALING' ? 'TRIAL' : fromStatus
@@ -113,7 +113,7 @@ export class CommercialLifecycleService {
         where: { organizationId },
         create: {
           organizationId,
-          planTier: org.planTier || 'STARTER',
+          planTier: org.planTier || 'FREE',
           status: normTo as PlatformSubscriptionStatus,
           currentPeriodStart: new Date(),
           currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),

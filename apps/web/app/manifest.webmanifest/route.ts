@@ -33,26 +33,62 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!org) {
     const defaultManifest = {
       id: 'stuvin-platform',
-      name: 'STUVIN - Studio Management Platform',
+      name: 'STUVIN — Studio Management & Member App',
       short_name: 'STUVIN',
-      description: 'Phần mềm quản trị studio yoga, pilates, dance và fitness hàng đầu Việt Nam.',
-      start_url: '/',
+      description: 'Nền tảng quản trị studio yoga, pilates, dance và fitness hàng đầu — Dành cho Chủ Studio, Giáo viên và Hội viên.',
+      start_url: '/app',
+      scope: '/',
       display: 'standalone',
-      background_color: '#0F172A',
-      theme_color: '#2DD4BF',
+      orientation: 'portrait-primary',
+      background_color: '#FFFFFF',
+      theme_color: '#4F46E5',
+      categories: ['lifestyle', 'fitness', 'health', 'business'],
       icons: [
         {
-          src: '/logo-icon.png',
+          src: '/icon-192.png',
           sizes: '192x192',
           type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: '/icon-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: '/icon-maskable-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+        {
+          src: '/icon-maskable-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+      ],
+      shortcuts: [
+        {
+          name: 'Chọn không gian làm việc',
+          short_name: 'Workspaces',
+          url: '/workspace-selector',
+          icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+        },
+        {
+          name: 'Cổng hội viên STUVIN',
+          short_name: 'Hội viên',
+          url: '/customer/feed',
+          icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
         },
       ],
     }
-    return new Response(JSON.stringify(defaultManifest), {
+    return new Response(JSON.stringify(defaultManifest, null, 2), {
       status: 200,
       headers: {
-        'Content-Type': 'application/manifest+json',
-        'Cache-Control': 'public, max-age=86400',
+        'Content-Type': 'application/manifest+json; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
       },
     })
   }

@@ -11,7 +11,7 @@ const CheckoutSchema = z.object({
   expectedVersion: z.number().int(),
   tenders: z.array(
     z.object({
-      provider: z.enum(['CASH', 'CARD', 'GIFT_CARD', 'SEPAY', 'MANUAL']),
+      provider: z.enum(['CASH', 'CARD', 'GIFT_CARD', 'SEPAY', 'VNPAY', 'MANUAL']),
       amount: z.number().min(1, 'Tender amount must be greater than 0'),
       giftCardCode: z.string().optional(),
       externalTransactionId: z.string().optional(),
@@ -20,6 +20,7 @@ const CheckoutSchema = z.object({
     }),
   ).min(1, 'At least one tender required'),
   receiptNotes: z.string().optional(),
+  notes: z.string().optional(),
   idempotencyKey: z.string().optional(),
 })
 
@@ -34,9 +35,10 @@ const RefundSchema = z.object({
   ).min(1, 'At least one line item required for refund'),
   refundTenders: z.array(
     z.object({
-      provider: z.enum(['CASH', 'CARD', 'GIFT_CARD', 'SEPAY', 'MANUAL']),
+      provider: z.enum(['CASH', 'CARD', 'GIFT_CARD', 'SEPAY', 'VNPAY', 'MANUAL']),
       amount: z.number().min(1),
       giftCardId: z.string().optional(),
+      referenceCode: z.string().optional(),
       notes: z.string().optional(),
     }),
   ).min(1, 'At least one refund tender required'),
@@ -81,6 +83,19 @@ export async function POST(
           orderId: id,
         }) as unknown as Parameters<typeof service.checkoutOrder>[1]
         const order = await service.checkoutOrder(ctx, checkoutInput)
+        return Response.json({ data: order }, { status: 200 })
+      }
+
+      case 'collect': {
+        const parsed = CheckoutSchema.parse(body)
+        const collectInput = stripUndefined({
+          orderId: id,
+          expectedVersion: parsed.expectedVersion,
+          tenders: parsed.tenders,
+          notes: parsed.notes ?? parsed.receiptNotes,
+          idempotencyKey: parsed.idempotencyKey,
+        }) as unknown as Parameters<typeof service.collectOpenOrder>[1]
+        const order = await service.collectOpenOrder(ctx, collectInput)
         return Response.json({ data: order }, { status: 200 })
       }
 

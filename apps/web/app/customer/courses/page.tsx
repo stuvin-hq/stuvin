@@ -7,7 +7,7 @@ export default async function CustomerCoursesPage() {
   const locale = await getLocale()
   const isVi = locale !== 'en'
   return (
-    <main className="mx-auto max-w-4xl space-y-6 pb-16 font-inter">
+    <div className="mx-auto max-w-4xl space-y-6 pb-16 font-inter">
       <header className="space-y-1">
         <h1 className="font-manrope text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
           {isVi ? 'Khóa học của tôi' : 'My courses'}
@@ -30,6 +30,6 @@ export default async function CustomerCoursesPage() {
           {isVi ? 'Xem lịch lớp học' : 'Browse classes'}
         </Link>
       </div>
-    </main>
+    </div>
   )
 }

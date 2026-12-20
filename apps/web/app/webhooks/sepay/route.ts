@@ -22,6 +22,8 @@ import type { EventBus } from '@stuvin/events'
 import { getEventBus } from '@/lib/event-bus'
 import type { TenantPrismaClient } from '@stuvin/db'
 import { fulfillSettledClassInvoice } from '@stuvin/class'
+import { createPosOrderService } from '@/lib/service-factory'
+import { confirmPaidAppointmentForInvoice } from '@/lib/public-payment-settlement'
 import { parseEncryptionKey } from '@stuvin/crypto'
 
 class PaymentWebhookConfigurationError extends Error {}
@@ -80,14 +82,28 @@ export async function POST(req: NextRequest): Promise<Response> {
       // The settlement transaction already committed PAYMENT_CONFIRMED. Inline
       // fulfillment improves latency; the outbox and recovery scan survive a crash.
       const invoice = await platformPrisma.invoice.findUnique({
-        where: { id: result.invoiceId }, select: { organizationId: true },
+        where: { id: result.invoiceId },
+        select: { organizationId: true, sourceType: true, sourceId: true },
       })
       if (invoice) {
-        await withTenantContext(invoice.organizationId, tx => fulfillSettledClassInvoice(tx, {
-          organizationId: invoice.organizationId, invoiceId: result.invoiceId!,
-        })).catch(() => {
-          console.error('[SePay Webhook] Booking fulfillment deferred to the durable payment command')
-        })
+        if (invoice.sourceType === 'POS_CHECKOUT' && invoice.sourceId) {
+          const posService = createPosOrderService(invoice.organizationId)
+          await posService.settlePaidOrder(invoice.organizationId, invoice.sourceId).catch((err) => {
+            console.error('[SePay Webhook] POS order settlement failed:', err)
+          })
+        } else if (invoice.sourceType === 'PACKAGE') {
+          await withTenantContext(invoice.organizationId, (tx) =>
+            confirmPaidAppointmentForInvoice(tx, invoice.organizationId, result.invoiceId!),
+          ).catch((err) => {
+            console.error('[SePay Webhook] Appointment confirmation failed:', err)
+          })
+        } else {
+          await withTenantContext(invoice.organizationId, tx => fulfillSettledClassInvoice(tx, {
+            organizationId: invoice.organizationId, invoiceId: result.invoiceId!,
+          })).catch(() => {
+            console.error('[SePay Webhook] Booking fulfillment deferred to the durable payment command')
+          })
+        }
       }
     }
 

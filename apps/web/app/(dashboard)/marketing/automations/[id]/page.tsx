@@ -1,7 +1,7 @@
 import { AutomationDetailClient } from './automation-detail-client'
 
 export const metadata = {
-  title: 'Journey Details | STUVIN Marketing',
+  title: 'Journey Details',
   description: 'View and manage automation journey steps, versions, and enrollments.',
 }
 

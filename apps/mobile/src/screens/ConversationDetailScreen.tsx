@@ -28,6 +28,7 @@ import { tenantService } from '../services/tenant'
 import { createOperationId, executeIdempotentMutation } from '../services/idempotency'
 import { colors } from '../theme/tokens'
 import { StuvinIcon } from '../components/StuvinIcon'
+import { useLanguage } from '../i18n'
 
 export interface ConversationDetailScreenProps {
   conversationId?: string | undefined
@@ -44,11 +45,12 @@ export function ConversationDetailScreen({
 }: ConversationDetailScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
   const theme = isDarkMode ? colors.dark : colors.light
+  const { l, t, dateLocale } = useLanguage()
   const activeTenant = tenantService.getActiveTenant()
   const targetOrgId = organizationId || activeTenant?.id
 
   const [currentConversationId, setCurrentConversationId] = useState(conversationId)
-  const [studioName, setStudioName] = useState(activeTenant?.name || 'STUVIN Studio')
+  const [studioName, setStudioName] = useState(activeTenant?.name || 'Studio')
   const [messages, setMessages] = useState<CustomerInboxMessage[]>([])
   const [inputText, setInputText] = useState('')
   const [loading, setLoading] = useState(false)
@@ -66,7 +68,7 @@ export function ConversationDetailScreen({
       if (response.studio?.name) setStudioName(response.studio.name)
     } catch {
       setMessages([])
-      setError('Không thể tải tin nhắn. Vui lòng thử lại.')
+      setError(l('Không thể tải tin nhắn. Vui lòng thử lại.', 'Unable to load messages. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -94,12 +96,15 @@ export function ConversationDetailScreen({
           { idempotencyKey: key }
         )
       )
-      if (!result.success) throw new Error('Tin nhắn chưa được gửi.')
+      if (!result.success) throw new Error(l('Tin nhắn chưa được gửi.', 'Message could not be sent.'))
       setCurrentConversationId(result.conversationId)
       setInputText('')
       await loadMessages(result.conversationId)
     } catch (err) {
-      Alert.alert('Không thể gửi tin nhắn', err instanceof Error ? err.message : 'Vui lòng thử lại.')
+      Alert.alert(
+        l('Không thể gửi tin nhắn', 'Could not send message'),
+        err instanceof Error ? err.message : l('Vui lòng thử lại.', 'Please try again.'),
+      )
     } finally {
       setSending(false)
     }
@@ -129,7 +134,7 @@ export function ConversationDetailScreen({
           onPress={onBack}
           style={[styles.circleBackBtn, { borderColor: theme.borderStrong, backgroundColor: theme.bgSurfaceElevated }]}
           accessibilityRole="button"
-          accessibilityLabel="Quay lại"
+          accessibilityLabel={t('back')}
         >
           <Text style={[styles.backText, { color: theme.textPrimary }]}>‹</Text>
         </Pressable>
@@ -145,8 +150,9 @@ export function ConversationDetailScreen({
               {studioName}
             </Text>
             <View style={styles.statusRow}>
-              <View style={styles.onlineDot} />
-              <Text style={[styles.statusText, { color: theme.textSecondary }]}>Trực tuyến</Text>
+              <Text style={[styles.statusText, { color: theme.textSecondary }]}>
+                {l('Tin nhắn studio', 'Studio messaging')}
+              </Text>
             </View>
           </View>
         </View>
@@ -156,7 +162,7 @@ export function ConversationDetailScreen({
           onPress={() => setMenuVisible(true)}
           style={[styles.circleBackBtn, { borderColor: theme.borderStrong, backgroundColor: theme.bgSurfaceElevated }]}
           accessibilityRole="button"
-          accessibilityLabel="Tùy chọn cuộc trò chuyện"
+          accessibilityLabel={l('Tùy chọn cuộc trò chuyện', 'Conversation options')}
         >
           <Text style={[styles.menuDotsText, { color: theme.textPrimary }]}>•••</Text>
         </Pressable>
@@ -175,12 +181,20 @@ export function ConversationDetailScreen({
           ) : undefined
         }
       >
-        {/* Date Divider Badge */}
-        <View style={styles.dateBadgeContainer}>
-          <View style={[styles.dateBadge, { backgroundColor: theme.bgSurfaceMuted, borderColor: theme.borderSubtle }]}>
-            <Text style={[styles.dateBadgeText, { color: theme.textSecondary }]}>Hôm nay</Text>
+        {/* Date Divider Badge (only when messages exist, formatted from real message date) */}
+        {messages.length > 0 && messages[0]?.sentAt && (
+          <View style={styles.dateBadgeContainer}>
+            <View style={[styles.dateBadge, { backgroundColor: theme.bgSurfaceMuted, borderColor: theme.borderSubtle }]}>
+              <Text style={[styles.dateBadgeText, { color: theme.textSecondary }]}>
+                {new Date(messages[0].sentAt).toLocaleDateString(dateLocale, {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                })}
+              </Text>
+            </View>
           </View>
-        </View>
+        )}
 
         {error && <Text style={styles.errorText}>{error}</Text>}
 
@@ -190,10 +204,13 @@ export function ConversationDetailScreen({
               <StuvinIcon name="ChatCircleDots" size={36} color={theme.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
-              Bắt đầu trò chuyện với {studioName}
+              {l(`Bắt đầu trò chuyện với ${studioName}`, `Start a conversation with ${studioName}`)}
             </Text>
             <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-              Bạn có thể hỏi về lịch học, gói tập hoặc yêu cầu hỗ trợ từ studio
+              {l(
+                'Bạn có thể hỏi về lịch học, gói tập hoặc yêu cầu hỗ trợ từ studio',
+                'Ask about class schedules, memberships, or request support from the studio',
+              )}
             </Text>
           </View>
         )}
@@ -235,7 +252,7 @@ export function ConversationDetailScreen({
                       { color: isMe ? 'rgba(255,255,255,0.75)' : theme.textMuted },
                     ]}
                   >
-                    {new Date(message.sentAt).toLocaleTimeString('vi-VN', {
+                    {new Date(message.sentAt).toLocaleTimeString(dateLocale, {
                       hour: '2-digit',
                       minute: '2-digit',
                     })}
@@ -270,7 +287,7 @@ export function ConversationDetailScreen({
           <TextInput
             value={inputText}
             onChangeText={setInputText}
-            placeholder="Your message / Nhập tin nhắn..."
+            placeholder={l('Nhập tin nhắn...', 'Type a message...')}
             placeholderTextColor={theme.textMuted}
             multiline
             style={[styles.input, { color: theme.textPrimary }]}
@@ -287,7 +304,7 @@ export function ConversationDetailScreen({
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Gửi tin nhắn"
+          accessibilityLabel={l('Gửi tin nhắn', 'Send message')}
         >
           <Text style={styles.sendArrowText}>↑</Text>
         </Pressable>
@@ -310,46 +327,30 @@ export function ConversationDetailScreen({
               <View style={{ width: 24, height: 24, marginRight: 12, alignItems: 'center', justifyContent: 'center' }}>
                 <StuvinIcon name="House" size={18} color={theme.textPrimary} />
               </View>
-              <Text style={[styles.sheetOptionText, { color: theme.textPrimary }]}>Go to profile / Thông tin studio</Text>
-            </Pressable>
-
-            <Pressable
-              style={styles.sheetOption}
-              onPress={() => {
-                setMenuVisible(false)
-                Alert.alert('Báo cáo nội dung', 'Cảm ơn bạn. STUVIN sẽ xem xét nội dung này theo tiêu chuẩn cộng đồng.')
-              }}
-            >
-              <View style={{ width: 24, height: 24, marginRight: 12, alignItems: 'center', justifyContent: 'center' }}>
-                <StuvinIcon name="WarningCircle" size={18} color={theme.textPrimary} />
-              </View>
-              <Text style={[styles.sheetOptionText, { color: theme.textPrimary }]}>Report Content</Text>
-            </Pressable>
-
-            <Pressable
-              style={styles.sheetOption}
-              onPress={() => {
-                setMenuVisible(false)
-                Alert.alert('Báo cáo người dùng', 'Cảm ơn bạn. Yêu cầu của bạn đã được gửi tới ban quản trị STUVIN.')
-              }}
-            >
-              <View style={{ width: 24, height: 24, marginRight: 12, alignItems: 'center', justifyContent: 'center' }}>
-                <StuvinIcon name="WarningCircle" size={18} color={theme.textPrimary} />
-              </View>
-              <Text style={[styles.sheetOptionText, { color: theme.textPrimary }]}>Report User</Text>
+              <Text style={[styles.sheetOptionText, { color: theme.textPrimary }]}>
+                {l('Xem thông tin studio', 'View studio profile')}
+              </Text>
             </Pressable>
 
             <Pressable
               style={[styles.sheetOption, { borderBottomWidth: 0 }]}
               onPress={() => {
                 setMenuVisible(false)
-                Alert.alert('Chặn người dùng', 'Bạn sẽ không còn nhận tin nhắn từ người dùng này.')
+                Alert.alert(
+                  l('Hỗ trợ STUVIN', 'STUVIN Support'),
+                  l(
+                    'Nếu cần báo cáo sự cố hoặc hỗ trợ về cuộc trò chuyện này, vui lòng gửi email về support@stuvin.com.',
+                    'To report an issue or request help regarding this conversation, please email support@stuvin.com.',
+                  ),
+                )
               }}
             >
               <View style={{ width: 24, height: 24, marginRight: 12, alignItems: 'center', justifyContent: 'center' }}>
-                <StuvinIcon name="X" size={18} color="#ef4444" />
+                <StuvinIcon name="WarningCircle" size={18} color={theme.textPrimary} />
               </View>
-              <Text style={[styles.sheetOptionText, { color: '#ef4444' }]}>Block User</Text>
+              <Text style={[styles.sheetOptionText, { color: theme.textPrimary }]}>
+                {l('Liên hệ hỗ trợ STUVIN', 'Contact STUVIN Support')}
+              </Text>
             </Pressable>
           </View>
         </Pressable>

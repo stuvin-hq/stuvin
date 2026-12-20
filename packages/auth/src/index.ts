@@ -92,6 +92,7 @@ export {
   getPlanDefinition,
   CANONICAL_ADDON_CATALOG,
   PLAN_TIER_ENTITLEMENTS,
+  hasPlanEntitlement,
   BASE_PLAN_QUOTAS,
   PLAN_PRICING,
   UNLIMITED,

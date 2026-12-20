@@ -269,7 +269,11 @@ export default function MediaCollectionsPage() {
                         : 'bg-[var(--state-warning-bg)] text-[var(--state-warning-text)]'
                     }`}
                   >
-                    {col.status === 'PUBLISHED' ? 'Đã xuất bản' : 'Bản nháp'}
+                    {col.status === 'PUBLISHED'
+                      ? (isEn ? 'Published' : 'Đã xuất bản')
+                      : col.status === 'ARCHIVED'
+                      ? (isEn ? 'Archived' : 'Đã lưu trữ')
+                      : (isEn ? 'Draft' : 'Bản nháp')}
                   </span>
                   <Link
                     href={`/portal/on-demand/${col.id}`}

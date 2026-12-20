@@ -407,6 +407,33 @@ async function bookRequest(req: NextRequest): Promise<Response> {
         } catch (emailErr) {
           console.warn("[BookAPI] Email pipeline warning:", emailErr);
         }
+
+        // Trigger published Marketing Automation journeys listening for class.booking_created
+        if (!isWaitlist) {
+          void import("@stuvin/marketing")
+            .then(({ AutomationTriggerService }) =>
+              new AutomationTriggerService().ingestDomainEvent(
+                {
+                  organizationId: schedule.organizationId,
+                  userId: session.user.id,
+                  permissions: ["automation.execute"],
+                },
+                {
+                  eventType: "class.booking_created",
+                  subjectType: "CUSTOMER",
+                  subjectId: attendingProfile.id,
+                  eventId: `book:${enrollment.id}`,
+                  occurredAt: new Date().toISOString(),
+                  payload: {
+                    enrollmentId: enrollment.id,
+                    classScheduleId: schedule.id,
+                    className: schedule.name,
+                  },
+                },
+              ),
+            )
+            .catch(() => {});
+        }
       }
 
       return Response.json({

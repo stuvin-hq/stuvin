@@ -47,18 +47,45 @@ export interface StaffAccountItem {
 
 export function EditStaffRolesModal({
   member,
+  customRoles: initialCustomRoles,
   onClose,
   onSuccess,
 }: {
   member: StaffAccountItem
+  customRoles?: Array<{ id: string; key: string; label: string }> | undefined
   onClose: () => void
   onSuccess?: () => void
 }) {
   const locale = useLocale()
   const isVi = locale !== 'en'
   const queryClient = useQueryClient()
-  const [selectedRole, setSelectedRole] = useState(member.role)
+  const [selectedRole, setSelectedRole] = useState(member.customRoleId || member.role)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const { data: rolesApiData } = useQuery<{
+    roles?: Array<{ id?: string; key: string; label: string; isCustom?: boolean; description?: string }>
+  }>({
+    queryKey: ['staff-roles-for-modal'],
+    queryFn: async () => {
+      const res = await fetch('/api/staff-roles')
+      if (!res.ok) return { roles: [] }
+      return res.json()
+    },
+    staleTime: 60 * 1000,
+  })
+
+  const customRoles = React.useMemo(() => {
+    const fromApi = (rolesApiData?.roles || [])
+      .filter((r) => r.isCustom)
+      .map((r) => ({ id: r.id || r.key, key: r.key, label: r.label, description: r.description }))
+    if (fromApi.length > 0) return fromApi
+    return (initialCustomRoles || []).map((r) => ({
+      id: r.id,
+      key: r.key,
+      label: r.label,
+      description: undefined as string | undefined,
+    }))
+  }, [rolesApiData, initialCustomRoles])
 
   const roleLabels: Record<StaffRoleKey, { label: string; description: string }> = {
     ADMIN: {
@@ -101,10 +128,11 @@ export function EditStaffRolesModal({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['staff-accounts'] })
       queryClient.invalidateQueries({ queryKey: ['staff-detail', member.id] })
+      queryClient.invalidateQueries({ queryKey: ['teachers'] })
       onSuccess?.()
       onClose()
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       setErrorMsg(err.message || (isVi ? 'Lỗi khi lưu vai trò' : 'Error saving roles'))
     },
   })
@@ -159,6 +187,37 @@ export function EditStaffRolesModal({
               </button>
             )
           })}
+
+          {customRoles.length > 0 && (
+            <div className="pt-2 space-y-2">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] px-1">
+                {isVi ? 'Vai trò tùy chỉnh' : 'Custom Roles'}
+              </p>
+              {customRoles.map((cr) => {
+                const isSelected = selectedRole === cr.id || selectedRole === cr.key
+                return (
+                  <button
+                    key={cr.id}
+                    type="button"
+                    onClick={() => setSelectedRole(cr.id)}
+                    className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl border transition-all text-left cursor-pointer ${
+                      isSelected
+                        ? 'border-[var(--brand-primary)] bg-[var(--brand-surface)] text-[var(--brand-text)] border-2 shadow-xs'
+                        : 'border-[var(--border-default)] hover:bg-[var(--bg-surface-hover)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-bold font-manrope">{cr.label}</p>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        {cr.description || (isVi ? 'Vai trò tùy chỉnh của Studio' : 'Studio custom role')}
+                      </p>
+                    </div>
+                    {isSelected && <ShieldCheck size={18} weight="fill" className="text-[var(--brand-text)] shrink-0" />}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         <div className="flex gap-2.5 pt-2">
@@ -203,11 +262,15 @@ export function EditHourlyRateModal({
 
   const updateMutation = useMutation({
     mutationFn: async () => {
-      const num = rate.trim() ? Number(rate) : null
+      const trimmed = rate.trim()
+      const num = trimmed ? Number(trimmed) : null
+      if (num !== null && (!Number.isFinite(num) || num < 0)) {
+        throw new Error(isVi ? 'Mức lương theo giờ phải lớn hơn hoặc bằng 0' : 'Hourly rate must be 0 or greater')
+      }
       const res = await fetch(`/api/staff-accounts/${member.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hourlyRate: num }),
+        body: JSON.stringify({ hourlyRate: num === 0 ? null : num }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.message || json.error || (isVi ? 'Không thể cập nhật lương theo giờ' : 'Failed to update hourly rate'))
@@ -216,10 +279,12 @@ export function EditHourlyRateModal({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['staff-accounts'] })
       queryClient.invalidateQueries({ queryKey: ['staff-detail', member.id] })
+      queryClient.invalidateQueries({ queryKey: ['teachers'] })
+      queryClient.invalidateQueries({ queryKey: ['payroll-hourly-rates'] })
       onSuccess?.()
       onClose()
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       setErrorMsg(err.message || (isVi ? 'Lỗi khi lưu mức lương' : 'Error saving rate'))
     },
   })
@@ -312,17 +377,24 @@ export function EditLocationsModal({
   )
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  // Load locations from studio
-  const { data: locData } = useQuery<{ locations: Array<{ id: string; name: string }> }>({
+  // Load locations from studio (GET /api/locations returns { data: [...] })
+  const {
+    data: locData,
+    isLoading: isLoadingLocations,
+    isError: isLocationsError,
+  } = useQuery<{ data?: Array<{ id: string; name: string }>; locations?: Array<{ id: string; name: string }> }>({
     queryKey: ['locations'],
     queryFn: async () => {
       const res = await fetch('/api/locations')
-      if (!res.ok) return { locations: [] }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || (isVi ? 'Không thể tải danh sách cơ sở' : 'Failed to load locations'))
+      }
       return res.json()
     },
   })
 
-  const locations = locData?.locations || []
+  const locations = locData?.data || locData?.locations || []
 
   const updateMutation = useMutation({
     mutationFn: async () => {
@@ -343,7 +415,7 @@ export function EditLocationsModal({
       onSuccess?.()
       onClose()
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       setErrorMsg(err.message || (isVi ? 'Lỗi khi lưu danh sách cơ sở' : 'Error saving locations'))
     },
   })
@@ -391,7 +463,15 @@ export function EditLocationsModal({
         </p>
 
         <div className="space-y-2 max-h-[260px] overflow-y-auto">
-          {locations.length === 0 ? (
+          {isLoadingLocations ? (
+            <p className="text-xs text-[var(--text-muted)] py-4 text-center">
+              {isVi ? 'Đang tải danh sách cơ sở...' : 'Loading studio locations...'}
+            </p>
+          ) : isLocationsError ? (
+            <p className="text-xs text-[var(--state-danger-text)] py-4 text-center font-medium">
+              {isVi ? 'Không thể tải danh sách cơ sở. Kiểm tra quyền truy cập cơ sở.' : 'Failed to load locations. Check location permissions.'}
+            </p>
+          ) : locations.length === 0 ? (
             <p className="text-xs text-[var(--text-muted)] py-4 text-center">
               {isVi ? 'Chưa có cơ sở nào được cấu hình trong studio này.' : 'No locations configured in this studio.'}
             </p>
@@ -463,6 +543,9 @@ export function EditEmailModal({
 
   const updateMutation = useMutation({
     mutationFn: async () => {
+      if (!name.trim()) {
+        throw new Error(isVi ? 'Vui lòng nhập họ và tên nhân viên' : 'Please enter staff full name')
+      }
       if (!email.trim() || !email.includes('@')) {
         throw new Error(isVi ? 'Vui lòng nhập địa chỉ email hợp lệ' : 'Please enter a valid email address')
       }
@@ -478,10 +561,11 @@ export function EditEmailModal({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['staff-accounts'] })
       queryClient.invalidateQueries({ queryKey: ['staff-detail', member.id] })
+      queryClient.invalidateQueries({ queryKey: ['teachers'] })
       onSuccess?.()
       onClose()
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       setErrorMsg(err.message || (isVi ? 'Lỗi khi cập nhật email' : 'Error updating email'))
     },
   })
@@ -514,6 +598,13 @@ export function EditEmailModal({
           </div>
         )}
 
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            updateMutation.mutate()
+          }}
+          className="space-y-4"
+        >
         <div className="space-y-3">
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-[var(--text-secondary)]">{isVi ? 'Họ và tên' : 'Full Name'}</label>
@@ -547,8 +638,7 @@ export function EditEmailModal({
             {isVi ? 'Hủy' : 'Cancel'}
           </button>
           <button
-            type="button"
-            onClick={() => updateMutation.mutate()}
+            type="submit"
             disabled={updateMutation.isPending}
             className="flex-1 px-4 py-2.5 rounded-xl bg-[#6366F1] hover:bg-[#4F46E5] text-white text-xs font-bold transition-colors disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow-xs"
           >
@@ -556,6 +646,7 @@ export function EditEmailModal({
             {isVi ? 'Lưu thay đổi' : 'Save Changes'}
           </button>
         </div>
+        </form>
       </div>
     </div>
   )
@@ -588,10 +679,12 @@ export function DeleteStaffModal({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['staff-accounts'] })
+      queryClient.invalidateQueries({ queryKey: ['staff-detail', member.id] })
+      queryClient.invalidateQueries({ queryKey: ['teachers'] })
       onSuccess?.()
       onClose()
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       setErrorMsg(err.message || (isVi ? 'Lỗi khi xóa nhân viên' : 'Error deleting staff'))
     },
   })

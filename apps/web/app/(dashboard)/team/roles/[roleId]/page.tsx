@@ -42,6 +42,7 @@ interface RoleDetail {
   slug?: string
   label: string
   description: string
+  descriptionEn?: string
   color: string
   isDefault: boolean
   requiresMFA: boolean
@@ -124,7 +125,7 @@ export default function EditRolePage() {
   useEffect(() => {
     if (roleData) {
       setRoleName(roleData.label)
-      setRoleDesc(roleData.description)
+      setRoleDesc(isVi ? roleData.description : (roleData.descriptionEn || roleData.description))
       const initial = new Set(
         roleData.permissionGroups.filter((g) => g.granted).map((g) => g.key),
       )
@@ -291,7 +292,9 @@ export default function EditRolePage() {
                 </span>
               )}
             </h1>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{roleData.description}</p>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              {isVi ? roleData.description : (roleData.descriptionEn || roleData.description)}
+            </p>
           </div>
         </div>
 

@@ -4,6 +4,8 @@ import React from 'react'
 import Link from 'next/link'
 import { ArrowUpRight } from '@phosphor-icons/react'
 import { useLocale } from 'next-intl'
+import { localizeCategoryName } from '@/lib/blog-localization'
+import { getImageObjectPosition } from '@/lib/image-focal-point'
 
 export interface SolutionsGridArticle {
   id: string
@@ -25,53 +27,58 @@ export interface PublicSolutionsGridProps {
 
 export function PublicSolutionsGrid({ articles }: PublicSolutionsGridProps = {}) {
   const locale = useLocale()
+  const isVi = locale === 'vi'
 
   const defaultCards = [
     {
-      badge: locale === 'vi' ? 'Cẩm nang' : 'Guide',
-      title: locale === 'vi' ? 'Cẩm nang mở studio' : 'Guide for studio opening',
-      desc:
-        locale === 'vi'
-          ? 'Kinh nghiệm lập kế hoạch tài chính, trang thiết bị và tuyển dụng đội ngũ vận hành ban đầu.'
-          : 'Everything you need to launch a profitable boutique fitness or movement studio.',
-      image:
-        'https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=700&q=80',
-      link: '/studios/pilates-studio-software',
+      badge: isVi ? 'Quản Trị Studio' : 'Studio Management',
+      title: isVi
+        ? '5 Bước Tự Động Hóa Check-in & Thanh Toán VietQR Cho Studio Yoga'
+        : '5 Steps to Automate QR Check-In & VietQR Payments for Your Yoga Studio',
+      desc: isVi
+        ? 'Giảm 80% thời gian thao tác tại quầy lễ tân nhờ QR check-in tự động và đối soát VietQR tức thì trên STUVIN.'
+        : 'Cut front-desk bottlenecks by 80% during peak hours using self-service QR check-in and instant VietQR reconciliation on STUVIN.',
+      image: '/images/blog/vietqr-checkin-reception.jpg',
+      link: '/blog/5-buoc-tu-dong-hoa-check-in-vietqr-studio-yoga',
       readingTimeMinutes: 5,
     },
     {
-      badge: locale === 'vi' ? 'Cẩm nang' : 'Guide',
-      title: locale === 'vi' ? 'Cẩm nang vận hành studio' : 'The Fitness Studio Playbook',
-      desc:
-        locale === 'vi'
-          ? 'Chiến lược giữ chân hội viên, khóa ca dạy huấn luyện viên và kiểm soát doanh thu đa cơ sở.'
-          : 'Best practices for member retention, class scheduling, and instructor payroll.',
-      image:
-        'https://images.unsplash.com/photo-1594737625785-a6cbdabd333c?auto=format&fit=crop&w=700&q=80',
-      link: '/features/membership-management',
-      readingTimeMinutes: 6,
+      badge: isVi ? 'Tăng Trưởng & Giữ Chân' : 'Growth & Retention',
+      title: isVi
+        ? 'Bí Quyết Tăng 35% Tỷ Lệ Gia Hạn Gói Tập Nhờ Automation Thông Minh'
+        : 'How Smart Lifecycle Automation Lifts Membership Renewal Rates by 35%',
+      desc: isVi
+        ? 'Thiết lập 4 kịch bản tự động hóa đúng thời điểm giúp giữ chân học viên bền vững trên STUVIN.'
+        : 'Discover four perfectly timed automation triggers that keep members active and renewing on STUVIN.',
+      image: '/images/blog/crm-marketing-automation.jpg',
+      link: '/blog/bi-quyet-tang-ty-le-gia-han-goi-tap-automation',
+      readingTimeMinutes: 4,
     },
     {
-      badge: locale === 'vi' ? 'Webinar' : 'Webinar',
-      title: locale === 'vi' ? 'Hội thảo cùng chuyên gia' : 'Webinars with expert advice',
-      desc:
-        locale === 'vi'
-          ? 'Chia sẻ thực chiến từ các chủ studio Pilates, Yoga và Boutique Gym tăng trưởng hàng đầu.'
-          : 'Actionable tactics from industry leaders on scaling multi-location boutique studios.',
-      image:
-        'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=700&q=80',
-      link: '/customer-stories',
-      readingTimeMinutes: 8,
+      badge: isVi ? 'Hướng Dẫn STUVIN' : 'STUVIN Guides',
+      title: isVi
+        ? 'Hướng Dẫn Thiết Lập Bảng Lương HLV & Chốt Công Chuẩn Xác Trên STUVIN'
+        : 'How to Configure Instructor Payroll & Lock Pay Periods Accurately on STUVIN',
+      desc: isVi
+        ? 'Thiết lập công thức lương theo ca, thưởng bậc thang theo sĩ số và khóa kỳ lương minh bạch trên STUVIN.'
+        : 'Set flat class rates, tiered attendance bonuses, substitute pay, and transparent pay period locks on STUVIN.',
+      image: '/images/blog/studio-analytics-dashboard.jpg',
+      link: '/blog/huong-dan-thiet-lap-bang-luong-hlv-tren-stuvin',
+      readingTimeMinutes: 5,
     },
   ]
 
   const displayCards =
     articles && articles.length > 0
       ? articles.slice(0, 3).map((article) => ({
-          badge: article.category?.name || (locale === 'vi' ? 'Cẩm nang' : 'Guide'),
+          badge: article.category
+            ? localizeCategoryName(article.category.slug, article.category.name, isVi)
+            : isVi
+              ? 'Cẩm nang STUVIN'
+              : 'STUVIN Playbook',
           title: article.title,
           desc: article.excerpt || '',
-          image: article.coverImage || article.featuredImage || '/images/1-hero-mindbody.jpg',
+          image: article.coverImage || article.featuredImage || '/images/blog/vietqr-checkin-reception.jpg',
           link: `/blog/${article.slug}`,
           readingTimeMinutes: article.readingTimeMinutes || null,
         }))
@@ -116,7 +123,7 @@ export function PublicSolutionsGrid({ articles }: PublicSolutionsGridProps = {})
             </h2>
           </div>
           <Link
-            href="/blog/category/guides-tools"
+            href="/blog"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -184,6 +191,7 @@ export function PublicSolutionsGrid({ articles }: PublicSolutionsGridProps = {})
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
+                    objectPosition: getImageObjectPosition(item.image),
                     transition: 'transform 400ms ease',
                   }}
                   onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.04)')}
@@ -226,7 +234,7 @@ export function PublicSolutionsGrid({ articles }: PublicSolutionsGridProps = {})
                     fontWeight: 700,
                     color: '#111827',
                     lineHeight: 1.35,
-                    marginBottom: '14px',
+                    marginBottom: '8px',
                     display: '-webkit-box',
                     WebkitLineClamp: 2,
                     WebkitBoxOrient: 'vertical',
@@ -235,6 +243,24 @@ export function PublicSolutionsGrid({ articles }: PublicSolutionsGridProps = {})
                 >
                   {item.title}
                 </h3>
+
+                {item.desc && (
+                  <p
+                    style={{
+                      fontFamily: 'var(--font-inter)',
+                      fontSize: '14px',
+                      color: '#64748B',
+                      lineHeight: 1.55,
+                      marginBottom: '14px',
+                      display: '-webkit-box',
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {item.desc}
+                  </p>
+                )}
 
                 {/* Read more Link & Reading Time */}
                 <div
@@ -259,7 +285,7 @@ export function PublicSolutionsGrid({ articles }: PublicSolutionsGridProps = {})
                       fontFamily: 'var(--font-inter)',
                     }}
                   >
-                    <span>{locale === 'vi' ? 'Đọc thêm' : 'Read more'}</span>
+                    <span>{isVi ? 'Đọc thêm' : 'Read more'}</span>
                     <ArrowUpRight size={15} weight="bold" />
                   </div>
                   {item.readingTimeMinutes && (
@@ -272,7 +298,7 @@ export function PublicSolutionsGrid({ articles }: PublicSolutionsGridProps = {})
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {item.readingTimeMinutes} min read
+                      {isVi ? `${item.readingTimeMinutes} phút đọc` : `${item.readingTimeMinutes} min read`}
                     </span>
                   )}
                 </div>

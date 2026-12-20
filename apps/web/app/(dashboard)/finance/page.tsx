@@ -32,8 +32,15 @@ function FinanceContent() {
   const isEn = locale === 'en'
 
   const tabParam = searchParams.get('tab')
+  const invoiceParam = searchParams.get('invoice')
   const activeTab = tabParam === 'dunning' || tabParam === 'settings' || tabParam === 'reviews' || tabParam === 'bank-receipts' ? tabParam : 'invoices'
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null)
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(invoiceParam)
+
+  useEffect(() => {
+    if (invoiceParam) {
+      setSelectedInvoiceId(invoiceParam)
+    }
+  }, [invoiceParam])
 
   const handleTabChange = (tab: string) => {
     const params = new URLSearchParams(searchParams.toString())
@@ -159,13 +166,13 @@ function InvoicesTab({
 
   const scope = useStudioIdentity()
   const statusOptions = [
-    { label: isEn ? 'ALL STATUSES' : 'TẤT CẢ TRẠNG THÁI', value: '' },
-    { label: isEn ? 'PAID' : 'PAID (Đã thanh toán)', value: 'PAID' },
-    { label: isEn ? 'PENDING' : 'PENDING (Chờ thanh toán)', value: 'PENDING' },
-    { label: isEn ? 'FAILED' : 'FAILED (Thanh toán lỗi)', value: 'FAILED' },
-    { label: isEn ? 'OVERDUE' : 'OVERDUE (Quá hạn)', value: 'OVERDUE' },
-    { label: isEn ? 'CANCELLED' : 'CANCELLED (Đã hủy)', value: 'CANCELLED' },
-    { label: isEn ? 'REFUNDED' : 'REFUNDED (Đã hoàn tiền)', value: 'REFUNDED' },
+    { label: isEn ? 'All statuses' : 'Tất cả trạng thái', value: '' },
+    { label: isEn ? 'Paid' : 'Đã thanh toán', value: 'PAID' },
+    { label: isEn ? 'Pending' : 'Chờ thanh toán', value: 'PENDING' },
+    { label: isEn ? 'Failed' : 'Thanh toán lỗi', value: 'FAILED' },
+    { label: isEn ? 'Overdue' : 'Quá hạn', value: 'OVERDUE' },
+    { label: isEn ? 'Cancelled' : 'Đã hủy', value: 'CANCELLED' },
+    { label: isEn ? 'Refunded' : 'Đã hoàn tiền', value: 'REFUNDED' },
   ]
 
   const [search, setSearch] = useState('')
@@ -384,11 +391,11 @@ function InvoicesTab({
                   border: 'none',
                   background: 'none',
                   fontSize: '13px',
-                  color: '#334155',
+                  color: 'var(--text-primary)',
                   cursor: 'pointer',
                   textAlign: 'left',
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#F1F5F9')}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-muted)')}
                 onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
               >
                 <FileCsv size={16} style={{ color: '#16A34A' }} />
@@ -407,17 +414,17 @@ function InvoicesTab({
                   alignItems: 'center',
                   gap: '8px',
                   padding: '10px 14px',
-                  borderTop: '1px solid #F1F5F9',
+                  borderTop: '1px solid var(--border-default)',
                   borderBottom: 'none',
                   borderLeft: 'none',
                   borderRight: 'none',
                   background: 'none',
                   fontSize: '13px',
-                  color: '#334155',
+                  color: 'var(--text-primary)',
                   cursor: 'pointer',
                   textAlign: 'left',
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#F1F5F9')}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface-muted)')}
                 onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
               >
                 <FilePdf size={16} style={{ color: '#DC2626' }} />
@@ -514,7 +521,7 @@ function InvoicesTab({
 
                     {/* Amount */}
                     <td style={{ padding: '12px 16px', fontSize: '13px', fontWeight: 700 }}>
-                      {formatMoney(invoice.amount, invoice.currency)}
+                      {formatMoney(invoice.amount, invoice.currency, locale)}
                     </td>
 
                     {/* Payment Method Badge */}
@@ -531,7 +538,11 @@ function InvoicesTab({
 
                     {/* Status */}
                     <td style={{ padding: '12px 16px' }}>
-                      <StatusBadge status={invoice.displayStatus ?? invoice.status} />
+                      {(invoice.displayStatus ?? invoice.status) === 'OVERDUE' ? (
+                        <StatusBadge status="OVERDUE" label={isEn ? 'Overdue' : 'Quá hạn'} />
+                      ) : (
+                        <StatusBadge status={invoice.displayStatus ?? invoice.status} />
+                      )}
                     </td>
 
                     {/* Actions */}
@@ -587,13 +598,14 @@ function SettingsTab() {
   const [bankName, setBankName] = useState('')
   const [accountName, setAccountName] = useState('')
   const [isSaved, setIsSaved] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const webhookUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/api/finance/vietqr`
-      : 'https://pilot-studio.stuvin.vn/api/finance/vietqr'
+      ? `${window.location.origin}/api/webhooks/sepay`
+      : `${process.env.NEXT_PUBLIC_APP_URL || 'https://stuvin.com'}/api/webhooks/sepay`
 
-  // Fetch real provider accounts from DB
+  // Fetch real provider accounts & org finance metadata from DB
   const { data: accountsData } = useQuery({
     queryKey: ['finance', 'provider-accounts'],
     queryFn: async () => {
@@ -604,33 +616,81 @@ function SettingsTab() {
     },
   })
 
+  const { data: orgProfileData } = useQuery({
+    queryKey: ['organization'],
+    queryFn: async () => {
+      const res = await fetch('/api/organization')
+      if (!res.ok) return null
+      const json = await res.json()
+      return json.data || null
+    },
+  })
+
   useEffect(() => {
     if (Array.isArray(accountsData) && accountsData.length > 0) {
-      const acc = accountsData[0]
-      if (acc.bankAccount) setBankAccount(acc.bankAccount)
-      if (acc.bankCode) setBankName(acc.bankCode)
+      const sepayAcc = accountsData.find((a: { provider?: string }) => a.provider === 'SEPAY') || accountsData[0]
+      if (sepayAcc?.bankAccount) setBankAccount(sepayAcc.bankAccount)
+      if (sepayAcc?.bankCode) setBankName(sepayAcc.bankCode)
     }
   }, [accountsData])
 
+  useEffect(() => {
+    const fin = (orgProfileData?.settings as { finance?: { accountHolderName?: string } } | undefined)?.finance
+    if (fin?.accountHolderName) {
+      setAccountName(fin.accountHolderName)
+    }
+  }, [orgProfileData])
+
   // Save mutation
   const saveMutation = useMutation({
-    mutationFn: async (payload: { bankAccount: string; bankCode: string }) => {
+    mutationFn: async (payload: { bankAccount: string; bankCode: string; accountName: string }) => {
+      setSaveError(null)
       const res = await fetch('/api/finance/provider-accounts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider: 'SEPAY',
-          bankAccount: payload.bankAccount,
-          bankCode: payload.bankCode,
+          bankAccount: payload.bankAccount.trim(),
+          bankCode: payload.bankCode.trim(),
         }),
       })
-      if (!res.ok) throw new Error(isEn ? 'Failed to save gateway configuration' : 'Không thể lưu cấu hình cổng thanh toán')
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || (isEn ? 'Failed to save gateway configuration' : 'Không thể lưu cấu hình cổng thanh toán'))
+      }
+
+      if (payload.accountName.trim()) {
+        const currentSettings = (orgProfileData?.settings as Record<string, unknown> | undefined) || {}
+        const currentFinance = (currentSettings.finance as Record<string, unknown> | undefined) || {}
+        const orgRes = await fetch('/api/organization', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            settings: {
+              ...currentSettings,
+              finance: {
+                ...currentFinance,
+                accountHolderName: payload.accountName.trim().toUpperCase(),
+              },
+            },
+          }),
+        })
+        if (!orgRes.ok) {
+          const orgErr = await orgRes.json().catch(() => ({}))
+          throw new Error(orgErr.error || (isEn ? 'Failed to save account holder name' : 'Không thể lưu tên chủ tài khoản'))
+        }
+      }
+
       return res.json()
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['finance', 'provider-accounts'] })
+      queryClient.invalidateQueries({ queryKey: ['organization'] })
       setIsSaved(true)
       setTimeout(() => setIsSaved(false), 3000)
+    },
+    onError: (err: unknown) => {
+      setSaveError(err instanceof Error ? err.message : (isEn ? 'Error saving configuration' : 'Lỗi khi lưu cấu hình'))
     },
   })
 
@@ -642,7 +702,7 @@ function SettingsTab() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault()
-    saveMutation.mutate({ bankAccount, bankCode: bankName })
+    saveMutation.mutate({ bankAccount, bankCode: bankName, accountName })
   }
 
   return (
@@ -727,6 +787,22 @@ function SettingsTab() {
             </button>
           </div>
         </div>
+
+        {saveError && (
+          <div
+            role="alert"
+            style={{
+              padding: '10px 14px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--state-danger-bg)',
+              color: 'var(--state-danger-text)',
+              border: '1px solid var(--state-danger-border)',
+              fontSize: '13px',
+            }}
+          >
+            {saveError}
+          </div>
+        )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '10px' }}>
           <Button

@@ -57,7 +57,7 @@ export function PublicFooter() {
     { label: 'GitHub', href: osConfig.repoUrl, external: true },
     { label: locale === 'vi' ? 'Câu chuyện khách hàng' : 'Customer Stories', href: '/customer-stories' },
     { label: 'Blog', href: '/blog' },
-    { label: locale === 'vi' ? 'Hướng dẫn & Công cụ' : 'Guides & Tools', href: '/blog/category/guides-tools' },
+    { label: locale === 'vi' ? 'Hướng dẫn STUVIN' : 'STUVIN Guides', href: '/blog/category/huong-dan-stuvin' },
   ]
 
   return (

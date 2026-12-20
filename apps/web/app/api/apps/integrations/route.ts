@@ -118,6 +118,31 @@ export async function GET(request: NextRequest): Promise<Response> {
     const metaPixel = readIntegration(integrations.metaPixel);
     const googleReviews = readIntegration(integrations.googleReviews);
 
+    // Canonical marketing settings paths (kept backward-compatible with settings.integrations.*)
+    const rawPixels =
+      rawSettings.pixels && typeof rawSettings.pixels === "object" && !Array.isArray(rawSettings.pixels)
+        ? (rawSettings.pixels as Record<string, unknown>)
+        : {};
+    const effectiveMetaPixelId =
+      (typeof rawPixels.metaPixelId === "string" && rawPixels.metaPixelId.trim()) ||
+      metaPixel.pixelId ||
+      "";
+    const effectiveTiktokPixelId =
+      typeof rawPixels.tiktokPixelId === "string" ? rawPixels.tiktokPixelId.trim() : "";
+    const metaCapiEnabled = Boolean(rawPixels.metaCapiTokenEnc);
+
+    const rawReviewCollector =
+      rawSettings.reviewCollector &&
+      typeof rawSettings.reviewCollector === "object" &&
+      !Array.isArray(rawSettings.reviewCollector)
+        ? (rawSettings.reviewCollector as Record<string, unknown>)
+        : {};
+    const effectiveGooglePlaceUrl =
+      typeof rawReviewCollector.googlePlaceUrl === "string"
+        ? rawReviewCollector.googlePlaceUrl.trim()
+        : "";
+    const effectiveGoogleReviewsId = effectiveGooglePlaceUrl || googleReviews.placeId || "";
+
     // 4. Read Studio Stripe Connected Merchant configuration (Domain A)
     const financeSettings = (
       rawSettings.finance && typeof rawSettings.finance === "object" && !Array.isArray(rawSettings.finance)
@@ -153,7 +178,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       "sepay-vietqr": sepayAccount
         ? {
             status: "CONNECTED",
-            configuredDetails: `Đã kết nối: ${sepayAccount.bankCode || "VietQR"} · ${sepayAccount.bankAccount || "Đang hoạt động"}`,
+            configuredDetails: `${sepayAccount.bankCode || "VietQR"} · ${sepayAccount.bankAccount || "Active"}`,
           }
         : {
             status: "AVAILABLE",
@@ -225,19 +250,28 @@ export async function GET(request: NextRequest): Promise<Response> {
             status: "AVAILABLE",
           },
 
-      "meta-pixel": metaPixel.pixelId
-        ? {
-            status: "CONNECTED",
-            configuredDetails: `Pixel ID: ${metaPixel.pixelId}`,
-          }
-        : {
-            status: "AVAILABLE",
-          },
+      "meta-pixel":
+        effectiveMetaPixelId || effectiveTiktokPixelId
+          ? {
+              status: "CONNECTED",
+              configuredDetails: [
+                effectiveMetaPixelId ? `Meta Pixel: ${effectiveMetaPixelId}` : null,
+                metaCapiEnabled ? "CAPI: Active" : null,
+                effectiveTiktokPixelId ? `TikTok: ${effectiveTiktokPixelId}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            }
+          : {
+              status: "AVAILABLE",
+            },
 
-      "google-reviews": googleReviews.placeId
+      "google-reviews": effectiveGoogleReviewsId
         ? {
             status: "CONNECTED",
-            configuredDetails: `Place ID: ${googleReviews.placeId}`,
+            configuredDetails: effectiveGooglePlaceUrl
+              ? `Google Review Link: ${effectiveGooglePlaceUrl}`
+              : `Place ID: ${googleReviews.placeId}`,
           }
         : {
             status: "AVAILABLE",

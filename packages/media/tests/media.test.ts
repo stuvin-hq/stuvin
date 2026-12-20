@@ -388,31 +388,72 @@ describe.skipIf(!isolatedDatabase)('Phase 4.1: Media Library & On-Demand Video F
     it('fails closed and throws StorageConfigurationError when production environment lacks R2/S3 config', () => {
       const originalNodeEnv = process.env.NODE_ENV
       const originalBucket = process.env.STORAGE_R2_BUCKET_NAME
+      const originalR2Bucket = process.env.R2_BUCKET_NAME
 
       try {
         process.env.NODE_ENV = 'production'
         delete process.env.STORAGE_R2_BUCKET_NAME
+        delete process.env.R2_BUCKET_NAME
         delete process.env.S3_BUCKET_NAME
 
         expect(() => createMediaStorageAdapter()).toThrow(StorageConfigurationError)
       } finally {
         process.env.NODE_ENV = originalNodeEnv
         if (originalBucket) process.env.STORAGE_R2_BUCKET_NAME = originalBucket
+        if (originalR2Bucket) process.env.R2_BUCKET_NAME = originalR2Bucket
+      }
+    })
+
+    it('accepts standard R2_* environment variables in production when MEDIA_SIGNING_SECRET is set', () => {
+      const snapshot = {
+        NODE_ENV: process.env.NODE_ENV,
+        STORAGE_R2_BUCKET_NAME: process.env.STORAGE_R2_BUCKET_NAME,
+        R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
+        R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+        R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+        R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
+        R2_ENDPOINT: process.env.R2_ENDPOINT,
+        MEDIA_SIGNING_SECRET: process.env.MEDIA_SIGNING_SECRET,
+      }
+
+      try {
+        process.env.NODE_ENV = 'production'
+        delete process.env.STORAGE_R2_BUCKET_NAME
+        process.env.R2_BUCKET_NAME = 'stuvin-media'
+        process.env.R2_ACCESS_KEY_ID = 'test-access-key'
+        process.env.R2_SECRET_ACCESS_KEY = 'test-secret-key'
+        process.env.R2_ACCOUNT_ID = 'test-account'
+        process.env.R2_ENDPOINT = 'https://test-account.r2.cloudflarestorage.com'
+        process.env.MEDIA_SIGNING_SECRET = 'prod-signing-secret-32-chars-minimum'
+
+        const adapter = createMediaStorageAdapter()
+        expect(adapter).toBeInstanceOf(S3R2MediaStorageAdapter)
+      } finally {
+        for (const [k, v] of Object.entries(snapshot)) {
+          if (v === undefined) delete process.env[k]
+          else process.env[k] = v
+        }
       }
     })
 
     it('strictly forbids LocalMockMediaStorageAdapter in production even if MEDIA_STORAGE_DRIVER=local or forceLocal=true', () => {
       const originalNodeEnv = process.env.NODE_ENV
       const originalDriver = process.env.MEDIA_STORAGE_DRIVER
+      const originalR2Bucket = process.env.R2_BUCKET_NAME
+      const originalR2Access = process.env.R2_ACCESS_KEY_ID
+      const originalR2Secret = process.env.R2_SECRET_ACCESS_KEY
 
       try {
         process.env.NODE_ENV = 'production'
         process.env.MEDIA_STORAGE_DRIVER = 'local'
         delete process.env.STORAGE_R2_BUCKET_NAME
+        delete process.env.R2_BUCKET_NAME
         delete process.env.S3_BUCKET_NAME
         delete process.env.STORAGE_R2_ACCESS_KEY_ID
+        delete process.env.R2_ACCESS_KEY_ID
         delete process.env.AWS_ACCESS_KEY_ID
         delete process.env.STORAGE_R2_SECRET_ACCESS_KEY
+        delete process.env.R2_SECRET_ACCESS_KEY
         delete process.env.AWS_SECRET_ACCESS_KEY
 
         expect(() => createMediaStorageAdapter()).toThrow(StorageConfigurationError)
@@ -421,7 +462,11 @@ describe.skipIf(!isolatedDatabase)('Phase 4.1: Media Library & On-Demand Video F
         )
       } finally {
         process.env.NODE_ENV = originalNodeEnv
-        process.env.MEDIA_STORAGE_DRIVER = originalDriver
+        if (originalDriver === undefined) delete process.env.MEDIA_STORAGE_DRIVER
+        else process.env.MEDIA_STORAGE_DRIVER = originalDriver
+        if (originalR2Bucket) process.env.R2_BUCKET_NAME = originalR2Bucket
+        if (originalR2Access) process.env.R2_ACCESS_KEY_ID = originalR2Access
+        if (originalR2Secret) process.env.R2_SECRET_ACCESS_KEY = originalR2Secret
       }
     })
 

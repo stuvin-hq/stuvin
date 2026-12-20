@@ -1,7 +1,7 @@
 import React from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
+import { getLocale } from 'next-intl/server'
 import {
   CalendarCheck,
   CreditCard,
@@ -35,19 +35,18 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>
 }) {
   const { slug } = await params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
   const rawStudio = STUDIO_SOLUTIONS[slug]
   if (!rawStudio) {
     return {
-      title: isVi ? 'Giải Pháp Studio | STUVIN Platform' : 'Studio Solutions | STUVIN Platform',
+      title: isVi ? 'Giải Pháp Studio' : 'Studio Solutions',
       description: isVi ? 'Phần mềm quản trị studio boutique hàng đầu Việt Nam.' : 'Leading boutique studio management platform.',
     }
   }
   const studio = isVi ? rawStudio.vi : rawStudio.en
   return {
-    title: `${studio.name} - ${studio.tagline} | STUVIN`,
+    title: `${studio.name} — ${studio.tagline}`,
     description: studio.description,
   }
 }
@@ -88,9 +87,8 @@ export default async function StudioDetailPage({
   params: Promise<{ slug: string }>
 }) {
   const { slug } = await params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
   const rawStudio = STUDIO_SOLUTIONS[slug]
 
   if (!rawStudio) {
@@ -443,7 +441,7 @@ export default async function StudioDetailPage({
                 <ArrowRight size={16} weight="bold" />
               </Link>
               <Link
-                href="/register?type=demo"
+                href="/contact?subject=demo"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -496,7 +494,7 @@ export default async function StudioDetailPage({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Check size={16} weight="bold" color="#2DD4BF" /> {isVi ? '0đ Phí khởi tạo' : '0đ Setup Fee'}
+              <Check size={16} weight="bold" color="#2DD4BF" /> {isVi ? '0đ Phí khởi tạo' : '$0 Setup Fee'}
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Check size={16} weight="bold" color="#2DD4BF" /> {isVi ? 'VietQR khớp lệnh 3 giây' : 'Sub-second QR payments'}
@@ -1003,7 +1001,7 @@ export default async function StudioDetailPage({
                     <div style={{ fontSize: '12px', color: '#64748B' }}>{isVi ? '32 ca dạy • 384 lượt học viên' : '32 sessions • 384 attendees'}</div>
                   </div>
                 </div>
-                <div style={{ fontWeight: 800, fontSize: '15px', color: '#0D9488' }}>18.400.000đ</div>
+                <div style={{ fontWeight: 800, fontSize: '15px', color: '#0D9488' }}>{isVi ? '18.400.000đ' : '$740'}</div>
               </div>
             </div>
 
@@ -1298,7 +1296,7 @@ export default async function StudioDetailPage({
                 transition: 'all 150ms ease',
               }}
             >
-              <span>{isVi ? 'Khám phá 13 phân hệ tính năng' : 'Explore all 13 feature modules'}</span>
+              <span>{isVi ? 'Khám phá 14 phân hệ tính năng' : 'Explore all 14 feature modules'}</span>
               <ArrowRight size={14} weight="bold" />
             </Link>
           </div>

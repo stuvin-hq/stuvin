@@ -1,5 +1,13 @@
 import { sanitizeDisplayHtml } from '@stuvin/ui/html-sanitizer'
 
+export function getSafeAnnouncementActionUrl(url?: string | null): string | null {
+  if (!url) return null
+  const trimmed = url.trim()
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
+  if (/^https:\/\//i.test(trimmed)) return trimmed
+  return null
+}
+
 export function sanitizeHtmlContent(content: string, isHtml: boolean = false): string {
   if (!content) return ''
   if (!isHtml) {

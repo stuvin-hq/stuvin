@@ -265,5 +265,26 @@ describe('STUVIN P2.2 — Commercial Lifecycle & Studio 360 Test Suite', () => {
       expect(health.factors.productUsage.score).toBe(10)
       expect(health.factors.supportHealth.score).toBe(10)
     })
+
+    it('reports ACTIVE (never TRIAL) for FREE tier studios without a subscription row', async () => {
+      vi.spyOn(prisma.organization, 'findUnique').mockResolvedValueOnce({
+        id: 'org-free-1',
+        planTier: 'FREE',
+        platformSubscription: null,
+        memberships: [{ user: { id: 'u1', disabledAt: null } }],
+      } as any)
+      vi.spyOn(prisma.platformInvoice, 'count').mockResolvedValueOnce(0)
+      vi.spyOn(prisma.platformDunningCase, 'count').mockResolvedValueOnce(0)
+      vi.spyOn(prisma.location, 'count').mockResolvedValueOnce(1)
+      vi.spyOn(prisma.offering, 'count').mockResolvedValueOnce(1)
+      vi.spyOn(prisma.instructorProfile, 'count').mockResolvedValueOnce(1)
+      vi.spyOn(prisma.classSchedule, 'count').mockResolvedValueOnce(2)
+
+      const health = await StudioHealthService.computeStudioHealth('org-free-1')
+
+      expect(health.factors.lifecycleHealth.score).toBe(20)
+      expect(health.factors.lifecycleHealth.note).toBe('Gói Miễn phí — Đang hoạt động (ACTIVE)')
+      expect(health.factors.lifecycleHealth.note).not.toContain('TRIAL')
+    })
   })
 })

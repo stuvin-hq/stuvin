@@ -1,15 +1,18 @@
 /** Durable transactional email delivery for STUVIN. */
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { invoiceReminderDispatchPolicy } from "@stuvin/finance";
 import { withTenantContext, type EmailDispatch } from "@stuvin/db";
 import {
   EmailJournal,
   EmailJournalError,
   ResendJournalTransport,
+  BrevoJournalTransport,
+  SmtpJournalTransport,
   emailPayloadKeys,
   renderStuvinEmail,
   renderPlatformEmail,
   type EmailAuthority,
+  type EmailJournalProvider,
   type JournalEmailTransport,
   type EmailPayloadKeys,
   type StuvinEmailTemplateKey,
@@ -54,7 +57,170 @@ export interface EmailDeliveryRuntime {
   journal: EmailJournal;
   keys: EmailPayloadKeys;
   sender: string;
+  provider?: EmailJournalProvider;
   transport: JournalEmailTransport | null;
+}
+
+export interface EmailProviderReadiness {
+  configuredProvider: string;
+  activeProvider: EmailJournalProvider | null;
+  from: string | null;
+  payloadEncryptionReady: boolean;
+  webhookSecretConfigured: boolean;
+  resend: { configured: boolean; from: string | null };
+  brevo: { configured: boolean; from: string | null; available: boolean };
+  smtp: { configured: boolean; host: string | null; port: number | null; from: string | null };
+}
+
+function isRealKey(val?: string | null): boolean {
+  const s = val?.trim();
+  if (!s) return false;
+  const lower = s.toLowerCase();
+  return !lower.includes("placeholder") && !lower.includes("changeme") && !lower.includes("your_");
+}
+
+export function resolveSmtpConfigFromEnv(env: NodeJS.ProcessEnv = process.env) {
+  const host = (env.SMTP_HOST?.trim() || env.BREVO_SMTP_HOST?.trim() || "") || null;
+  const rawPort = env.SMTP_PORT?.trim() || env.BREVO_SMTP_PORT?.trim();
+  const parsedPort = rawPort ? Number(rawPort) : 587;
+  const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 587;
+  const user = (env.SMTP_USER?.trim() || env.BREVO_SMTP_USER?.trim() || "") || undefined;
+  const pass = (env.SMTP_PASS?.trim() || env.BREVO_SMTP_PASS?.trim() || "") || undefined;
+  const secure = env.SMTP_SECURE === "true" || port === 465;
+  const configured = Boolean(host && (user ? Boolean(pass) : true));
+  return { configured, host, port, secure, user, pass };
+}
+
+function resolveRuntimeEmailEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (
+    env.EMAIL_PAYLOAD_ENCRYPTION_KEY_ID &&
+    env.EMAIL_PAYLOAD_ENCRYPTION_KEY
+  ) {
+    return env;
+  }
+  if (
+    env.VITEST !== "true" &&
+    (env.NODE_ENV !== "production" || env.ALLOW_LOCAL_DATABASE === "true")
+  ) {
+    const seed = env.BETTER_AUTH_SECRET?.trim() || env.AUTH_SECRET?.trim();
+    if (seed && seed.length >= 16) {
+      return {
+        ...env,
+        EMAIL_PAYLOAD_ENCRYPTION_KEY_ID:
+          env.EMAIL_PAYLOAD_ENCRYPTION_KEY_ID || "local-dev-v1",
+        EMAIL_PAYLOAD_ENCRYPTION_KEY:
+          env.EMAIL_PAYLOAD_ENCRYPTION_KEY ||
+          createHmac("sha256", seed)
+            .update("stuvin:email-payload-key:v1")
+            .digest("hex"),
+      };
+    }
+  }
+  return env;
+}
+
+/**
+ * Inspects email delivery readiness across Resend, Brevo REST API, and standard SMTP
+ * (compatible with both STUVIN Cloud and self-hosted STUVIN Community).
+ * Never returns secrets.
+ */
+export function resolveEmailProviderReadiness(
+  env: NodeJS.ProcessEnv = process.env,
+): EmailProviderReadiness {
+  let payloadEncryptionReady = false;
+  try {
+    emailPayloadKeys(resolveRuntimeEmailEnv(env));
+    payloadEncryptionReady = true;
+  } catch {
+    /* report readiness without leaking keys */
+  }
+
+  const from = env.EMAIL_FROM?.trim() || null;
+  const fromBrevo = env.EMAIL_FROM_BREVO?.trim() || from;
+  const configuredProvider = (env.EMAIL_PROVIDER ?? "resend").trim().toLowerCase();
+  const resendConfigured = isRealKey(env.RESEND_API_KEY);
+  const brevoConfigured = isRealKey(env.BREVO_API_KEY);
+  const smtp = resolveSmtpConfigFromEnv(env);
+
+  let activeProvider: EmailJournalProvider | null = null;
+  if (configuredProvider === "resend") {
+    activeProvider = resendConfigured ? "RESEND" : null;
+  } else if (configuredProvider === "brevo") {
+    activeProvider = brevoConfigured ? "BREVO" : null;
+  } else if (configuredProvider === "smtp") {
+    activeProvider = smtp.configured ? "SMTP" : null;
+  } else if (configuredProvider === "auto") {
+    activeProvider = resendConfigured
+      ? "RESEND"
+      : brevoConfigured
+        ? "BREVO"
+        : smtp.configured
+          ? "SMTP"
+          : null;
+  }
+
+  return {
+    configuredProvider,
+    activeProvider,
+    from,
+    payloadEncryptionReady,
+    webhookSecretConfigured: isRealKey(env.EMAIL_RESEND_WEBHOOK_SECRET),
+    resend: {
+      configured: Boolean(payloadEncryptionReady && from && resendConfigured),
+      from: resendConfigured ? from : null,
+    },
+    brevo: {
+      configured: Boolean(payloadEncryptionReady && fromBrevo && brevoConfigured),
+      from: brevoConfigured ? fromBrevo : null,
+      available: true,
+    },
+    smtp: {
+      configured: Boolean(payloadEncryptionReady && from && smtp.configured),
+      host: smtp.configured ? smtp.host : null,
+      port: smtp.configured ? smtp.port : null,
+      from: smtp.configured ? from : null,
+    },
+  };
+}
+
+/**
+ * Build a standalone transport without requiring EmailJournal encryption keys
+ * (used for pre-auth flows such as Sign-up OTP verification).
+ */
+export function resolveDirectEmailTransport(
+  env: NodeJS.ProcessEnv = process.env,
+): { transport: JournalEmailTransport; provider: EmailJournalProvider; sender: string } | null {
+  const configuredProvider = (env.EMAIL_PROVIDER ?? "resend").trim().toLowerCase();
+  const sender = env.EMAIL_FROM?.trim() || "STUVIN <noreply@stuvin.com>";
+  const brevoSender = env.EMAIL_FROM_BREVO?.trim() || sender;
+  const resendKey = isRealKey(env.RESEND_API_KEY) ? env.RESEND_API_KEY!.trim() : null;
+  const brevoKey = isRealKey(env.BREVO_API_KEY) ? env.BREVO_API_KEY!.trim() : null;
+  const smtp = resolveSmtpConfigFromEnv(env);
+
+  const tryResend = () =>
+    resendKey ? { transport: new ResendJournalTransport(resendKey), provider: "RESEND" as const, sender } : null;
+  const tryBrevo = () =>
+    brevoKey ? { transport: new BrevoJournalTransport(brevoKey), provider: "BREVO" as const, sender: brevoSender } : null;
+  const trySmtp = () =>
+    smtp.configured && smtp.host
+      ? {
+          transport: new SmtpJournalTransport({
+            host: smtp.host,
+            port: smtp.port,
+            secure: smtp.secure,
+            user: smtp.user,
+            pass: smtp.pass,
+          }),
+          provider: "SMTP" as const,
+          sender,
+        }
+      : null;
+
+  if (configuredProvider === "resend") return tryResend();
+  if (configuredProvider === "brevo") return tryBrevo();
+  if (configuredProvider === "smtp") return trySmtp();
+  if (configuredProvider === "auto") return tryResend() ?? tryBrevo() ?? trySmtp();
+  return null;
 }
 export interface EmailDeliveryResult {
   success: boolean;
@@ -76,17 +242,32 @@ export function emailCommandKey(purpose: string, ...facts: string[]): string {
   return `${purpose}:${createHash("sha256").update(JSON.stringify(facts)).digest("hex")}`;
 }
 export function createEmailDeliveryRuntime(): EmailDeliveryRuntime {
-  const keys = emailPayloadKeys();
+  const keys = emailPayloadKeys(resolveRuntimeEmailEnv(process.env));
   const journal = new EmailJournal(keys, undefined, invoiceReminderDispatchPolicy);
   const sender = process.env.EMAIL_FROM?.trim();
   if (!sender) throw new EmailJournalError("EMAIL_SENDER_NOT_CONFIGURED");
-  // A configured sender and purpose key are required even when the command must wait for a provider.
-  if ((process.env.EMAIL_PROVIDER ?? "resend").toLowerCase() !== "resend")
+
+  const configuredProvider = (process.env.EMAIL_PROVIDER ?? "resend").trim().toLowerCase();
+  if (!["resend", "brevo", "smtp", "auto"].includes(configuredProvider)) {
     throw new EmailJournalError("EMAIL_PROVIDER_UNSUPPORTED");
-  const transport = process.env.RESEND_API_KEY?.trim()
-    ? new ResendJournalTransport(process.env.RESEND_API_KEY)
-    : null;
-  return { journal, keys, sender, transport };
+  }
+
+  const direct = resolveDirectEmailTransport(process.env);
+  const provider: EmailJournalProvider =
+    direct?.provider ??
+    (configuredProvider === "brevo"
+      ? "BREVO"
+      : configuredProvider === "smtp"
+        ? "SMTP"
+        : "RESEND");
+
+  return {
+    journal,
+    keys,
+    sender: direct?.sender ?? sender,
+    provider,
+    transport: direct?.transport ?? null,
+  };
 }
 export function emailDeliveryResult(receipt: {
   id: string;
@@ -126,6 +307,7 @@ export async function sendEmailWithDeliveryLog(
   const queued = await runtime.journal.enqueue(payload.authority, {
     commandKey: payload.commandKey,
     purpose: payload.purpose,
+    provider: runtime.provider ?? runtime.transport?.provider ?? "RESEND",
     expiresAt: payload.expiresAt ?? new Date(Date.now() + 86400_000),
     payload: {
       from: runtime.sender,

@@ -27,6 +27,10 @@ vi.mock('next/headers', () => ({
 }))
 
 vi.mock('@/lib/feature-flags', () => ({ requireFeatureFlag: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/lib/app-gate', () => ({
+  requireAppActive: vi.fn().mockResolvedValue(undefined),
+  requirePlanCapability: vi.fn().mockResolvedValue(undefined),
+}))
 
 vi.mock('@stuvin/auth', () => ({
   ForbiddenError: class ForbiddenError extends Error {},

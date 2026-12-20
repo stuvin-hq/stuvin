@@ -17,6 +17,7 @@ import {
 } from "@stuvin/api-client";
 import { mobileApiClient } from "../services/api";
 import { authService } from "../services/auth";
+import { tenantService } from "../services/tenant";
 import { currentNativeScope, useCursorResource } from "../services/use-cursor-resource";
 import {
   createOperationId,
@@ -26,17 +27,22 @@ import { calendarService } from "../services/calendar";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { StuvinIcon } from "../components/StuvinIcon";
 import { type AppScreen, type RouteParams } from "../navigation/routes";
+import { useLanguage } from "../i18n";
 
 export interface CustomerBookingsScreenProps {
   onNavigate?: (screen: AppScreen, params?: RouteParams) => void;
+  onBack?: () => void;
 }
 const bookingKey = (item: CustomerBooking) => `${item.type}:${item.id}`;
 const statusOf = (item: CustomerBooking) => item.displayStatus;
 
 export function CustomerBookingsScreen({
   onNavigate,
+  onBack,
 }: CustomerBookingsScreenProps) {
   const dark = useColorScheme() === "dark";
+  const { l, t, dateLocale } = useLanguage();
+  const activeTenant = tenantService.getActiveTenant();
   const [activeTab, setActiveTab] = useState<"upcoming" | "past">("upcoming");
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const { items, loading, error, nextCursor, refresh, loadMore, scope } =
@@ -79,12 +85,15 @@ export function CustomerBookingsScreen({
   function cancel(item: CustomerBooking) {
     if (!item.canCancel || busy.current || scope !== currentNativeScope() + ':') return;
     Alert.alert(
-      "Xác nhận hủy đặt chỗ",
-      `Hủy lịch ${item.title}? Quyền lợi được xử lý theo chính sách studio.`,
+      l("Xác nhận hủy đặt chỗ", "Confirm cancellation"),
+      l(
+        `Hủy lịch ${item.title}? Quyền lợi được xử lý theo chính sách studio.`,
+        `Cancel ${item.title}? Credits will be handled per studio policy.`,
+      ),
       [
-        { text: "Giữ lại chỗ", style: "cancel" },
+        { text: l("Giữ lại chỗ", "Keep booking"), style: "cancel" },
         {
-          text: "Hủy đặt chỗ",
+          text: l("Hủy đặt chỗ", "Cancel booking"),
           style: "destructive",
           onPress: async () => {
             if (busy.current || scope !== liveScope.current || scope !== currentNativeScope() + ':') return;
@@ -102,7 +111,7 @@ export function CustomerBookingsScreen({
                 key,
                 (idempotencyKey) => {
                   if (request.signal.aborted || scope !== liveScope.current || scope !== currentNativeScope() + ':')
-                    throw new Error("Yêu cầu đã bị hủy.");
+                    throw new Error(l("Yêu cầu đã bị hủy.", "Request cancelled."));
                   return mobileApiClient.portal.cancelBooking(item.id, {
                     type: item.type,
                     idempotencyKey,
@@ -113,16 +122,16 @@ export function CustomerBookingsScreen({
               );
               if (request.signal.aborted || scope !== currentNativeScope() + ':') return;
               if (!result.success)
-                throw new Error(result.message || "Không thể hủy lịch.");
+                throw new Error(result.message || l("Không thể hủy lịch.", "Unable to cancel booking."));
               attempts.current.delete(intent);
               await refresh();
               if (!request.signal.aborted)
-                Alert.alert("Đã xử lý yêu cầu hủy", result.message);
+                Alert.alert(l("Đã xử lý yêu cầu hủy", "Cancellation processed"), result.message);
             } catch (cause) {
               if (!request.signal.aborted)
                 Alert.alert(
-                  "Không thể hủy lịch",
-                  cause instanceof Error ? cause.message : "Vui lòng thử lại.",
+                  l("Không thể hủy lịch", "Could not cancel booking"),
+                  cause instanceof Error ? cause.message : l("Vui lòng thử lại.", "Please try again."),
                 );
             } finally {
               if (!request.signal.aborted) {
@@ -142,20 +151,74 @@ export function CustomerBookingsScreen({
         { backgroundColor: dark ? "#0f172a" : "#f8fafc" },
       ]}
     >
-      <View style={styles.header}>
+      <View
+        style={[
+          styles.header,
+          {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            backgroundColor: dark ? "#1e293b" : "#ffffff",
+            borderBottomColor: dark ? "#334155" : "#e2e8f0",
+          },
+        ]}
+      >
+        {onBack && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("back")}
+            onPress={onBack}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 19,
+              borderWidth: 1,
+              borderColor: dark ? "#334155" : "#e2e8f0",
+              backgroundColor: dark ? "#1e293b" : "#ffffff",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text style={{ fontSize: 20, color: dark ? "#f8fafc" : "#0f172a", lineHeight: 22 }}>‹</Text>
+          </Pressable>
+        )}
         <Text
           style={[styles.headerTitle, { color: dark ? "#f8fafc" : "#0f172a" }]}
         >
-          Lịch đặt của tôi
+          {t("profileMyBookings")}
         </Text>
       </View>
-      {onNavigate && <Pressable accessibilityRole="button" onPress={() => onNavigate('AppointmentBookingModal')} style={{paddingHorizontal:20,paddingVertical:12}}>
-        <Text style={{color:dark?'#a5b4fc':'#4338ca',textDecorationLine:'underline'}}>Kiểm tra yêu cầu đặt lịch đã gửi</Text>
-      </Pressable>}
+      {onNavigate && (
+        <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => onNavigate('AppointmentBookingModal')}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: dark ? '#334155' : '#e2e8f0',
+              backgroundColor: dark ? '#1e293b' : '#ffffff',
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <StuvinIcon name="Clock" size={16} color={dark ? '#818cf8' : '#4f46e5'} />
+              <Text style={{ color: dark ? '#f8fafc' : '#0f172a', fontWeight: '700', fontSize: 13 }}>
+                {l("Đặt lịch hẹn dịch vụ riêng", "Book a private appointment")}
+              </Text>
+            </View>
+            <Text style={{ color: dark ? '#818cf8' : '#4f46e5', fontWeight: '700', fontSize: 15 }}>›</Text>
+          </Pressable>
+        </View>
+      )}
       <SegmentedControl<"upcoming" | "past">
         options={[
-          { id: "upcoming", label: "Sắp tới", badge: upcoming.length },
-          { id: "past", label: "Lịch sử" },
+          { id: "upcoming", label: l("Sắp tới", "Upcoming"), badge: upcoming.length },
+          { id: "past", label: l("Lịch sử", "History") },
         ]}
         selectedId={activeTab}
         onSelect={setActiveTab}
@@ -181,7 +244,7 @@ export function CustomerBookingsScreen({
                 disabled={loading}
                 style={styles.exploreBtn}
               >
-                <Text style={styles.exploreBtnText}>Thử lại</Text>
+                <Text style={styles.exploreBtnText}>{l("Thử lại", "Retry")}</Text>
               </Pressable>
             </View>
           ) : null
@@ -195,13 +258,18 @@ export function CustomerBookingsScreen({
                 style={styles.exploreBtn}
               >
                 <Text style={styles.exploreBtnText}>
-                  {loading ? "Đang tải…" : "Xem thêm lịch đặt"}
+                  {loading ? l("Đang tải…", "Loading…") : l("Xem thêm lịch đặt", "Load more bookings")}
                 </Text>
               </Pressable>
             )}
-            <Text style={styles.emptySub}>
-              Đã tải {items.length} lịch đặt. Giờ hiển thị theo múi giờ studio.
-            </Text>
+            {items.length > 0 && (
+              <Text style={[styles.emptySub, { color: dark ? "#94a3b8" : "#64748b" }]}>
+                {l(
+                  `Đã tải ${items.length} lịch đặt. Giờ hiển thị theo múi giờ studio.`,
+                  `Loaded ${items.length} bookings. Times shown in studio timezone.`,
+                )}
+              </Text>
+            )}
           </View>
         }
         ListEmptyComponent={
@@ -219,14 +287,18 @@ export function CustomerBookingsScreen({
                 ]}
               >
                 {activeTab === "upcoming"
-                  ? "Không có lịch sắp tới trong các trang đã tải"
-                  : "Chưa có lịch sử trong các trang đã tải"}
+                  ? l("Không có lịch sắp tới trong các trang đã tải", "No upcoming bookings")
+                  : l("Chưa có lịch sử trong các trang đã tải", "No past bookings yet")}
               </Text>
               <Pressable
-                onPress={() => onNavigate?.("ClassesSchedule")}
+                onPress={() => onNavigate?.(activeTenant ? "ClassesSchedule" : "DiscoverStudios")}
                 style={styles.exploreBtn}
               >
-                <Text style={styles.exploreBtnText}>Xem thời khóa biểu</Text>
+                <Text style={styles.exploreBtnText}>
+                  {activeTenant
+                    ? l("Xem thời khóa biểu", "Browse schedule")
+                    : l("Khám phá studio", "Discover studios")}
+                </Text>
               </Pressable>
             </View>
           ) : null
@@ -250,10 +322,10 @@ export function CustomerBookingsScreen({
               {item.title}
             </Text>
             <Text style={styles.metaText}>
-              {item.studioName} · {item.teacherName ?? "Chưa phân công"}
+              {item.studioName} · {item.teacherName ?? l("Chưa phân công", "Unassigned")}
             </Text>
             <Text style={styles.timeText}>
-              {new Date(item.startAt).toLocaleString("vi-VN", {
+              {new Date(item.startAt).toLocaleString(dateLocale, {
                 timeZone: item.timezone,
                 dateStyle: "medium",
                 timeStyle: "short",
@@ -262,10 +334,10 @@ export function CustomerBookingsScreen({
             </Text>
             <Text style={styles.metaText}>
               {item.locationProvidedAfterBooking
-                ? "Studio sẽ gửi riêng địa điểm"
+                ? l("Studio sẽ gửi riêng địa điểm", "Location shared after booking")
                 : [item.locationName, item.roomName]
                     .filter(Boolean)
-                    .join(" · ") || "Chưa có thông tin địa điểm"}
+                    .join(" · ") || l("Chưa có thông tin địa điểm", "Location TBD")}
             </Text>
             <Text style={styles.statusText}>
               {customerBookingStatusLabel(statusOf(item))}
@@ -282,14 +354,14 @@ export function CustomerBookingsScreen({
                 onNavigate('AppointmentPayment', { appointmentId: item.id, organizationId: item.organizationId,
                   viewerUserId: user.id, viewerSessionId: sessionId, viewerGeneration: authService.getActiveGeneration() })
               }}
-            ><Text style={styles.actionBtnSecText}>Thanh toán / xem đơn</Text></Pressable> : null}
+            ><Text style={styles.actionBtnSecText}>{l("Thanh toán / xem đơn", "Pay / view invoice")}</Text></Pressable> : null}
             {item.isUpcoming && (
               <View style={styles.cardActions}>
                 <Pressable
                   onPress={() => addToCalendar(item)}
                   style={styles.actionBtnSec}
                 >
-                  <Text style={styles.actionBtnSecText}>Thêm vào lịch</Text>
+                  <Text style={styles.actionBtnSecText}>{l("Thêm vào lịch", "Add to calendar")}</Text>
                 </Pressable>
                 {item.canCancel && (
                   <Pressable
@@ -299,8 +371,8 @@ export function CustomerBookingsScreen({
                   >
                     <Text style={styles.actionBtnCancelText}>
                       {cancelingId === bookingKey(item)
-                        ? "Đang hủy…"
-                        : "Hủy đặt chỗ"}
+                        ? l("Đang hủy…", "Cancelling…")
+                        : l("Hủy đặt chỗ", "Cancel booking")}
                     </Text>
                   </Pressable>
                 )}
@@ -317,7 +389,7 @@ export function CustomerBookingsScreen({
                   }
                   style={styles.actionBtnRebook}
                 >
-                  <Text style={styles.actionBtnRebookText}>Xem lớp</Text>
+                  <Text style={styles.actionBtnRebookText}>{l("Xem lớp", "View class")}</Text>
                 </Pressable>
               )}
           </View>

@@ -1,9 +1,32 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
+import { z } from 'zod'
 import { requireTenant } from '@/lib/tenant'
 import { auth, checkPermission, requirePermission, decrementUsage } from '@stuvin/auth'
 import { CustomerProfileService } from '@stuvin/customer'
+import { withTenantContext } from '@stuvin/db'
 import { handleApiError } from '@/lib/api-response'
+
+const UpdateCustomerSchema = z.object({
+  version: z.coerce.number().int().min(1),
+  fullName: z.string().trim().min(1, 'Họ tên không được để trống').max(200).optional(),
+  preferredName: z.string().trim().max(120).nullable().optional(),
+  email: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Email không hợp lệ')
+    .nullable()
+    .optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  dateOfBirth: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || !Number.isNaN(Date.parse(v)), 'Ngày sinh không hợp lệ')
+    .nullable()
+    .optional(),
+  gender: z.enum(['MALE', 'FEMALE', 'OTHER', '']).nullable().optional(),
+  avatarUrl: z.string().trim().max(2048).nullable().optional(),
+})
 
 export async function GET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
@@ -43,28 +66,34 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     }
 
     const { id } = await context.params
-    const body = await request.json()
+    const rawBody = await request.json()
+    const parsed = UpdateCustomerSchema.safeParse(rawBody)
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: parsed.error.issues[0]?.message || 'Dữ liệu cập nhật không hợp lệ',
+          details: parsed.error.flatten(),
+        },
+        { status: 400 },
+      )
+    }
 
-    const version =
-      body.version !== undefined && body.version !== null && !isNaN(Number(body.version))
-        ? Number(body.version)
-        : undefined
-
+    const body = parsed.data
     const updated = await CustomerProfileService.updateProfile({
       organizationId: webCtx.organizationId,
       id,
-      version,
-      fullName: body.fullName !== undefined ? body.fullName : undefined,
-      preferredName: body.preferredName !== undefined ? body.preferredName : undefined,
-      email: body.email !== undefined ? body.email : undefined,
-      phone: body.phone !== undefined ? body.phone : undefined,
+      version: body.version,
+      fullName: body.fullName,
+      preferredName: body.preferredName,
+      email: body.email === '' ? null : body.email,
+      phone: body.phone === '' ? null : body.phone,
       dateOfBirth:
         body.dateOfBirth !== undefined
           ? body.dateOfBirth
             ? new Date(body.dateOfBirth)
             : null
           : undefined,
-      gender: body.gender !== undefined ? (body.gender || null) : undefined,
+      gender: body.gender !== undefined ? (body.gender ? body.gender : null) : undefined,
       avatarUrl: body.avatarUrl !== undefined ? (body.avatarUrl || null) : undefined,
     })
 
@@ -100,11 +129,23 @@ export async function DELETE(_request: NextRequest, context: { params: Promise<{
     }
 
     const { id } = await context.params
-    const archived = await CustomerProfileService.archiveProfile(webCtx.organizationId, id, session.user.id)
+    const existing = await withTenantContext(webCtx.organizationId, (tx) =>
+      tx.customerProfile.findFirst({
+        where: { id, organizationId: webCtx.organizationId, deletedAt: null },
+        select: { id: true, status: true },
+      }),
+    )
+    if (!existing) {
+      return NextResponse.json({ error: 'Khách hàng không tồn tại hoặc đã bị xoá' }, { status: 404 })
+    }
 
-    await decrementUsage(webCtx.organizationId, 'active_students')
+    const deleted = await CustomerProfileService.deleteProfile(webCtx.organizationId, id, session.user.id)
 
-    return NextResponse.json(archived)
+    if (existing.status !== 'ARCHIVED') {
+      await decrementUsage(webCtx.organizationId, 'active_students')
+    }
+
+    return NextResponse.json(deleted)
   } catch (error: unknown) {
     return handleApiError(error)
   }

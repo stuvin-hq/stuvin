@@ -17,4 +17,5 @@ export interface UnifiedSearchResult {
 export interface SearchOptions {
   limit?: number | undefined
   types?: SearchEntityType[] | undefined
+  locale?: 'en' | 'vi' | undefined
 }

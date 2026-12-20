@@ -21,6 +21,7 @@ export type AppScreen =
   | 'AppointmentPayment'
   | 'CustomerBookings'
   | 'Memberships'
+  | 'PaymentHistory'
   | 'PaymentCheckout'
   | 'ConversationDetail'
   | 'CustomerPostDetail'

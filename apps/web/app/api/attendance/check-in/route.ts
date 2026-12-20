@@ -42,9 +42,22 @@ export async function GET(req: NextRequest): Promise<Response> {
     }
     await requirePermission(ctx.userId, ctx.organizationId, 'attendance.read')
 
+    const studioTz = tenant?.timezone || 'Asia/Ho_Chi_Minh'
     const now = new Date()
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
-    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
+    // Compute today's [00:00:00, 23:59:59] in the studio's configured timezone
+    const localDateStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: studioTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now)
+    const tzOffsetMs = (() => {
+      const utcDate = new Date(now.toLocaleString('en-US', { timeZone: 'UTC' }))
+      const tzDate = new Date(now.toLocaleString('en-US', { timeZone: studioTz }))
+      return tzDate.getTime() - utcDate.getTime()
+    })()
+    const startOfDay = new Date(new Date(`${localDateStr}T00:00:00.000Z`).getTime() - tzOffsetMs)
+    const endOfDay = new Date(new Date(`${localDateStr}T23:59:59.999Z`).getTime() - tzOffsetMs)
 
     const activeStatuses: EnrollmentStatus[] = ['BOOKED', 'ACTIVE', 'ATTENDED']
 
@@ -74,19 +87,8 @@ export async function GET(req: NextRequest): Promise<Response> {
       }>
     }
 
-    const whereClause: Prisma.EnrollmentWhereInput = {
-      organizationId: orgId,
-      deletedAt: null,
-    }
-
-    if (search) {
-      whereClause.OR = [
-        { customerProfile: { fullName: { contains: search, mode: 'insensitive' } } },
-        { customerProfile: { phoneNormalized: { contains: search } } },
-        { customerProfile: { phone: { contains: search } } },
-      ]
-    } else {
-      whereClause.OR = [
+    const todayOrOpenScope: Prisma.EnrollmentWhereInput = {
+      OR: [
         {
           classSession: {
             startsAt: { gte: startOfDay, lte: endOfDay },
@@ -97,7 +99,27 @@ export async function GET(req: NextRequest): Promise<Response> {
           classSessionId: null,
           status: { in: activeStatuses },
         },
-      ]
+      ],
+    }
+
+    const whereClause: Prisma.EnrollmentWhereInput = {
+      organizationId: orgId,
+      deletedAt: null,
+      status: { in: activeStatuses },
+      AND: [
+        todayOrOpenScope,
+        ...(search
+          ? [
+              {
+                OR: [
+                  { customerProfile: { fullName: { contains: search, mode: 'insensitive' as const } } },
+                  { customerProfile: { phoneNormalized: { contains: search } } },
+                  { customerProfile: { phone: { contains: search } } },
+                ],
+              },
+            ]
+          : []),
+      ],
     }
 
     const enrollments = (await withTenantContext(orgId, async (tx: Prisma.TransactionClient) => {

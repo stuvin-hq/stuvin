@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { prisma, withTenantContext } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import { requireTenant } from '@/lib/tenant'
 import { auth, requirePermission } from '@stuvin/auth'
 import { handleApiError } from '@/lib/api-response'
@@ -24,43 +24,88 @@ export async function GET(): Promise<Response> {
 
     await requirePermission(session.user.id, tenantCtx.organizationId, 'org.settings.read')
 
-    const org = await prisma.organization.findUnique({
-      where: { id: tenantCtx.organizationId },
-      select: {
-        id: true,
-        name: true,
-        logo: true,
-        timezone: true,
-        currency: true,
-        settings: true,
-      },
-    })
-
-    if (!org) {
-      return NextResponse.json({ error: 'Organization not found', code: 'ORGANIZATION_NOT_FOUND' }, { status: 404 })
-    }
-
-    const [
+    const {
+      org,
       invoicesCount,
       membershipsCount,
       teachersCount,
       payConfigsCount,
       locationsCount,
+      roomsCount,
       templatesCount,
       classesCount,
       offeringsCount,
       studentsCount,
-    ] = await Promise.all([
-      prisma.invoice.count({ where: { organizationId: org.id } }).catch(() => 0),
-      prisma.membership.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 1),
-      prisma.instructorProfile.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 0),
-      prisma.payRate.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 0),
-      prisma.location.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 0),
-      prisma.marketingTemplate.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 0),
-      prisma.classSchedule.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 0),
-      prisma.offering.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 0),
-      prisma.customerProfile.count({ where: { organizationId: org.id, deletedAt: null } }).catch(() => 0),
-    ])
+    } = await withTenantContext(tenantCtx.organizationId, async (tx) => {
+      const organization = await tx.organization.findUnique({
+        where: { id: tenantCtx.organizationId },
+        select: {
+          id: true,
+          name: true,
+          logo: true,
+          timezone: true,
+          currency: true,
+          settings: true,
+        },
+      })
+      if (!organization) {
+        return {
+          org: null,
+          invoicesCount: 0,
+          membershipsCount: 0,
+          teachersCount: 0,
+          payConfigsCount: 0,
+          locationsCount: 0,
+          roomsCount: 0,
+          templatesCount: 0,
+          classesCount: 0,
+          offeringsCount: 0,
+          studentsCount: 0,
+        }
+      }
+
+      const [
+        invCount,
+        memCount,
+        tCount,
+        pCount,
+        locCount,
+        rmCount,
+        tplCount,
+        clsCount,
+        offCount,
+        stuCount,
+      ] = await Promise.all([
+        tx.invoice.count({ where: { organizationId: organization.id } }),
+        tx.membership.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.instructorProfile.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.payRate.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.location.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.room.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.marketingTemplate.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.classSchedule.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.offering.count({ where: { organizationId: organization.id, deletedAt: null } }),
+        tx.customerProfile.count({ where: { organizationId: organization.id, deletedAt: null } }),
+      ])
+
+      return {
+        org: organization,
+        invoicesCount: invCount,
+        membershipsCount: memCount,
+        teachersCount: tCount,
+        payConfigsCount: pCount,
+        locationsCount: locCount,
+        roomsCount: rmCount,
+        templatesCount: tplCount,
+        classesCount: clsCount,
+        offeringsCount: offCount,
+        studentsCount: stuCount,
+      }
+    })
+
+    if (!org) {
+      return NextResponse.json({ error: 'Organization not found', code: 'ORGANIZATION_NOT_FOUND' }, { status: 404 })
+    }
 
     const settings = (org.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, unknown>
     const manualCompleted: string[] = Array.isArray(settings.onboardingCompleted) ? (settings.onboardingCompleted as string[]) : []
@@ -74,7 +119,7 @@ export async function GET(): Promise<Response> {
       'step-1': Boolean(org.timezone && org.currency && org.name),
       'step-2': Boolean(org.logo || brand.primaryColor || brand.logoUrl),
       'step-3': locationsCount > 0,
-      'step-4': locationsCount > 0,
+      'step-4': roomsCount > 0,
       'step-5': teachersCount > 0,
       'step-6': templatesCount > 0 || classesCount > 0,
       'step-7': classesCount > 0,
@@ -145,18 +190,16 @@ export async function POST(req: Request): Promise<Response> {
 
     const { completedStepIds } = parsed.data
 
-    const org = await prisma.organization.findUnique({
-      where: { id: tenantCtx.organizationId },
-      select: { settings: true },
-    })
+    const updated = await withTenantContext(tenantCtx.organizationId, async (tx) => {
+      const org = await tx.organization.findUnique({
+        where: { id: tenantCtx.organizationId },
+        select: { settings: true },
+      })
 
-    if (!org) {
-      return NextResponse.json({ error: 'Organization not found', code: 'ORGANIZATION_NOT_FOUND' }, { status: 404 })
-    }
+      if (!org) return false
 
-    const currentSettings = (org?.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, unknown>
+      const currentSettings = (org.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, unknown>
 
-    await withTenantContext(tenantCtx.organizationId, async (tx) => {
       await tx.organization.update({
         where: { id: tenantCtx.organizationId },
         data: {
@@ -166,7 +209,12 @@ export async function POST(req: Request): Promise<Response> {
           },
         },
       })
+      return true
     })
+
+    if (!updated) {
+      return NextResponse.json({ error: 'Organization not found', code: 'ORGANIZATION_NOT_FOUND' }, { status: 404 })
+    }
 
     // Authoritative Server-Side Onboarding Evaluation
     // ONLY calculateOnboardingCompletion is authorized to mark Organization.onboardingCompleted = true

@@ -16,38 +16,38 @@ describe('STUVIN P2.2-0 — Commercial Catalog & Plan Entitlement Normalization 
     vi.restoreAllMocks()
   })
 
-  // Test 1: FREE active student quota = 30 everywhere
-  it('1. FREE active student quota = 30 everywhere in canonical catalog and base quotas', () => {
-    expect(CANONICAL_PLAN_CATALOG.FREE.quotas.active_students).toBe(30)
-    expect(BASE_PLAN_QUOTAS.FREE.active_students).toBe(30)
-    expect(BASE_PLAN_QUOTAS.FREE.max_students).toBe(30)
+  // Test 1: FREE active student quota = 50 everywhere (v2.0 canonical catalog)
+  it('1. FREE active student quota = 50 everywhere in canonical catalog and base quotas', () => {
+    expect(CANONICAL_PLAN_CATALOG.FREE.quotas.active_students).toBe(50)
+    expect(BASE_PLAN_QUOTAS.FREE.active_students).toBe(50)
+    expect(BASE_PLAN_QUOTAS.FREE.max_students).toBe(50)
   })
 
-  // Test 2: No alternate hardcoded 50 quota remains
-  it('2. No alternate hardcoded 50 quota remains for Free tier', () => {
-    expect(CANONICAL_PLAN_CATALOG.FREE.quotas.active_students).not.toBe(50)
-    expect(BASE_PLAN_QUOTAS.FREE.active_students).not.toBe(50)
-    expect(BASE_PLAN_QUOTAS.FREE.max_students).not.toBe(50)
+  // Test 2: No outdated 30-student quota remains for Free tier
+  it('2. No outdated 30-student quota remains for Free tier', () => {
+    expect(CANONICAL_PLAN_CATALOG.FREE.quotas.active_students).not.toBe(30)
+    expect(BASE_PLAN_QUOTAS.FREE.active_students).not.toBe(30)
+    expect(BASE_PLAN_QUOTAS.FREE.max_students).not.toBe(30)
   })
 
-  // Test 3: STARTER location quota = 2
-  it('3. STARTER location quota = 2', () => {
-    expect(CANONICAL_PLAN_CATALOG.STARTER.quotas.locations).toBe(2)
-    expect(BASE_PLAN_QUOTAS.STARTER.locations).toBe(2)
-    expect(BASE_PLAN_QUOTAS.STARTER.max_locations).toBe(2)
+  // Test 3: STARTER location quota = 1
+  it('3. STARTER location quota = 1', () => {
+    expect(CANONICAL_PLAN_CATALOG.STARTER.quotas.locations).toBe(1)
+    expect(BASE_PLAN_QUOTAS.STARTER.locations).toBe(1)
+    expect(BASE_PLAN_QUOTAS.STARTER.max_locations).toBe(1)
   })
 
-  // Test 4: PROFESSIONAL location quota = 5
-  it('4. PROFESSIONAL location quota = 5', () => {
-    expect(CANONICAL_PLAN_CATALOG.PROFESSIONAL.quotas.locations).toBe(5)
-    expect(BASE_PLAN_QUOTAS.PROFESSIONAL.locations).toBe(5)
-    expect(BASE_PLAN_QUOTAS.PROFESSIONAL.max_locations).toBe(5)
+  // Test 4: PROFESSIONAL (PRO) location quota = 3
+  it('4. PROFESSIONAL location quota = 3', () => {
+    expect(CANONICAL_PLAN_CATALOG.PROFESSIONAL.quotas.locations).toBe(3)
+    expect(BASE_PLAN_QUOTAS.PROFESSIONAL.locations).toBe(3)
+    expect(BASE_PLAN_QUOTAS.PROFESSIONAL.max_locations).toBe(3)
   })
 
-  // Test 5: FREE membership type quota = 2
-  it('5. FREE membership type quota = 2', () => {
-    expect(CANONICAL_PLAN_CATALOG.FREE.quotas.membership_types).toBe(2)
-    expect(BASE_PLAN_QUOTAS.FREE.membership_types).toBe(2)
+  // Test 5: FREE membership type quota = 3
+  it('5. FREE membership type quota = 3', () => {
+    expect(CANONICAL_PLAN_CATALOG.FREE.quotas.membership_types).toBe(3)
+    expect(BASE_PLAN_QUOTAS.FREE.membership_types).toBe(3)
   })
 
   // Test 6: STARTER automation workflow quota = 3
@@ -127,7 +127,7 @@ describe('STUVIN P2.2-0 — Commercial Catalog & Plan Entitlement Normalization 
     expect(readResult.granted).toBe(true)
   })
 
-  it('10. Over-quota create/reactivate fails with QuotaExceededError when exceeding Free 30 students', async () => {
+  it('10. Over-quota create/reactivate fails with QuotaExceededError when exceeding Free 50 students', async () => {
     const orgId = 'org-free-block-create'
 
     vi.spyOn(prisma, '$transaction').mockImplementation(async (callback: any) => {
@@ -143,7 +143,7 @@ describe('STUVIN P2.2-0 — Commercial Catalog & Plan Entitlement Normalization 
     vi.spyOn(prisma.usageCounter, 'findUnique').mockResolvedValue({
       organizationId: orgId,
       resourceKey: 'active_students',
-      used: 30, // At limit
+      used: 50, // At limit
     } as any)
 
     const canAddStudent = await checkQuota(orgId, 'active_students')
@@ -208,8 +208,14 @@ describe('STUVIN P2.2-0 — Commercial Catalog & Plan Entitlement Normalization 
   // Test 12: Capability resolver evaluates canonical plan entitlements consistently
   it('12. Capability resolver evaluates canonical plan entitlements consistently', () => {
     const testCases = [
+      { capability: 'appointments', planTier: 'FREE', subscriptionStatus: 'ACTIVE', expected: true },
       { capability: 'appointments', planTier: 'STARTER', subscriptionStatus: 'ACTIVE', expected: true },
-      { capability: 'appointments', planTier: 'FREE', subscriptionStatus: 'ACTIVE', expected: false },
+      { capability: 'pos.basic', planTier: 'FREE', subscriptionStatus: 'ACTIVE', expected: false },
+      { capability: 'pos.basic', planTier: 'STARTER', subscriptionStatus: 'ACTIVE', expected: true },
+      { capability: 'pos.discounts', planTier: 'STARTER', subscriptionStatus: 'ACTIVE', expected: false },
+      { capability: 'pos.discounts', planTier: 'PRO', subscriptionStatus: 'ACTIVE', expected: true },
+      { capability: 'custom_domain', planTier: 'FREE', subscriptionStatus: 'ACTIVE', expected: false },
+      { capability: 'custom_domain', planTier: 'STARTER', subscriptionStatus: 'ACTIVE', expected: true },
       { capability: 'marketing_tools', planTier: 'STARTER', subscriptionStatus: 'ACTIVE', expected: false },
       { capability: 'marketing_tools', planTier: 'PROFESSIONAL', subscriptionStatus: 'ACTIVE', expected: true },
       { capability: 'pos', planTier: 'PROFESSIONAL', subscriptionStatus: 'RESTRICTED', expected: true },
@@ -217,7 +223,8 @@ describe('STUVIN P2.2-0 — Commercial Catalog & Plan Entitlement Normalization 
       { capability: 'cross_location', planTier: 'PROFESSIONAL', subscriptionStatus: 'ACTIVE', expected: false },
       { capability: 'cross_location', planTier: 'ENTERPRISE', subscriptionStatus: 'ACTIVE', expected: true },
       { capability: 'stuvin_branding_removal', planTier: 'FREE', subscriptionStatus: 'ACTIVE', expected: false },
-      { capability: 'stuvin_branding_removal', planTier: 'STARTER', subscriptionStatus: 'ACTIVE', expected: true },
+      { capability: 'stuvin_branding_removal', planTier: 'STARTER', subscriptionStatus: 'ACTIVE', expected: false },
+      { capability: 'stuvin_branding_removal', planTier: 'PROFESSIONAL', subscriptionStatus: 'ACTIVE', expected: true },
     ]
 
     for (const testCase of testCases) {

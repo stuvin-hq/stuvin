@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocale } from 'next-intl'
 import {
@@ -433,7 +434,12 @@ function CommunityContent() {
                     fontFamily: 'var(--font-manrope)',
                   }}
                 >
-                  {post.title}
+                  <Link
+                    href={`/community/posts/${post.id}`}
+                    style={{ color: 'inherit', textDecoration: 'none' }}
+                  >
+                    {post.title}
+                  </Link>
                 </h3>
 
                 {/* Post Content Preview */}

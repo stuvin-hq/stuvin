@@ -98,24 +98,18 @@ export class ResendWithBrevoFallbackInboxDeliveryProvider implements InboxDelive
       }
     }
 
-    // 3. Fallback: Simulated success if in dev and no keys available
+    // 3. Fail-closed when no live email provider API key is configured.
+    // Never fabricate a simulated SENT success in development or production runtime.
     if (!resendApiKey && !brevoApiKey) {
-      if (process.env.NODE_ENV === 'production') {
-        return {
-          success: false,
-          provider: 'resend_brevo',
-          errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED',
-          errorCategory: 'PERMANENT',
-          deliveryState: 'FAILED',
-          metadata: { reason: 'No production email provider API key configured' },
-        }
-      }
       return {
-        success: true,
-        provider: 'mock-provider',
-        providerMessageId: `mock_msg_${input.deliveryId}`,
-        deliveryState: 'SENT',
-        metadata: { sentAt: new Date().toISOString(), mock: true },
+        success: false,
+        provider: 'resend_brevo',
+        errorCode: 'EMAIL_PROVIDER_NOT_CONFIGURED',
+        errorCategory: 'PERMANENT',
+        deliveryState: 'FAILED',
+        metadata: {
+          reason: 'No email provider API key configured (set RESEND_API_KEY or BREVO_API_KEY)',
+        },
       }
     }
 

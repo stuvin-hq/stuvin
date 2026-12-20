@@ -37,6 +37,22 @@ function generateProductionReferralCode(fullName?: string | null): string {
   return `${nameTag}-${randomBytes(8).toString('hex').toUpperCase()}`
 }
 
+function formatMoneyAmount(amount: number, currency: string, locale: 'vi' | 'en'): string {
+  const normalizedCurrency = (currency || 'VND').toUpperCase()
+  if (normalizedCurrency === 'VND') {
+    return `${amount.toLocaleString(locale === 'en' ? 'en-US' : 'vi-VN')} ₫`
+  }
+  try {
+    return new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'vi-VN', {
+      style: 'currency',
+      currency: normalizedCurrency,
+      maximumFractionDigits: 2,
+    }).format(amount)
+  } catch {
+    return `${amount.toLocaleString(locale === 'en' ? 'en-US' : 'vi-VN')} ${normalizedCurrency}`
+  }
+}
+
 export async function GET(req: NextRequest): Promise<Response> {
   try {
     const session = await auth.api.getSession({ headers: await headers() })
@@ -45,9 +61,39 @@ export async function GET(req: NextRequest): Promise<Response> {
     }
 
     const { searchParams } = new URL(req.url)
-    const hostIdParam = searchParams.get('hostId') || searchParams.get('organizationId') || req.headers.get('x-tenant-id')
+    const explicitHostParam = searchParams.get('hostId') || searchParams.get('organizationId')
+    const headerTenantId = req.headers.get('x-tenant-id')
 
-    // 1. Fetch all customer profiles for this user across all studios
+    // 1. Query B2B Studio Recommendations submitted by this user (always available even with 0 joined studios)
+    const userEmail = session.user.email?.toLowerCase().trim()
+    const b2bReferralsRaw = userEmail
+      ? await prisma.platformStudioReferral.findMany({
+          where: { referrerEmail: userEmail },
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+        })
+      : []
+
+    const b2bReferrals = b2bReferralsRaw.map((b) => ({
+      id: b.id,
+      referralCode: b.referralCode,
+      studioName: b.referralStudioName,
+      contactName: `${b.referralFirstName} ${b.referralLastName}`.trim(),
+      contactEmail: b.referralEmail,
+      contactPhone: b.referralPhone,
+      location: b.referralLocation,
+      status: b.status,
+      createdAt: b.createdAt.toISOString(),
+      referrerRewardMonths: b.referrerRewardMonths,
+      referralRewardMonths: b.referralRewardMonths,
+    }))
+
+    const userSummary = {
+      name: session.user.name || '',
+      email: session.user.email || '',
+    }
+
+    // 2. Fetch all active customer profiles for this user across real non-deleted studios
     const userCustomerProfiles = await prisma.customerProfile.findMany({
       where: { userId: session.user.id, status: 'ACTIVE', deletedAt: null },
       include: {
@@ -59,29 +105,39 @@ export async function GET(req: NextRequest): Promise<Response> {
             logo: true,
             settings: true,
             currency: true,
+            deletedAt: true,
           },
         },
       },
       orderBy: { createdAt: 'asc' },
     })
 
-    // Group distinct hosts
+    // Group distinct real non-deleted hosts (exclude internal system org)
     const hostMap = new Map<string, { id: string; name: string; slug: string; logo: string | null; settings: any; currency: string }>()
     for (const cp of userCustomerProfiles) {
-      if (cp.organization && !hostMap.has(cp.organization.id)) {
-        hostMap.set(cp.organization.id, cp.organization)
+      const org = cp.organization
+      if (
+        org &&
+        !org.deletedAt &&
+        org.id !== 'system' &&
+        org.slug !== 'system-platform' &&
+        !hostMap.has(org.id)
+      ) {
+        hostMap.set(org.id, org)
       }
     }
 
     const availableHosts = Array.from(hostMap.values())
 
-    // 2. Select host
-    if (hostIdParam && !availableHosts.some((h) => h.id === hostIdParam || h.slug === hostIdParam)) {
+    // 3. Select host (enforce 403 only on explicit unauthorized query param; ambient x-tenant-id falls back cleanly)
+    if (explicitHostParam && !availableHosts.some((h) => h.id === explicitHostParam || h.slug === explicitHostParam)) {
       return Response.json({ error: 'Bạn không có quyền truy cập studio này', code: 'STUDIO_ACCESS_DENIED' }, { status: 403 })
     }
-    const selectedHost = hostIdParam
-      ? availableHosts.find((h) => h.id === hostIdParam || h.slug === hostIdParam)
-      : availableHosts[0]
+    const selectedHost = explicitHostParam
+      ? availableHosts.find((h) => h.id === explicitHostParam || h.slug === explicitHostParam)
+      : (headerTenantId
+          ? availableHosts.find((h) => h.id === headerTenantId || h.slug === headerTenantId)
+          : undefined) || availableHosts[0]
 
     if (!selectedHost) {
       return Response.json({
@@ -91,9 +147,12 @@ export async function GET(req: NextRequest): Promise<Response> {
         referralCode: null,
         referralLink: null,
         rewardPolicy: '',
-        stats: { totalReferred: 0, successfulReferrals: 0, earnedRewardFormatted: '0 ₫' },
+        rewardPolicyEn: '',
+        plan: null,
+        stats: { totalReferred: 0, successfulReferrals: 0, earnedRewardFormatted: '0 ₫', earnedRewardFormattedEn: '0 ₫' },
         referredFriends: [],
-        b2bReferrals: [],
+        b2bReferrals,
+        user: userSummary,
       })
     }
 
@@ -155,6 +214,11 @@ export async function GET(req: NextRequest): Promise<Response> {
     // 4. Query host's Referral Plan from Organization.settings (STUVIN Standard: Money Credits & Class Credits)
     const orgSettings = (selectedHost.settings as Record<string, any>) || {}
     const rawPlan = orgSettings.customerReferrals || {}
+    const planEnabled = rawPlan.enabled !== false
+    const qualifyCondition: 'FIRST_CLASS_ATTENDED' | 'FIRST_PURCHASE' =
+      rawPlan.qualifyCondition === 'FIRST_PURCHASE' ? 'FIRST_PURCHASE' : 'FIRST_CLASS_ATTENDED'
+    const currency = selectedHost.currency || 'VND'
+
     const isClassCredit = rawPlan.referrerRewardType === 'CLASS_CREDIT'
     const referrerRewardAmount = Number(rawPlan.referrerRewardAmount) > 0 ? Number(rawPlan.referrerRewardAmount) : (isClassCredit ? 1 : 100000)
     const isRefereeClassCredit = rawPlan.refereeRewardType === 'CLASS_CREDIT'
@@ -162,13 +226,25 @@ export async function GET(req: NextRequest): Promise<Response> {
 
     const referrerRewardFormatted = isClassCredit
       ? `${referrerRewardAmount} buổi tập`
-      : `${referrerRewardAmount.toLocaleString('vi-VN')} ₫ credit`
+      : `${formatMoneyAmount(referrerRewardAmount, currency, 'vi')} credit`
+    const referrerRewardFormattedEn = isClassCredit
+      ? `${referrerRewardAmount} ${referrerRewardAmount === 1 ? 'class credit' : 'class credits'}`
+      : `${formatMoneyAmount(referrerRewardAmount, currency, 'en')} credit`
 
     const refereeRewardFormatted = isRefereeClassCredit
       ? `${refereeRewardAmount} buổi trải nghiệm miễn phí`
-      : `${refereeRewardAmount.toLocaleString('vi-VN')} ₫ credit`
+      : `${formatMoneyAmount(refereeRewardAmount, currency, 'vi')} credit`
+    const refereeRewardFormattedEn = isRefereeClassCredit
+      ? `${refereeRewardAmount} free trial ${refereeRewardAmount === 1 ? 'class' : 'classes'}`
+      : `${formatMoneyAmount(refereeRewardAmount, currency, 'en')} credit`
 
-    const rewardPolicy = `Tặng ${refereeRewardFormatted} cho bạn mới khi đăng ký. Bạn nhận ngay ${referrerRewardFormatted} khi bạn bè hoàn thành buổi tập đầu tiên tại ${selectedHost.name}.`
+    const conditionVi =
+      qualifyCondition === 'FIRST_PURCHASE' ? 'mua gói tập đầu tiên' : 'hoàn thành buổi tập đầu tiên'
+    const conditionEn =
+      qualifyCondition === 'FIRST_PURCHASE' ? 'complete their first purchase' : 'complete their first class'
+
+    const rewardPolicy = `Tặng ${refereeRewardFormatted} cho bạn mới khi đăng ký. Bạn nhận ngay ${referrerRewardFormatted} khi bạn bè ${conditionVi} tại ${selectedHost.name}.`
+    const rewardPolicyEn = `Give friends ${refereeRewardFormattedEn} when they sign up. You earn ${referrerRewardFormattedEn} as soon as they ${conditionEn} at ${selectedHost.name}.`
 
     // 5. Resolve referred friends from ReferralEvents
     const events = referral.events || []
@@ -191,6 +267,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         status: e.status, // PENDING, QUALIFIED, REWARD_GRANTED
         createdAt: e.createdAt.toISOString(),
         rewardFormatted: `+${referrerRewardFormatted}`,
+        rewardFormattedEn: `+${referrerRewardFormattedEn}`,
       }
     })
 
@@ -198,40 +275,22 @@ export async function GET(req: NextRequest): Promise<Response> {
     const totalEarned = successfulReferrals * referrerRewardAmount
     const earnedRewardFormatted = isClassCredit
       ? `${totalEarned} buổi tập`
-      : `${totalEarned.toLocaleString('vi-VN')} ₫`
+      : formatMoneyAmount(totalEarned, currency, 'vi')
+    const earnedRewardFormattedEn = isClassCredit
+      ? `${totalEarned} ${totalEarned === 1 ? 'session' : 'sessions'}`
+      : formatMoneyAmount(totalEarned, currency, 'en')
 
     // 6. Format canonical referral links
     const reqHost = req.headers.get('host') || 'localhost:4000'
-    const protocol = req.headers.get('x-forwarded-proto') || 'http'
     const isLocal = reqHost.includes('localhost')
+    const protocol = req.headers.get('x-forwarded-proto') || (isLocal ? 'http' : 'https')
+    const portSuffix = reqHost.includes(':') ? `:${reqHost.split(':')[1]}` : ':4000'
 
     const hostOrigin = isLocal
-      ? `${protocol}://${selectedHost.slug}.localhost:4000`
+      ? `${protocol}://${selectedHost.slug}.localhost${portSuffix}`
       : `${protocol}://${selectedHost.slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN || 'stuvin.com'}`
 
     const referralLink = `${hostOrigin}/sign-up/member?hostId=${selectedHost.id}&ref=${referral.code}`
-
-    // 7. Query B2B Studio Recommendations submitted by this user
-    const userEmail = session.user.email?.toLowerCase().trim()
-    const b2bReferralsRaw = userEmail ? await prisma.platformStudioReferral.findMany({
-      where: { referrerEmail: userEmail },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-    }) : []
-
-    const b2bReferrals = b2bReferralsRaw.map((b) => ({
-      id: b.id,
-      referralCode: b.referralCode,
-      studioName: b.referralStudioName,
-      contactName: `${b.referralFirstName} ${b.referralLastName}`.trim(),
-      contactEmail: b.referralEmail,
-      contactPhone: b.referralPhone,
-      location: b.referralLocation,
-      status: b.status,
-      createdAt: b.createdAt.toISOString(),
-      referrerRewardMonths: b.referrerRewardMonths,
-      referralRewardMonths: b.referralRewardMonths,
-    }))
 
     return Response.json({
       success: true,
@@ -240,21 +299,29 @@ export async function GET(req: NextRequest): Promise<Response> {
       referralCode: referral.code,
       referralLink,
       rewardPolicy,
+      rewardPolicyEn,
       plan: {
+        enabled: planEnabled,
+        qualifyCondition,
+        currency,
         referrerRewardType: isClassCredit ? 'CLASS_CREDIT' : 'MONEY_CREDIT',
         referrerRewardAmount,
         referrerRewardFormatted,
+        referrerRewardFormattedEn,
         refereeRewardType: isRefereeClassCredit ? 'CLASS_CREDIT' : 'MONEY_CREDIT',
         refereeRewardAmount,
         refereeRewardFormatted,
+        refereeRewardFormattedEn,
       },
       stats: {
         totalReferred: events.length,
         successfulReferrals,
         earnedRewardFormatted,
+        earnedRewardFormattedEn,
       },
       referredFriends,
       b2bReferrals,
+      user: userSummary,
     })
   } catch (err) {
     console.error('[API /api/customer/referral] Error:', err)
@@ -266,7 +333,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         selectedHost: null,
         referralCode: null,
         referralLink: null,
-        stats: { totalReferred: 0, successfulReferrals: 0, earnedRewardFormatted: '0 ₫' },
+        stats: { totalReferred: 0, successfulReferrals: 0, earnedRewardFormatted: '0 ₫', earnedRewardFormattedEn: '0 ₫' },
         referredFriends: [],
         b2bReferrals: [],
       },

@@ -172,6 +172,10 @@ async function main() {
   // 3. Seed Default Plan Quotas (Canonical STUVIN Open-Core + Cloud v2.0)
   const { seedCanonicalPlanQuotas } = await import('../src/seed-plan-quotas')
   await seedCanonicalPlanQuotas(prisma)
+
+  // 4. Seed Canonical Platform RBAC Roles & Permissions
+  const { seedPlatformRbac } = await import('../src/seed-platform-rbac')
+  await seedPlatformRbac(prisma)
 }
 
 main()

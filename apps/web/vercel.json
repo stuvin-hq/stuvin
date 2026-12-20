@@ -1,0 +1,33 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/jobs/subscription-lifecycle",
+      "schedule": "0 1 * * *"
+    },
+    {
+      "path": "/api/jobs/class-reminder",
+      "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/jobs/email-retry",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/jobs/pos-expire-holds",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/jobs/payroll-automation",
+      "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/jobs/retention-sweep",
+      "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/jobs/marketing-automations",
+      "schedule": "*/30 * * * *"
+    }
+  ]
+}

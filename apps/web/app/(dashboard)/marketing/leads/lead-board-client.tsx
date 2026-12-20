@@ -144,6 +144,7 @@ export function LeadBoardClient() {
           phone: formData.phone.trim() || undefined,
           source: formData.source,
           sourceKey: formData.sourceKey.trim() || undefined,
+          pipelineStageId: stages[0]?.id || undefined,
           initialNote: formData.initialNote.trim() || undefined,
           idempotencyKey: `lead_create_${Date.now()}`,
         }),
@@ -492,6 +493,7 @@ export function LeadBoardClient() {
       {/* ── Modal: Thêm khách tiềm năng mới ── */}
       {showCreateModal && (
         <div
+          onClick={() => setShowCreateModal(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -503,8 +505,16 @@ export function LeadBoardClient() {
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setShowCreateModal(false)
+            }}
             style={{
               width: '460px',
+              maxWidth: 'calc(100vw - 32px)',
               backgroundColor: 'var(--color-surface)',
               borderRadius: '14px',
               border: '1px solid var(--color-border)',

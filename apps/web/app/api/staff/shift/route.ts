@@ -1,13 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
-import { auth, requirePermission } from '@stuvin/auth'
+import { auth, requirePermission, ForbiddenError } from '@stuvin/auth'
 import { StaffShiftService } from '@stuvin/team'
 import { handleApiError } from '@/lib/api-response'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_req: NextRequest): Promise<Response> {
+async function requireShiftAccess(
+  userId: string,
+  organizationId: string,
+  primaryPermission: 'team.read' | 'team.write',
+): Promise<void> {
+  try {
+    await requirePermission(userId, organizationId, primaryPermission)
+  } catch (err) {
+    if (err instanceof ForbiddenError) {
+      // Allow studio front-desk / instructor staff to clock in/out of their own shift
+      await requirePermission(userId, organizationId, 'staff.shift.clock')
+      return
+    }
+    throw err
+  }
+}
+
+export async function GET(req?: NextRequest): Promise<Response> {
+  void req
   try {
     const tenantCtx = await requireTenant()
     const reqHeaders = await headers()
@@ -17,7 +35,7 @@ export async function GET(_req: NextRequest): Promise<Response> {
       return NextResponse.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 })
     }
 
-    await requirePermission(session.user.id, tenantCtx.organizationId, 'team.read')
+    await requireShiftAccess(session.user.id, tenantCtx.organizationId, 'team.read')
 
     const overview = await StaffShiftService.getShiftOverview(tenantCtx.organizationId, session.user.id)
 
@@ -37,7 +55,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       return NextResponse.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 })
     }
 
-    await requirePermission(session.user.id, tenantCtx.organizationId, 'team.write')
+    await requireShiftAccess(session.user.id, tenantCtx.organizationId, 'team.write')
 
     const body = await req.json()
     const { action, notes } = body // 'clock_in' | 'clock_out'

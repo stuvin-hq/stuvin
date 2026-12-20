@@ -2,6 +2,7 @@ import {
   evaluateAccessControl,
   type EvaluationContext,
 } from "../access-control";
+import { isAppEligibleForPlan } from "./application-catalog";
 import type { NavItemConfig } from "./navigation-data";
 
 /** The same capability filtering applies to drawer, sidebar and every nested link. */
@@ -13,7 +14,12 @@ export function visibleNavigation(
 ): NavItemConfig[] {
   return items.flatMap((item) => {
     if (item.id === "onboarding" && onboardingRemainingCount === 0) return [];
-    if (item.appId && activeApps[item.appId] !== true) return [];
+    if (item.appId) {
+      if (activeApps[item.appId] !== true) return [];
+      if (context.planTier && !isAppEligibleForPlan(item.appId, context.planTier)) {
+        return [];
+      }
+    }
     if (!evaluateAccessControl(item, context).accessible) return [];
     return [
       {

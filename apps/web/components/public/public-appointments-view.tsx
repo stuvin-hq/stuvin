@@ -3,30 +3,34 @@
 /**
  * apps/web/components/public/public-appointments-view.tsx
  *
- * Full STUVIN-Parity Book Appointments Progressive Flow:
+ * Production-Ready Book Appointments Progressive Flow:
  * - Step 1: APPOINTMENT TYPE (Category Selection)
- * - Step 2: SERVICE (Duration, Price, Multi-service Info, Book CTA)
- * - Step 3: LOCATION (Studio Location Selection)
- * - Step 4: PICK AN AVAILABLE TIME (7-Day Week Calendar, 30-min Slot Grid, Timezone Selector)
- * - Step 5: ADDITIONAL INFORMATION (Referral, Birthday, Injury Notes, Guest Profile)
- * - Step 6: PRICE BREAKDOWN & PAYMENT (Tax, Card Fee, Promo Code, Payment Modes, Reserve CTA)
- * - Confirmation View: Real DB Appointment Confirmation & VietQR / Invoice details
+ * - Step 2: SERVICE (Duration, Price, Book CTA)
+ * - Step 3: LOCATION & OPTIONAL INSTRUCTOR
+ * - Step 4: PICK AN AVAILABLE TIME (Studio-timezone 7-Day Week Grid, 30-min Slots)
+ * - Step 5: ADDITIONAL INFORMATION & CONTACT DETAILS
+ * - Step 6: SERVER-PARITY PRICE BREAKDOWN, REAL PROMO CODES, WAIVER MODAL & PAYMENT
+ * - Confirmation View: Real DB Appointment Confirmation & VietQR / Pay at Studio details
  *
  * 100% Production Ready. Zero Mock Data.
  */
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   CaretDown,
   CaretLeft,
   CaretRight,
   CheckCircle,
+  Clock,
   Tag,
   Lock,
   SpinnerGap,
-  CreditCard,
   QrCode,
+  CreditCard,
+  Storefront,
   Check,
+  Copy,
+  X,
 } from '@phosphor-icons/react'
 import { formatMoney } from '@/lib/money'
 
@@ -40,15 +44,51 @@ export interface PublicAppointmentServiceItem {
   currency: string
 }
 
+export interface StudioWaiverConfig {
+  required?: boolean
+  title?: string
+  text?: string
+}
+
+export interface StudioTaxConfig {
+  salesTaxIncluded?: boolean
+  defaultTaxRatePercent?: number
+}
+
 export interface PublicAppointmentsViewProps {
+  organizationId: string
   studioName: string
   timezone: string
   currency: string
   locale?: string
+  advanceBookingDays?: number
+  stripeEnabled?: boolean
+  waiver?: StudioWaiverConfig | null
+  taxConfig?: StudioTaxConfig | null
   appointmentServices: PublicAppointmentServiceItem[]
   locations: Array<{ id: string; name: string; address?: string | null }>
   teachers: Array<{ id: string; fullName: string; avatarUrl?: string | null }>
-  onSuccessBooking?: (data: any) => void
+  onSuccessBooking?: (data: ConfirmedBookingSummary) => void
+}
+
+interface ConfirmedBookingSummary {
+  invoiceId?: string
+  paymentCode?: string
+  totalAmount?: number
+  currency?: string
+  paymentMethod?: 'VIETQR' | 'STRIPE' | 'PAY_AT_STUDIO'
+  vietqr?: {
+    qrUrl?: string
+    bankAccount?: string
+    bankCode?: string
+    accountName?: string
+  } | null
+  appointmentId?: string
+  serviceName: string
+  date: string
+  time: string
+  locationName: string
+  instructorName?: string | null
 }
 
 const TIME_SLOTS_30MIN = [
@@ -67,14 +107,101 @@ function formatTimeDisplay(timeStr: string): string {
   return `${displayH}:${m} ${ampm}`
 }
 
+function getTodayPartsInTimezone(timeZone: string): { year: number; month: number; day: number; hour: number; minute: number; dateStr: string } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date())
+    const map: Record<string, number> = {}
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = Number(p.value)
+    }
+    const year = map.year ?? new Date().getFullYear()
+    const month = map.month ?? (new Date().getMonth() + 1)
+    const day = map.day ?? new Date().getDate()
+    const hour = map.hour === 24 ? 0 : (map.hour ?? 0)
+    const minute = map.minute ?? 0
+    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    return { year, month, day, hour, minute, dateStr }
+  } catch {
+    const now = new Date()
+    const year = now.getFullYear()
+    const month = now.getMonth() + 1
+    const day = now.getDate()
+    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    return { year, month, day, hour: now.getHours(), minute: now.getMinutes(), dateStr }
+  }
+}
+
+function formatYmdForDisplay(dateStr: string, locale: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr)
+  if (!match) return dateStr
+  const utcDate = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+  try {
+    return new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
+      timeZone: 'UTC',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(utcDate)
+  } catch {
+    return dateStr
+  }
+}
+
+function formatTimezoneBadge(tz: string, isVi: boolean): string {
+  const cleanCity = (tz.split('/').pop() || tz).replace(/_/g, ' ')
+  if (tz.includes('Ho_Chi_Minh') || tz.includes('Saigon')) {
+    return isVi ? 'Hồ Chí Minh (GMT+7)' : 'Ho Chi Minh (GMT+7)'
+  }
+  try {
+    const tzName = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      timeZoneName: 'shortOffset',
+    })
+      .formatToParts(new Date())
+      .find((p) => p.type === 'timeZoneName')?.value
+    return tzName ? `${cleanCity} (${tzName})` : cleanCity
+  } catch {
+    return cleanCity
+  }
+}
+
+const SELECT_RESET_STYLE: React.CSSProperties = {
+  width: '100%',
+  padding: '10px 36px 10px 14px',
+  borderRadius: '8px',
+  border: '1px solid #CBD5E1',
+  fontSize: '14px',
+  color: '#0F172A',
+  backgroundColor: '#FFFFFF',
+  backgroundImage: 'none',
+  outline: 'none',
+  appearance: 'none',
+  WebkitAppearance: 'none',
+  MozAppearance: 'none',
+  cursor: 'pointer',
+}
+
 export function PublicAppointmentsView({
+  organizationId,
   studioName,
   timezone,
   currency,
   locale = 'en',
+  advanceBookingDays = 14,
+  stripeEnabled = false,
+  waiver,
+  taxConfig,
   appointmentServices,
   locations,
-  teachers: _teachers,
+  teachers,
   onSuccessBooking,
 }: PublicAppointmentsViewProps) {
   const isVi = locale === 'vi' || locale.startsWith('vi')
@@ -92,6 +219,7 @@ export function PublicAppointmentsView({
   const [selectedCategory, setSelectedCategory] = useState<string>('')
   const [selectedServiceId, setSelectedServiceId] = useState<string>('')
   const [selectedLocationId, setSelectedLocationId] = useState<string>('')
+  const [selectedInstructorId, setSelectedInstructorId] = useState<string>('')
   const [weekOffset, setWeekOffset] = useState<number>(0)
   const [selectedDate, setSelectedDate] = useState<string>('')
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('')
@@ -104,7 +232,7 @@ export function PublicAppointmentsView({
   const [email, setEmail] = useState<string>('')
   const [phone, setPhone] = useState<string>('')
 
-  // Payment & Drop-in states
+  // Payment & Promo states
   const [isDropInExpanded, setIsDropInExpanded] = useState<boolean>(false)
   const [promoCode, setPromoCode] = useState<string>('')
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null)
@@ -112,32 +240,25 @@ export function PublicAppointmentsView({
   const [promoError, setPromoError] = useState<string>('')
   const [isApplyingPromo, setIsApplyingPromo] = useState<boolean>(false)
   const [showPromoInput, setShowPromoInput] = useState<boolean>(false)
-  const [paymentMode, setPaymentMode] = useState<'CARD' | 'GPAY' | 'VIETQR'>('CARD')
-  const [cardNumber, setCardNumber] = useState<string>('')
-  const [cardExpiry, setCardExpiry] = useState<string>('')
-  const [savePaymentMethod, setSavePaymentMethod] = useState<boolean>(false)
-  const [agreeWaiver, setAgreeWaiver] = useState<boolean>(true)
+  const [paymentMode, setPaymentMode] = useState<'VIETQR' | 'STRIPE' | 'PAY_AT_STUDIO'>('VIETQR')
+  const [agreeWaiver, setAgreeWaiver] = useState<boolean>(false)
+  const [showWaiverModal, setShowWaiverModal] = useState<boolean>(false)
+  const [copiedField, setCopiedField] = useState<string | null>(null)
 
   // Submission state & confirmation
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false)
   const [errorMessage, setErrorMessage] = useState<string>('')
-  const [confirmedBooking, setConfirmedBooking] = useState<{
-    invoiceId?: string
-    paymentCode?: string
-    totalAmount?: number
-    currency?: string
-    vietqr?: {
-      qrUrl?: string
-      bankAccount?: string
-      bankCode?: string
-      accountName?: string
+  const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBookingSummary | null>(null)
+
+  // Close waiver modal on Escape
+  useEffect(() => {
+    if (!showWaiverModal) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowWaiverModal(false)
     }
-    appointmentId?: string
-    serviceName: string
-    date: string
-    time: string
-    locationName: string
-  } | null>(null)
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showWaiverModal])
 
   // Active category services
   const categoryServices = useMemo(() => {
@@ -153,49 +274,57 @@ export function PublicAppointmentsView({
   // Effective locations
   const effectiveLocations = useMemo(() => {
     if (locations && locations.length > 0) return locations
-    return [{ id: 'loc_main', name: studioName, address: 'Studio Main Campus' }]
-  }, [locations, studioName])
+    return [{ id: 'loc_main', name: studioName, address: isVi ? 'Cơ sở chính' : 'Main Studio' }]
+  }, [locations, studioName, isVi])
 
-  // Selected Location
+  // Selected Location & Instructor
   const selectedLocation = useMemo(() => {
     return effectiveLocations.find((l) => l.id === selectedLocationId) || null
   }, [effectiveLocations, selectedLocationId])
 
-  // Week calculation
+  const selectedInstructor = useMemo(() => {
+    if (!selectedInstructorId) return null
+    return teachers.find((t) => t.id === selectedInstructorId) || null
+  }, [teachers, selectedInstructorId])
+
+  // Studio-timezone-safe week calculation (zero off-by-one UTC shift!)
+  const todayInfo = useMemo(() => getTodayPartsInTimezone(timezone), [timezone])
+
   const weekDays = useMemo(() => {
-    const now = new Date()
-    const targetSunday = new Date(now)
-    const dayOfWeek = targetSunday.getDay() // 0 is Sunday
-    targetSunday.setDate(targetSunday.getDate() - dayOfWeek + weekOffset * 7)
-    targetSunday.setHours(0, 0, 0, 0)
+    const todayUtc = new Date(Date.UTC(todayInfo.year, todayInfo.month - 1, todayInfo.day))
+    const dayOfWeek = todayUtc.getUTCDay() // 0 is Sunday
+    const targetSundayUtc = new Date(todayUtc)
+    targetSundayUtc.setUTCDate(todayUtc.getUTCDate() - dayOfWeek + weekOffset * 7)
+
+    const effectiveWindowDays = Math.max(1, Math.min(60, advanceBookingDays || 14))
+    const dayNamesEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+    const dayNamesVi = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy']
 
     const days = []
     for (let i = 0; i < 7; i++) {
-      const d = new Date(targetSunday)
-      d.setDate(d.getDate() + i)
-      const dateStr = d.toISOString().slice(0, 10)
-      const dayNum = d.getDate()
-      const dayNameEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][i]
-      const dayNameVi = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'][i]
-      const isToday = d.toDateString() === now.toDateString()
-      const isPast = d < new Date(now.getFullYear(), now.getMonth(), now.getDate())
-
-      // Bookable window: up to 4 days ahead from today for realistic booking slots
-      const daysDiffFromToday = Math.floor((d.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400000)
-      const isLockable = daysDiffFromToday > 4 || isPast
+      const d = new Date(targetSundayUtc)
+      d.setUTCDate(targetSundayUtc.getUTCDate() + i)
+      const y = d.getUTCFullYear()
+      const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+      const dt = String(d.getUTCDate()).padStart(2, '0')
+      const dateStr = `${y}-${m}-${dt}`
+      const daysDiffFromToday = Math.round((d.getTime() - todayUtc.getTime()) / 86400000)
+      const isToday = daysDiffFromToday === 0
+      const isPast = daysDiffFromToday < 0
+      const isFutureLocked = daysDiffFromToday > effectiveWindowDays
 
       days.push({
         date: d,
         dateStr,
-        dayNum,
-        dayName: isVi ? dayNameVi : dayNameEn,
+        dayNum: d.getUTCDate(),
+        dayName: isVi ? dayNamesVi[i]! : dayNamesEn[i]!,
         isToday,
         isPast,
-        isLockable,
+        isFutureLocked,
       })
     }
     return days
-  }, [weekOffset, isVi])
+  }, [todayInfo, weekOffset, isVi, advanceBookingDays])
 
   const weekRangeLabel = useMemo(() => {
     if (weekDays.length === 0) return ''
@@ -203,35 +332,71 @@ export function PublicAppointmentsView({
     const last = weekDays[6]?.date
     if (!first || !last) return ''
 
-    const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }
-    const firstStr = new Intl.DateTimeFormat(locale, options).format(first)
-    const lastDay = last.getDate()
-    return `${firstStr} – ${lastDay}`
-  }, [weekDays, locale])
+    const fmtLocale = isVi ? 'vi-VN' : 'en-US'
+    const firstStr = new Intl.DateTimeFormat(fmtLocale, { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(first)
+    const sameMonth = first.getUTCMonth() === last.getUTCMonth()
+    const lastStr = sameMonth
+      ? String(last.getUTCDate())
+      : new Intl.DateTimeFormat(fmtLocale, { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(last)
+    return `${firstStr} – ${lastStr}`
+  }, [weekDays, isVi])
 
-  // Price arithmetic
+  // Check if a slot on today has already passed in studio timezone
+  const isTimeSlotPastToday = (slot: string): boolean => {
+    const [hStr, mStr] = slot.split(':')
+    const slotMinutes = Number(hStr || 0) * 60 + Number(mStr || 0)
+    const nowMinutes = todayInfo.hour * 60 + todayInfo.minute
+    return slotMinutes <= nowMinutes
+  }
+
+  // Server-authoritative price calculation (mirrors /api/public/offering-checkout exactly)
   const basePrice = selectedService ? selectedService.price : 0
-  const taxRate = 0.07 // 7% standard VAT/Tax as per STUVIN sample
-  const taxAmount = Math.round(basePrice * taxRate)
-  const cardFee = paymentMode === 'CARD' ? Math.round(basePrice * 0.029) : 0
-  const totalPrice = Math.max(0, basePrice + taxAmount + cardFee - discountAmount)
+  const salesTaxIncluded = taxConfig?.salesTaxIncluded !== false
+  const taxRatePercent = !salesTaxIncluded && typeof taxConfig?.defaultTaxRatePercent === 'number' && taxConfig.defaultTaxRatePercent > 0
+    ? taxConfig.defaultTaxRatePercent
+    : 0
+  const taxableSubtotal = Math.max(0, basePrice - discountAmount)
+  const taxAmount = taxRatePercent > 0 ? Math.round((taxableSubtotal * taxRatePercent) / 100) : 0
+  const totalPrice = Math.max(0, taxableSubtotal + taxAmount)
 
-  // Handle Apply Promo Code
+  const waiverTitle = waiver?.title?.trim() || (isVi ? `Điều khoản & Miễn trừ trách nhiệm — ${studioName}` : `Liability Waiver & Studio Agreement — ${studioName}`)
+  const waiverBody = waiver?.text?.trim() || (
+    isVi
+      ? `Khi đặt lịch tập và sử dụng dịch vụ tại ${studioName}, tôi xác nhận rằng tôi đủ điều kiện sức khỏe để tham gia các hoạt động thể chất. Tôi đã thông báo đầy đủ cho huấn luyện viên về mọi chấn thương hoặc tình trạng y tế đặc biệt (nếu có). Tôi đồng ý tuân thủ nội quy an toàn, chính sách hủy/đổi lịch của ${studioName} và tự chịu trách nhiệm trong quá trình luyện tập.`
+      : `By booking an appointment and participating in sessions at ${studioName}, I confirm that I am physically able to participate in exercise activities and have disclosed any relevant injuries or medical conditions. I agree to follow ${studioName}'s safety guidelines, studio etiquette, and cancellation policy.`
+  )
+
+  const handleCopy = (text: string, field: string) => {
+    if (!text) return
+    navigator.clipboard.writeText(text)
+    setCopiedField(field)
+    setTimeout(() => setCopiedField(null), 2000)
+  }
+
+  // Handle Apply Promo Code (canonical payload: orgId, code, subtotal, offeringId, locale)
   const handleApplyPromo = async () => {
-    if (!promoCode.trim()) return
+    const cleanCode = promoCode.trim().toUpperCase()
+    if (!cleanCode) return
     setIsApplyingPromo(true)
     setPromoError('')
     try {
       const res = await fetch('/api/public/discounts/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: promoCode.trim(), amount: basePrice }),
+        body: JSON.stringify({
+          orgId: organizationId,
+          code: cleanCode,
+          subtotal: basePrice,
+          offeringId: selectedService?.id,
+          locale: isVi ? 'vi' : 'en',
+        }),
       })
       const data = await res.json()
       if (res.ok && data.valid) {
-        setDiscountAmount(data.discountAmount || Math.round(basePrice * 0.1))
-        setAppliedPromo(promoCode.trim().toUpperCase())
+        setDiscountAmount(Number(data.discountAmount) || 0)
+        setAppliedPromo(data.code || cleanCode)
         setShowPromoInput(false)
+        setPromoError('')
       } else {
         setPromoError(data.error || (isVi ? 'Mã ưu đãi không hợp lệ hoặc đã hết hạn.' : 'Invalid or expired promo code.'))
       }
@@ -240,6 +405,13 @@ export function PublicAppointmentsView({
     } finally {
       setIsApplyingPromo(false)
     }
+  }
+
+  const handleRemovePromo = () => {
+    setAppliedPromo(null)
+    setDiscountAmount(0)
+    setPromoCode('')
+    setPromoError('')
   }
 
   // Handle Reserve Checkout
@@ -260,10 +432,14 @@ export function PublicAppointmentsView({
       setErrorMessage(isVi ? 'Vui lòng điền Họ tên và Email của bạn.' : 'Please provide your Full Name and Email.')
       return
     }
+    if (!agreeWaiver) {
+      setErrorMessage(isVi ? 'Vui lòng đọc và đồng ý với bản miễn trừ trách nhiệm trước khi đặt lịch.' : 'Please agree to the studio waiver before reserving.')
+      return
+    }
 
-    const nameParts = fullName.trim().split(' ')
+    const nameParts = fullName.trim().split(/\s+/)
     const firstName = nameParts[0] || 'Guest'
-    const lastName = nameParts.slice(1).join(' ') || 'Customer'
+    const lastName = nameParts.slice(1).join(' ') || firstName
 
     const combinedNotes = [
       referralSource ? `Referral: ${referralSource}` : null,
@@ -287,7 +463,10 @@ export function PublicAppointmentsView({
           appointmentDate: selectedDate,
           appointmentTime: selectedTimeSlot,
           durationMinutes: selectedService.durationMinutes,
-          locationId: selectedLocation.id,
+          locationId: selectedLocation.id !== 'loc_main' ? selectedLocation.id : undefined,
+          instructorProfileId: selectedInstructorId || undefined,
+          discountCode: appliedPromo || undefined,
+          paymentMethod: paymentMode,
           notes: combinedNotes || undefined,
         }),
       })
@@ -297,28 +476,63 @@ export function PublicAppointmentsView({
         throw new Error(data.error || (isVi ? 'Đặt lịch thất bại. Vui lòng thử lại.' : 'Appointment booking failed.'))
       }
 
-      const confirmed = {
+      if (paymentMode === 'STRIPE' && typeof data.data?.stripeCheckoutUrl === 'string' && data.data.stripeCheckoutUrl.startsWith('http')) {
+        window.location.href = data.data.stripeCheckoutUrl
+        return
+      }
+
+      const confirmed: ConfirmedBookingSummary = {
         invoiceId: data.data?.invoiceId,
         paymentCode: data.data?.paymentCode,
         totalAmount: data.data?.totalAmount ?? totalPrice,
         currency: data.data?.currency ?? currency,
-        vietqr: data.data?.vietqr,
+        paymentMethod: paymentMode,
+        vietqr: data.data?.vietqr ?? null,
         appointmentId: data.data?.appointmentId,
         serviceName: selectedService.name,
         date: selectedDate,
         time: selectedTimeSlot,
         locationName: selectedLocation.name,
+        instructorName: selectedInstructor?.fullName ?? null,
       }
 
       setConfirmedBooking(confirmed)
       if (onSuccessBooking) {
         onSuccessBooking(confirmed)
       }
-    } catch (err: any) {
-      setErrorMessage(err.message || (isVi ? 'Lỗi hệ thống khi gửi yêu cầu đặt lịch.' : 'System error during booking.'))
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : (isVi ? 'Lỗi hệ thống khi gửi yêu cầu đặt lịch.' : 'System error during booking.'),
+      )
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  const handleResetForAnotherBooking = () => {
+    setConfirmedBooking(null)
+    setSelectedCategory('')
+    setSelectedServiceId('')
+    setSelectedLocationId('')
+    setSelectedInstructorId('')
+    setSelectedDate('')
+    setSelectedTimeSlot('')
+    setReferralSource('')
+    setBirthday('')
+    setInjuryNotes('')
+    setFullName('')
+    setEmail('')
+    setPhone('')
+    setIsDropInExpanded(false)
+    setAppliedPromo(null)
+    setDiscountAmount(0)
+    setPromoCode('')
+    setPromoError('')
+    setShowPromoInput(false)
+    setAgreeWaiver(false)
+    setErrorMessage('')
   }
 
   // If confirmed, render Booking Success View
@@ -375,21 +589,27 @@ export function PublicAppointmentsView({
               gap: '10px',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
               <span style={{ color: '#64748B' }}>{isVi ? 'Dịch vụ' : 'Service'}:</span>
-              <strong style={{ color: '#0F172A', fontFamily: 'var(--font-manrope, sans-serif)' }}>{confirmedBooking.serviceName}</strong>
+              <strong style={{ color: '#0F172A', fontFamily: 'var(--font-manrope, sans-serif)', textAlign: 'right' }}>{confirmedBooking.serviceName}</strong>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
               <span style={{ color: '#64748B' }}>{isVi ? 'Thời gian' : 'Date & Time'}:</span>
               <strong style={{ color: '#0F172A' }}>
-                {confirmedBooking.date} • {formatTimeDisplay(confirmedBooking.time)}
+                {formatYmdForDisplay(confirmedBooking.date, isVi ? 'vi' : 'en')} • {formatTimeDisplay(confirmedBooking.time)}
               </strong>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
               <span style={{ color: '#64748B' }}>{isVi ? 'Địa điểm' : 'Location'}:</span>
               <strong style={{ color: '#0F172A' }}>{confirmedBooking.locationName}</strong>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            {confirmedBooking.instructorName && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
+                <span style={{ color: '#64748B' }}>{isVi ? 'Huấn luyện viên' : 'Instructor'}:</span>
+                <strong style={{ color: '#0F172A' }}>{confirmedBooking.instructorName}</strong>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px' }}>
               <span style={{ color: '#64748B' }}>{isVi ? 'Tổng tiền' : 'Total Price'}:</span>
               <strong style={{ color: '#4F46E5', fontSize: '15px', fontFamily: 'var(--font-manrope, sans-serif)', fontWeight: 800 }}>
                 {formatMoney(confirmedBooking.totalAmount ?? 0, confirmedBooking.currency ?? currency, isVi ? 'vi' : 'en')}
@@ -398,14 +618,24 @@ export function PublicAppointmentsView({
             {confirmedBooking.paymentCode && (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '8px', borderTop: '1px dashed #CBD5E1' }}>
                 <span style={{ color: '#64748B' }}>{isVi ? 'Mã thanh toán' : 'Payment Code'}:</span>
-                <span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#EEF2FF', color: '#4F46E5', padding: '2px 8px', borderRadius: '4px' }}>
-                  {confirmedBooking.paymentCode}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#EEF2FF', color: '#4F46E5', padding: '2px 8px', borderRadius: '4px' }}>
+                    {confirmedBooking.paymentCode}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={isVi ? 'Sao chép mã thanh toán' : 'Copy payment code'}
+                    onClick={() => handleCopy(confirmedBooking.paymentCode || '', 'code')}
+                    style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#4F46E5', padding: '2px' }}
+                  >
+                    {copiedField === 'code' ? <Check size={14} weight="bold" /> : <Copy size={14} />}
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
-          {confirmedBooking.vietqr?.qrUrl && (
+          {confirmedBooking.vietqr?.qrUrl ? (
             <div
               style={{
                 backgroundColor: '#FFFFFF',
@@ -425,21 +655,43 @@ export function PublicAppointmentsView({
                 alt="VietQR Payment Code"
                 style={{ width: '220px', height: '220px', margin: '0 auto 16px', display: 'block', borderRadius: '12px', border: '1px solid #E2E8F0' }}
               />
-              <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.6 }}>
+              <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.7 }}>
                 <div><strong>{confirmedBooking.vietqr.accountName}</strong></div>
-                <div>{isVi ? 'Số TK' : 'Account'}: <strong>{confirmedBooking.vietqr.bankAccount}</strong> ({confirmedBooking.vietqr.bankCode})</div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <span>{isVi ? 'Số TK' : 'Account'}: <strong>{confirmedBooking.vietqr.bankAccount}</strong> ({confirmedBooking.vietqr.bankCode})</span>
+                  <button
+                    type="button"
+                    aria-label={isVi ? 'Sao chép số tài khoản' : 'Copy bank account'}
+                    onClick={() => handleCopy(confirmedBooking.vietqr?.bankAccount || '', 'acc')}
+                    style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#4F46E5', padding: '2px' }}
+                  >
+                    {copiedField === 'acc' ? <Check size={14} weight="bold" /> : <Copy size={14} />}
+                  </button>
+                </div>
                 <div>{isVi ? 'Nội dung chuyển khoản' : 'Transfer Note'}: <strong style={{ color: '#4F46E5' }}>{confirmedBooking.paymentCode}</strong></div>
               </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                backgroundColor: '#F0FDF4',
+                borderRadius: '12px',
+                border: '1px solid #BBF7D0',
+                padding: '14px 18px',
+                marginBottom: '24px',
+                fontSize: '13px',
+                color: '#166534',
+              }}
+            >
+              {isVi
+                ? 'Bạn đã chọn thanh toán trực tiếp tại quầy lễ tân studio. Vui lòng đến trước giờ hẹn 10 phút.'
+                : 'You selected Pay at Studio. Please arrive 10 minutes before your appointment to settle at the front desk.'}
             </div>
           )}
 
           <button
             type="button"
-            onClick={() => {
-              setConfirmedBooking(null)
-              setSelectedServiceId('')
-              setSelectedTimeSlot('')
-            }}
+            onClick={handleResetForAnotherBooking}
             style={{
               width: '100%',
               backgroundColor: '#4F46E5',
@@ -525,26 +777,20 @@ export function PublicAppointmentsView({
           </label>
           <div style={{ position: 'relative' }}>
             <select
+              className="stuvin-select appearance-none"
               aria-label={isVi ? 'Loại lịch hẹn' : 'Appointment Type'}
               value={selectedCategory}
               onChange={(e) => {
                 setSelectedCategory(e.target.value)
                 setSelectedServiceId('')
                 setSelectedLocationId('')
+                setSelectedInstructorId('')
+                setSelectedDate('')
                 setSelectedTimeSlot('')
+                setIsDropInExpanded(false)
+                handleRemovePromo()
               }}
-              style={{
-                width: '100%',
-                padding: '10px 36px 10px 14px',
-                borderRadius: '8px',
-                border: '1px solid #CBD5E1',
-                fontSize: '14px',
-                color: '#0F172A',
-                backgroundColor: '#FFFFFF',
-                outline: 'none',
-                appearance: 'none',
-                cursor: 'pointer',
-              }}
+              style={SELECT_RESET_STYLE}
             >
               <option value="">{isVi ? 'Chọn...' : 'Select...'}</option>
               {categories.map((cat) => (
@@ -560,11 +806,30 @@ export function PublicAppointmentsView({
         </div>
       ) : (
         <div
+          role="button"
+          tabIndex={0}
           onClick={() => {
             setSelectedCategory('')
             setSelectedServiceId('')
             setSelectedLocationId('')
+            setSelectedInstructorId('')
+            setSelectedDate('')
             setSelectedTimeSlot('')
+            setIsDropInExpanded(false)
+            handleRemovePromo()
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setSelectedCategory('')
+              setSelectedServiceId('')
+              setSelectedLocationId('')
+              setSelectedInstructorId('')
+              setSelectedDate('')
+              setSelectedTimeSlot('')
+              setIsDropInExpanded(false)
+              handleRemovePromo()
+            }
           }}
           style={{
             backgroundColor: '#FFFFFF',
@@ -584,8 +849,13 @@ export function PublicAppointmentsView({
             e.currentTarget.style.boxShadow = 'none'
           }}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: '6px' }}>
-            {isVi ? 'LOẠI LỊCH HẸN' : 'APPOINTMENT TYPE'}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+              {isVi ? 'LOẠI LỊCH HẸN' : 'APPOINTMENT TYPE'}
+            </span>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: '#4F46E5' }}>
+              {isVi ? 'Thay đổi' : 'Change'}
+            </span>
           </div>
           <div style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
             {selectedCategory}
@@ -611,24 +881,6 @@ export function PublicAppointmentsView({
             {isVi ? 'DỊCH VỤ' : 'SERVICE'}
           </div>
 
-          {/* STUVIN Indigo Info Notice */}
-          <div
-            style={{
-              backgroundColor: '#EEF2FF',
-              border: '1px solid #E0E7FF',
-              borderRadius: '8px',
-              padding: '10px 16px',
-              fontSize: '13px',
-              color: '#4338CA',
-              fontWeight: 500,
-              marginBottom: '20px',
-            }}
-          >
-            {isVi
-              ? 'Bạn muốn đặt nhiều dịch vụ liên tiếp? Bấm vào đây'
-              : 'Looking to book multiple services back-to-back? Click here'}
-          </div>
-
           <div style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 700, color: '#0F172A', marginBottom: '14px' }}>
             {selectedCategory}
           </div>
@@ -645,6 +897,7 @@ export function PublicAppointmentsView({
                   alignItems: 'flex-start',
                   justifyContent: 'space-between',
                   gap: '20px',
+                  flexWrap: 'wrap',
                   backgroundColor: '#FFFFFF',
                   transition: 'border-color 150ms ease, box-shadow 150ms ease',
                 }}
@@ -657,7 +910,7 @@ export function PublicAppointmentsView({
                   e.currentTarget.style.boxShadow = 'none'
                 }}
               >
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: '220px' }}>
                   <h4 style={{ margin: '0 0 6px', fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
                     {svc.name}
                   </h4>
@@ -680,7 +933,7 @@ export function PublicAppointmentsView({
                       fontWeight: 500,
                     }}
                   >
-                    {svc.durationMinutes} min
+                    {svc.durationMinutes} {isVi ? 'phút' : 'min'}
                   </span>
                   <span
                     style={{
@@ -701,6 +954,9 @@ export function PublicAppointmentsView({
                     onClick={() => {
                       setSelectedServiceId(svc.id)
                       setSelectedLocationId(effectiveLocations[0]?.id || '')
+                      setSelectedDate('')
+                      setSelectedTimeSlot('')
+                      handleRemovePromo()
                     }}
                     style={{
                       backgroundColor: '#4F46E5',
@@ -729,9 +985,24 @@ export function PublicAppointmentsView({
 
       {selectedCategory && selectedService && selectedServiceId && (
         <div
+          role="button"
+          tabIndex={0}
           onClick={() => {
             setSelectedServiceId('')
+            setSelectedDate('')
             setSelectedTimeSlot('')
+            setIsDropInExpanded(false)
+            handleRemovePromo()
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setSelectedServiceId('')
+              setSelectedDate('')
+              setSelectedTimeSlot('')
+              setIsDropInExpanded(false)
+              handleRemovePromo()
+            }
           }}
           style={{
             backgroundColor: '#FFFFFF',
@@ -745,12 +1016,17 @@ export function PublicAppointmentsView({
           onMouseEnter={(e) => (e.currentTarget.style.borderColor = '#CBD5E1')}
           onMouseLeave={(e) => (e.currentTarget.style.borderColor = '#E2E8F0')}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: '6px' }}>
-            {isVi ? 'DỊCH VỤ' : 'SERVICE'}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+              {isVi ? 'DỊCH VỤ' : 'SERVICE'}
+            </span>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: '#4F46E5' }}>
+              {isVi ? 'Thay đổi' : 'Change'}
+            </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
             <span style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
-              {selectedService.name} - {selectedService.durationMinutes} min
+              {selectedService.name} - {selectedService.durationMinutes} {isVi ? 'phút' : 'min'}
             </span>
             <span style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 800, color: '#4F46E5' }}>
               {formatMoney(selectedService.price, selectedService.currency || currency, isVi ? 'vi' : 'en')}
@@ -765,7 +1041,7 @@ export function PublicAppointmentsView({
       )}
 
       {/* ══════════════════════════════════════════════════════════════════
-          STEP 3: LOCATION
+          STEP 3: LOCATION & OPTIONAL INSTRUCTOR
          ══════════════════════════════════════════════════════════════════ */}
       {selectedService && !selectedLocationId && (
         <div
@@ -794,21 +1070,11 @@ export function PublicAppointmentsView({
           </label>
           <div style={{ position: 'relative' }}>
             <select
+              className="stuvin-select appearance-none"
               aria-label={isVi ? 'Địa điểm' : 'Location'}
               value={selectedLocationId}
               onChange={(e) => setSelectedLocationId(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '10px 36px 10px 14px',
-                borderRadius: '8px',
-                border: '1px solid #CBD5E1',
-                fontSize: '14px',
-                color: '#0F172A',
-                backgroundColor: '#FFFFFF',
-                outline: 'none',
-                appearance: 'none',
-                cursor: 'pointer',
-              }}
+              style={SELECT_RESET_STYLE}
             >
               <option value="">{isVi ? 'Chọn...' : 'Select...'}</option>
               {effectiveLocations.map((loc) => (
@@ -826,28 +1092,87 @@ export function PublicAppointmentsView({
 
       {selectedService && selectedLocation && selectedLocationId && (
         <div
-          onClick={() => {
-            setSelectedLocationId('')
-            setSelectedTimeSlot('')
-          }}
           style={{
             backgroundColor: '#FFFFFF',
             border: '1px solid #E2E8F0',
             borderRadius: '12px',
             padding: '18px 24px',
             marginBottom: '16px',
-            cursor: 'pointer',
-            transition: 'border-color 150ms ease',
+            display: 'grid',
+            gridTemplateColumns: teachers.length > 0 ? '1fr 1fr' : '1fr',
+            gap: '16px',
+            alignItems: 'center',
           }}
-          onMouseEnter={(e) => (e.currentTarget.style.borderColor = '#CBD5E1')}
-          onMouseLeave={(e) => (e.currentTarget.style.borderColor = '#E2E8F0')}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: '6px' }}>
-            {isVi ? 'ĐỊA ĐIỂM' : 'LOCATION'}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              setSelectedLocationId('')
+              setSelectedDate('')
+              setSelectedTimeSlot('')
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                setSelectedLocationId('')
+                setSelectedDate('')
+                setSelectedTimeSlot('')
+              }
+            }}
+            style={{ cursor: 'pointer' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                {isVi ? 'ĐỊA ĐIỂM' : 'LOCATION'}
+              </span>
+              {effectiveLocations.length > 1 && (
+                <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#4F46E5' }}>
+                  {isVi ? 'Thay đổi' : 'Change'}
+                </span>
+              )}
+            </div>
+            <div style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
+              {selectedLocation.name}
+            </div>
           </div>
-          <div style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
-            {selectedLocation.name}
-          </div>
+
+          {teachers.length > 0 && (
+            <div>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#64748B',
+                  letterSpacing: '0.05em',
+                  textTransform: 'uppercase',
+                  marginBottom: '6px',
+                }}
+              >
+                {isVi ? 'HUẤN LUYỆN VIÊN (TÙY CHỌN)' : 'INSTRUCTOR (OPTIONAL)'}
+              </label>
+              <div style={{ position: 'relative' }}>
+                <select
+                  className="stuvin-select appearance-none"
+                  aria-label={isVi ? 'Huấn luyện viên' : 'Instructor'}
+                  value={selectedInstructorId}
+                  onChange={(e) => setSelectedInstructorId(e.target.value)}
+                  style={{ ...SELECT_RESET_STYLE, padding: '8px 34px 8px 12px', fontSize: '13.5px' }}
+                >
+                  <option value="">{isVi ? 'Bất kỳ huấn luyện viên nào' : 'Any available instructor'}</option>
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.fullName}
+                    </option>
+                  ))}
+                </select>
+                <div style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', color: '#64748B' }}>
+                  <CaretDown size={13} weight="bold" />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -865,8 +1190,8 @@ export function PublicAppointmentsView({
             boxShadow: '0 4px 12px rgba(79, 70, 229, 0.08)',
           }}
         >
-          {/* Header Row: Label + Timezone Select */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px' }}>
+          {/* Header Row: Label + Timezone Info Badge */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px', gap: '12px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '11px', fontWeight: 800, color: '#4F46E5', fontFamily: 'var(--font-manrope, sans-serif)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
               {isVi ? 'CHỌN THỜI GIAN CÒN TRỐNG' : 'PICK AN AVAILABLE TIME'}
             </span>
@@ -884,12 +1209,12 @@ export function PublicAppointmentsView({
                 backgroundColor: '#F8FAFC',
               }}
             >
-              <span>{timezone.replace('_', ' ').replace('Asia/', '')} GMT+7</span>
-              <CaretDown size={12} weight="bold" color="#64748B" />
+              <Clock size={13} weight="bold" color="#64748B" />
+              <span>{formatTimezoneBadge(timezone, isVi)}</span>
             </div>
           </div>
 
-          {/* Navigation Controls: < Previous week | Oct 11 - 17 | Next week > */}
+          {/* Navigation Controls: < Previous week | Dec 13 - 19 | Next week > */}
           <div
             style={{
               display: 'flex',
@@ -953,92 +1278,125 @@ export function PublicAppointmentsView({
               overflowX: 'auto',
             }}
           >
-            {weekDays.map((day) => (
-              <div key={day.dateStr} style={{ minWidth: '85px', textAlign: 'center' }}>
-                {/* Day Header */}
-                <div style={{ marginBottom: '14px' }}>
-                  <div style={{ fontSize: '12px', color: '#64748B', fontWeight: 600 }}>
-                    {day.dayName}
+            {weekDays.map((day) => {
+              const availableSlotsForDay = day.isToday
+                ? TIME_SLOTS_30MIN.filter((slot) => !isTimeSlotPastToday(slot))
+                : TIME_SLOTS_30MIN
+
+              return (
+                <div key={day.dateStr} style={{ minWidth: '85px', textAlign: 'center' }}>
+                  {/* Day Header */}
+                  <div style={{ marginBottom: '14px' }}>
+                    <div style={{ fontSize: '12px', color: day.isPast ? '#94A3B8' : '#64748B', fontWeight: 600 }}>
+                      {day.dayName}
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '16px', fontWeight: 800, color: day.isPast ? '#94A3B8' : '#0F172A', marginTop: '2px' }}>
+                      {day.dayNum}
+                    </div>
+                    {day.isToday && (
+                      <div
+                        style={{
+                          width: '5px',
+                          height: '5px',
+                          borderRadius: '50%',
+                          backgroundColor: '#4F46E5',
+                          margin: '4px auto 0',
+                        }}
+                      />
+                    )}
                   </div>
-                  <div style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '16px', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>
-                    {day.dayNum}
-                  </div>
-                  {day.isToday && (
+
+                  {/* Day Slot Cells */}
+                  {day.isPast ? (
                     <div
                       style={{
-                        width: '5px',
-                        height: '5px',
-                        borderRadius: '50%',
-                        backgroundColor: '#4F46E5',
-                        margin: '4px auto 0',
+                        paddingTop: '28px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '6px',
+                        color: '#CBD5E1',
                       }}
-                    />
+                    >
+                      <span style={{ fontSize: '11px', lineHeight: 1.3, fontWeight: 500 }}>
+                        {isVi ? 'Đã qua' : 'Past'}
+                      </span>
+                    </div>
+                  ) : day.isFutureLocked ? (
+                    <div
+                      style={{
+                        paddingTop: '28px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '8px',
+                        color: '#94A3B8',
+                      }}
+                    >
+                      <Lock size={18} weight="fill" />
+                      <span style={{ fontSize: '11px', lineHeight: 1.3, fontWeight: 500 }}>
+                        {isVi ? 'Chưa mở đặt lịch' : 'Not yet bookable'}
+                      </span>
+                    </div>
+                  ) : availableSlotsForDay.length === 0 ? (
+                    <div style={{ paddingTop: '24px', fontSize: '11px', color: '#94A3B8', fontWeight: 500 }}>
+                      {isVi ? 'Hết khung giờ hôm nay' : 'No slots left today'}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {availableSlotsForDay.map((timeSlot) => {
+                        const isSelected = selectedDate === day.dateStr && selectedTimeSlot === timeSlot
+                        return (
+                          <button
+                            key={timeSlot}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(day.dateStr)
+                              setSelectedTimeSlot(timeSlot)
+                            }}
+                            style={{
+                              padding: '7px 4px',
+                              borderRadius: '6px',
+                              border: isSelected ? '2px solid #4F46E5' : '1px solid #E2E8F0',
+                              backgroundColor: isSelected ? '#EEF2FF' : '#F1F5F9',
+                              color: isSelected ? '#4338CA' : '#334155',
+                              fontSize: '11px',
+                              fontWeight: isSelected ? 800 : 600,
+                              cursor: 'pointer',
+                              boxShadow: isSelected ? '0 1px 4px rgba(79, 70, 229, 0.2)' : 'none',
+                              transition: 'all 120ms ease',
+                            }}
+                            onMouseEnter={(e) => {
+                              if (!isSelected) e.currentTarget.style.backgroundColor = '#E2E8F0'
+                            }}
+                            onMouseLeave={(e) => {
+                              if (!isSelected) e.currentTarget.style.backgroundColor = '#F1F5F9'
+                            }}
+                          >
+                            {formatTimeDisplay(timeSlot)}
+                          </button>
+                        )
+                      })}
+                    </div>
                   )}
                 </div>
-
-                {/* Day Slot Cells */}
-                {day.isLockable ? (
-                  <div
-                    style={{
-                      paddingTop: '28px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: '8px',
-                      color: '#94A3B8',
-                    }}
-                  >
-                    <Lock size={18} weight="fill" />
-                    <span style={{ fontSize: '11px', lineHeight: 1.3, fontWeight: 500 }}>
-                      {isVi ? 'Chưa thể đặt' : 'Not yet bookable'}
-                    </span>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    {TIME_SLOTS_30MIN.map((timeSlot) => {
-                      const isSelected = selectedDate === day.dateStr && selectedTimeSlot === timeSlot
-                      return (
-                        <button
-                          key={timeSlot}
-                          type="button"
-                          onClick={() => {
-                            setSelectedDate(day.dateStr)
-                            setSelectedTimeSlot(timeSlot)
-                          }}
-                          style={{
-                            padding: '7px 4px',
-                            borderRadius: '6px',
-                            border: isSelected ? '2px solid #4F46E5' : '1px solid #E2E8F0',
-                            backgroundColor: isSelected ? '#EEF2FF' : '#F1F5F9',
-                            color: isSelected ? '#4338CA' : '#334155',
-                            fontSize: '11px',
-                            fontWeight: isSelected ? 800 : 600,
-                            cursor: 'pointer',
-                            boxShadow: isSelected ? '0 1px 4px rgba(79, 70, 229, 0.2)' : 'none',
-                            transition: 'all 120ms ease',
-                          }}
-                          onMouseEnter={(e) => {
-                            if (!isSelected) e.currentTarget.style.backgroundColor = '#E2E8F0'
-                          }}
-                          onMouseLeave={(e) => {
-                            if (!isSelected) e.currentTarget.style.backgroundColor = '#F1F5F9'
-                          }}
-                        >
-                          {formatTimeDisplay(timeSlot)}
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}
 
       {selectedLocation && selectedDate && selectedTimeSlot && (
         <div
+          role="button"
+          tabIndex={0}
           onClick={() => setSelectedTimeSlot('')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setSelectedTimeSlot('')
+            }
+          }}
           style={{
             backgroundColor: '#FFFFFF',
             border: '1px solid #E2E8F0',
@@ -1051,17 +1409,22 @@ export function PublicAppointmentsView({
           onMouseEnter={(e) => (e.currentTarget.style.borderColor = '#CBD5E1')}
           onMouseLeave={(e) => (e.currentTarget.style.borderColor = '#E2E8F0')}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: '6px' }}>
-            {isVi ? 'CHỌN THỜI GIAN CÒN TRỐNG' : 'PICK AN AVAILABLE TIME'}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+              {isVi ? 'THỜI GIAN ĐÃ CHỌN' : 'SELECTED TIME'}
+            </span>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: '#4F46E5' }}>
+              {isVi ? 'Đổi giờ' : 'Change'}
+            </span>
           </div>
           <div style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
-            {new Date(selectedDate).toLocaleDateString(locale, { month: 'long', day: 'numeric', year: 'numeric' })} {formatTimeDisplay(selectedTimeSlot)}
+            {formatYmdForDisplay(selectedDate, isVi ? 'vi' : 'en')} • {formatTimeDisplay(selectedTimeSlot)}
           </div>
         </div>
       )}
 
       {/* ══════════════════════════════════════════════════════════════════
-          STEP 5: ADDITIONAL INFORMATION & MEMBERSHIP STATUS
+          STEP 5: ADDITIONAL INFORMATION & CONTACT DETAILS
          ══════════════════════════════════════════════════════════════════ */}
       {selectedLocation && selectedDate && selectedTimeSlot && (
         <div
@@ -1083,29 +1446,26 @@ export function PublicAppointmentsView({
               <label style={{ display: 'block', fontSize: '12px', color: '#475569', fontWeight: 600, marginBottom: '6px' }}>
                 {isVi ? 'Bạn biết đến chúng tôi qua đâu?' : 'How did you find out about us?'}
               </label>
-              <select
-                aria-label={isVi ? 'Bạn biết đến chúng tôi qua đâu?' : 'How did you find out about us?'}
-                value={referralSource}
-                onChange={(e) => setReferralSource(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: '8px',
-                  border: '1px solid #CBD5E1',
-                  fontSize: '13px',
-                  color: '#0F172A',
-                  backgroundColor: '#FFFFFF',
-                  outline: 'none',
-                }}
-              >
-                <option value="">{isVi ? 'Chọn nguồn giới thiệu...' : 'Select...'}</option>
-                <option value="Friend Referral">{isVi ? 'Bạn bè giới thiệu' : 'Friend Referral'}</option>
-                <option value="Instagram">Instagram</option>
-                <option value="Facebook">Facebook</option>
-                <option value="Google Search">{isVi ? 'Tìm kiếm Google' : 'Google Search'}</option>
-                <option value="Walk-in">{isVi ? 'Ghé trực tiếp (Walk-in)' : 'Walk-in'}</option>
-                <option value="Other">{isVi ? 'Khác' : 'Other'}</option>
-              </select>
+              <div style={{ position: 'relative' }}>
+                <select
+                  className="stuvin-select appearance-none"
+                  aria-label={isVi ? 'Bạn biết đến chúng tôi qua đâu?' : 'How did you find out about us?'}
+                  value={referralSource}
+                  onChange={(e) => setReferralSource(e.target.value)}
+                  style={{ ...SELECT_RESET_STYLE, padding: '9px 32px 9px 12px', fontSize: '13px' }}
+                >
+                  <option value="">{isVi ? 'Chọn nguồn giới thiệu...' : 'Select...'}</option>
+                  <option value="Friend Referral">{isVi ? 'Bạn bè giới thiệu' : 'Friend Referral'}</option>
+                  <option value="Instagram">Instagram</option>
+                  <option value="Facebook">Facebook</option>
+                  <option value="Google Search">{isVi ? 'Tìm kiếm Google' : 'Google Search'}</option>
+                  <option value="Walk-in">{isVi ? 'Ghé trực tiếp (Walk-in)' : 'Walk-in'}</option>
+                  <option value="Other">{isVi ? 'Khác' : 'Other'}</option>
+                </select>
+                <div style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', color: '#64748B' }}>
+                  <CaretDown size={13} weight="bold" />
+                </div>
+              </div>
             </div>
 
             <div>
@@ -1116,7 +1476,6 @@ export function PublicAppointmentsView({
                 type="date"
                 value={birthday}
                 onChange={(e) => setBirthday(e.target.value)}
-                placeholder="dd/mm/yyyy"
                 style={{
                   width: '100%',
                   padding: '8px 12px',
@@ -1225,7 +1584,7 @@ export function PublicAppointmentsView({
             </div>
           </div>
 
-          {/* STUVIN Indigo Membership Check Box & Drop-in Button */}
+          {/* Checkout Expansion Box */}
           <div
             style={{
               background: 'linear-gradient(135deg, #EEF2FF 0%, #F5F3FF 100%)',
@@ -1235,7 +1594,9 @@ export function PublicAppointmentsView({
             }}
           >
             <div style={{ fontSize: '13.5px', color: '#312E81', fontWeight: 600 }}>
-              {fullName || (isVi ? 'Bạn' : 'You')}, {isVi ? 'hiện tại bạn chưa có thẻ hội viên.' : "you currently don't have any memberships."}
+              {fullName.trim()
+                ? (isVi ? `${fullName.trim()}, tiếp tục đặt buổi lẻ (Drop-in) cho lịch hẹn này.` : `${fullName.trim()}, proceed with drop-in booking for this appointment.`)
+                : (isVi ? 'Tiếp tục đặt buổi lẻ (Drop-in) cho lịch hẹn này.' : 'Proceed with drop-in booking for this appointment.')}
             </div>
             <button
               type="button"
@@ -1270,7 +1631,7 @@ export function PublicAppointmentsView({
       )}
 
       {/* ══════════════════════════════════════════════════════════════════
-          STEP 6: PRICE BREAKDOWN & PAYMENT
+          STEP 6: PRICE BREAKDOWN & PAYMENT (100% Server-Parity)
          ══════════════════════════════════════════════════════════════════ */}
       {selectedLocation && selectedDate && selectedTimeSlot && isDropInExpanded && selectedService && (
         <div
@@ -1297,7 +1658,7 @@ export function PublicAppointmentsView({
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <span style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
-                {isVi ? 'Giá thanh toán' : 'Price'}:
+                {isVi ? 'Tổng thanh toán' : 'Total Price'}:
               </span>
               <span style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '18px', fontWeight: 800, color: '#4F46E5' }}>
                 {formatMoney(totalPrice, selectedService.currency || currency, isVi ? 'vi' : 'en')}
@@ -1305,26 +1666,21 @@ export function PublicAppointmentsView({
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', margin: '4px 0' }}>
-              <span>{isVi ? 'Giá chưa thuế' : 'Price excl. tax'}:</span>
+              <span>{isVi ? 'Giá dịch vụ' : 'Service subtotal'}:</span>
               <span>{formatMoney(basePrice, selectedService.currency || currency, isVi ? 'vi' : 'en')}</span>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', margin: '4px 0' }}>
-              <span>{isVi ? 'Thuế VAT (7%)' : 'Tax 7%'}:</span>
-              <span>{formatMoney(taxAmount, selectedService.currency || currency, isVi ? 'vi' : 'en')}</span>
-            </div>
-
-            {cardFee > 0 && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', margin: '4px 0' }}>
-                <span>{isVi ? 'Phí giao dịch thẻ' : 'Card Fee'}:</span>
-                <span>{formatMoney(cardFee, selectedService.currency || currency, isVi ? 'vi' : 'en')}</span>
+            {discountAmount > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', margin: '4px 0', color: '#16A34A', fontWeight: 700 }}>
+                <span>{isVi ? `Ưu đãi (${appliedPromo})` : `Discount (${appliedPromo})`}:</span>
+                <span>-{formatMoney(discountAmount, selectedService.currency || currency, isVi ? 'vi' : 'en')}</span>
               </div>
             )}
 
-            {discountAmount > 0 && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', margin: '4px 0', color: '#16A34A', fontWeight: 700 }}>
-                <span>{isVi ? 'Ưu đãi mã giảm' : 'Discount'}:</span>
-                <span>-{formatMoney(discountAmount, selectedService.currency || currency, isVi ? 'vi' : 'en')}</span>
+            {taxAmount > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', margin: '4px 0' }}>
+                <span>{isVi ? `Thuế VAT (${taxRatePercent}%)` : `Tax (${taxRatePercent}%)`}:</span>
+                <span>{formatMoney(taxAmount, selectedService.currency || currency, isVi ? 'vi' : 'en')}</span>
               </div>
             )}
           </div>
@@ -1357,23 +1713,37 @@ export function PublicAppointmentsView({
                 <span>&gt;</span>
               </button>
             ) : appliedPromo ? (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', backgroundColor: '#EEF2FF', border: '1px solid #C7D2FE', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', color: '#4338CA', fontWeight: 600 }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', backgroundColor: '#EEF2FF', border: '1px solid #C7D2FE', padding: '5px 10px', borderRadius: '6px', fontSize: '12px', color: '#4338CA', fontWeight: 600 }}>
                 <Check size={14} weight="bold" />
                 <span>{isVi ? `Đã áp dụng mã: ${appliedPromo}` : `Applied: ${appliedPromo}`}</span>
+                <button
+                  type="button"
+                  aria-label={isVi ? 'Gỡ mã giảm giá' : 'Remove promo code'}
+                  onClick={handleRemovePromo}
+                  style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#4338CA', display: 'inline-flex', padding: '2px' }}
+                >
+                  <X size={13} weight="bold" />
+                </button>
               </div>
             ) : (
-              <div style={{ display: 'flex', gap: '8px', maxWidth: '320px' }}>
+              <div style={{ display: 'flex', gap: '8px', maxWidth: '340px' }}>
                 <input
                   type="text"
                   value={promoCode}
                   onChange={(e) => setPromoCode(e.target.value)}
-                  placeholder={isVi ? 'VD: WELCOME2026' : 'e.g. WELCOME2026'}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void handleApplyPromo()
+                    }
+                  }}
+                  placeholder={isVi ? 'VD: YOGA200K' : 'e.g. YOGA200K'}
                   style={{
                     flex: 1,
-                    padding: '6px 10px',
+                    padding: '7px 10px',
                     borderRadius: '6px',
                     border: '1px solid #CBD5E1',
-                    fontSize: '12px',
+                    fontSize: '12.5px',
                     outline: 'none',
                   }}
                 />
@@ -1398,56 +1768,50 @@ export function PublicAppointmentsView({
                 >
                   {isApplyingPromo ? '...' : (isVi ? 'Áp dụng' : 'Apply')}
                 </button>
+                <button
+                  type="button"
+                  aria-label={isVi ? 'Đóng' : 'Cancel'}
+                  onClick={() => {
+                    setShowPromoInput(false)
+                    setPromoError('')
+                  }}
+                  style={{
+                    backgroundColor: '#F1F5F9',
+                    color: '#475569',
+                    border: 'none',
+                    borderRadius: '6px',
+                    padding: '6px 10px',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={13} weight="bold" />
+                </button>
               </div>
             )}
             {promoError && (
-              <div style={{ color: '#DC2626', fontSize: '11px', marginTop: '4px' }}>
+              <div style={{ color: '#DC2626', fontSize: '12px', marginTop: '6px' }}>
                 {promoError}
               </div>
             )}
           </div>
 
-          {/* Payment Method Section */}
+          {/* Payment Method Section (Real Supported Methods Only) */}
           <div style={{ marginBottom: '24px' }}>
             <h5 style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '14px', fontWeight: 700, color: '#0F172A', margin: '0 0 12px' }}>
-              {isVi ? 'Phương thức thanh toán' : 'Payment'}
+              {isVi ? 'Phương thức thanh toán' : 'Payment Method'}
             </h5>
 
-            {/* Quick Google Pay or VietQR Button */}
-            <div style={{ display: 'flex', gap: '10px', marginBottom: '14px' }}>
-              <button
-                type="button"
-                onClick={() => setPaymentMode('GPAY')}
-                style={{
-                  flex: 1,
-                  padding: '9px 12px',
-                  borderRadius: '8px',
-                  border: paymentMode === 'GPAY' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
-                  backgroundColor: paymentMode === 'GPAY' ? '#EEF2FF' : '#FFFFFF',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  color: paymentMode === 'GPAY' ? '#4338CA' : '#0F172A',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  transition: 'all 120ms ease',
-                }}
-              >
-                <span>{isVi ? 'Đặt với G Pay' : 'Book with G Pay'}</span>
-              </button>
-
+            <div style={{ display: 'grid', gridTemplateColumns: stripeEnabled && totalPrice > 0 ? 'repeat(3, 1fr)' : '1fr 1fr', gap: '10px', marginBottom: '16px' }}>
               <button
                 type="button"
                 onClick={() => setPaymentMode('VIETQR')}
                 style={{
-                  flex: 1,
-                  padding: '9px 12px',
-                  borderRadius: '8px',
+                  padding: '11px 12px',
+                  borderRadius: '10px',
                   border: paymentMode === 'VIETQR' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
                   backgroundColor: paymentMode === 'VIETQR' ? '#EEF2FF' : '#FFFFFF',
-                  fontSize: '13px',
+                  fontSize: '12.5px',
                   fontWeight: 600,
                   color: paymentMode === 'VIETQR' ? '#4338CA' : '#0F172A',
                   cursor: 'pointer',
@@ -1458,69 +1822,87 @@ export function PublicAppointmentsView({
                   transition: 'all 120ms ease',
                 }}
               >
-                <QrCode size={16} />
-                <span>{isVi ? 'VietQR Chuyển khoản' : 'VietQR Bank Transfer'}</span>
+                <QrCode size={16} weight="bold" />
+                <span>{isVi ? 'VietQR (SePay)' : 'VietQR (SePay)'}</span>
+              </button>
+
+              {stripeEnabled && totalPrice > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMode('STRIPE')}
+                  style={{
+                    padding: '11px 12px',
+                    borderRadius: '10px',
+                    border: paymentMode === 'STRIPE' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                    backgroundColor: paymentMode === 'STRIPE' ? '#EEF2FF' : '#FFFFFF',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    color: paymentMode === 'STRIPE' ? '#4338CA' : '#0F172A',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    transition: 'all 120ms ease',
+                  }}
+                >
+                  <CreditCard size={16} weight="bold" />
+                  <span>{isVi ? 'Thẻ (Stripe)' : 'Card (Stripe)'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setPaymentMode('PAY_AT_STUDIO')}
+                style={{
+                  padding: '11px 12px',
+                  borderRadius: '10px',
+                  border: paymentMode === 'PAY_AT_STUDIO' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                  backgroundColor: paymentMode === 'PAY_AT_STUDIO' ? '#EEF2FF' : '#FFFFFF',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  color: paymentMode === 'PAY_AT_STUDIO' ? '#4338CA' : '#0F172A',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  transition: 'all 120ms ease',
+                }}
+              >
+                <Storefront size={16} weight="bold" />
+                <span>{isVi ? 'Thanh toán tại Studio' : 'Pay at Studio'}</span>
               </button>
             </div>
 
-            {/* Card Inputs */}
-            {paymentMode === 'CARD' && (
-              <div
+            {/* Waiver Consent Checkbox + Clickable Waiver Modal Trigger */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#475569' }}>
+              <input
+                id="appointment-waiver-checkbox"
+                type="checkbox"
+                checked={agreeWaiver}
+                onChange={(e) => setAgreeWaiver(e.target.checked)}
+                style={{ width: '16px', height: '16px', accentColor: '#4F46E5', cursor: 'pointer' }}
+              />
+              <label htmlFor="appointment-waiver-checkbox" style={{ cursor: 'pointer' }}>
+                {isVi ? 'Bằng cách đăng ký, tôi đồng ý với ' : 'By signing up, I agree to '}
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowWaiverModal(true)}
                 style={{
-                  border: '1px solid #CBD5E1',
-                  borderRadius: '8px',
-                  padding: '10px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  backgroundColor: '#FFFFFF',
-                  marginBottom: '14px',
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  textDecoration: 'underline',
+                  color: '#4F46E5',
+                  fontWeight: 600,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1 }}>
-                  <CreditCard size={18} color="#64748B" />
-                  <input
-                    type="text"
-                    value={cardNumber}
-                    onChange={(e) => setCardNumber(e.target.value)}
-                    placeholder={isVi ? 'Số thẻ' : 'Card number'}
-                    style={{ border: 'none', outline: 'none', fontSize: '13px', width: '100%' }}
-                  />
-                </div>
-                <input
-                  type="text"
-                  value={cardExpiry}
-                  onChange={(e) => setCardExpiry(e.target.value)}
-                  placeholder="MM / YY"
-                  style={{ border: 'none', outline: 'none', fontSize: '13px', width: '70px', textAlign: 'right' }}
-                />
-              </div>
-            )}
-
-            {/* Consent Checkboxes */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', color: '#475569' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={savePaymentMethod}
-                  onChange={(e) => setSavePaymentMethod(e.target.checked)}
-                />
-                <span>{isVi ? 'Lưu phương thức thanh toán cho các lần sau.' : 'Use for one-click checkout for future purchases.'}</span>
-              </label>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={agreeWaiver}
-                  onChange={(e) => setAgreeWaiver(e.target.checked)}
-                />
-                <span>
-                  {isVi ? 'Bằng cách đăng ký, tôi đồng ý với ' : 'By signing up, I agree to '}
-                  <span style={{ textDecoration: 'underline', color: '#4F46E5', fontWeight: 600 }}>
-                    {isVi ? 'bản miễn trừ trách nhiệm này.' : 'this waiver.'}
-                  </span>
-                </span>
-              </label>
+                {isVi ? 'bản miễn trừ trách nhiệm này.' : 'this waiver.'}
+              </button>
             </div>
           </div>
 
@@ -1565,6 +1947,126 @@ export function PublicAppointmentsView({
             {isSubmitting && <SpinnerGap size={18} className="animate-spin" />}
             <span>{isVi ? 'ĐẶT LỊCH' : 'RESERVE'}</span>
           </button>
+        </div>
+      )}
+
+      {/* Studio Waiver Modal */}
+      {showWaiverModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="studio-waiver-modal-title"
+          onClick={() => setShowWaiverModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.6)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '20px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: '18px',
+              maxWidth: '540px',
+              width: '100%',
+              maxHeight: '85vh',
+              overflowY: 'auto',
+              padding: '28px',
+              position: 'relative',
+              boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
+            }}
+          >
+            <button
+              type="button"
+              aria-label={isVi ? 'Đóng điều khoản' : 'Close waiver'}
+              onClick={() => setShowWaiverModal(false)}
+              style={{
+                position: 'absolute',
+                top: '18px',
+                right: '18px',
+                border: 'none',
+                background: '#F1F5F9',
+                borderRadius: '50%',
+                width: '32px',
+                height: '32px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: '#64748B',
+              }}
+            >
+              <X size={16} weight="bold" />
+            </button>
+
+            <h3
+              id="studio-waiver-modal-title"
+              style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontSize: '18px', fontWeight: 800, color: '#0F172A', margin: '0 36px 14px 0' }}
+            >
+              {waiverTitle}
+            </h3>
+
+            <div
+              style={{
+                fontSize: '13.5px',
+                lineHeight: 1.65,
+                color: '#334155',
+                whiteSpace: 'pre-line',
+                backgroundColor: '#F8FAFC',
+                borderRadius: '12px',
+                border: '1px solid #E2E8F0',
+                padding: '16px',
+                marginBottom: '20px',
+              }}
+            >
+              {waiverBody}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => setShowWaiverModal(false)}
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: '8px',
+                  border: '1px solid #CBD5E1',
+                  backgroundColor: '#FFFFFF',
+                  color: '#334155',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {isVi ? 'Đóng' : 'Close'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAgreeWaiver(true)
+                  setShowWaiverModal(false)
+                }}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  backgroundColor: '#4F46E5',
+                  color: '#FFFFFF',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {isVi ? 'Tôi đồng ý' : 'I Agree'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

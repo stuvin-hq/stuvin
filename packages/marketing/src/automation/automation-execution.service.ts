@@ -1040,6 +1040,116 @@ export class AutomationExecutionService {
           return { shouldContinue: true, enrollment: advanced }
         }
 
+        // Handle SEND_SMS / SEND_ZALO (Omnichannel Delivery)
+        if (currentStep.actionType === 'SEND_SMS' || currentStep.actionType === 'SEND_ZALO') {
+          const isZalo = currentStep.actionType === 'SEND_ZALO'
+          const channel = isZalo ? ('ZALO' as const) : ('SMS' as const)
+          let recipientPhone: string | null = null
+          let recipientName = ''
+          if (enrollment.subjectType === 'LEAD') {
+            const lead = await tx.lead.findFirst({
+              where: { id: enrollment.subjectId, organizationId: ctx.organizationId, deletedAt: null },
+              select: { phone: true, displayName: true },
+            })
+            recipientPhone = lead?.phone ?? null
+            recipientName = lead?.displayName ?? ''
+          } else {
+            const cust = await tx.customerProfile.findFirst({
+              where: { id: enrollment.subjectId, organizationId: ctx.organizationId, deletedAt: null },
+              select: { phone: true, fullName: true },
+            })
+            recipientPhone = cust?.phone ?? null
+            recipientName = cust?.fullName ?? ''
+          }
+
+          if (!recipientPhone) {
+            await tx.automationStepExecution.update({
+              where: { id: stepExec.id },
+              data: { status: 'SKIPPED', completedAt: new Date() },
+            })
+            const advanced = await tx.automationEnrollment.update({
+              where: { id: enrollment.id },
+              data: { currentStepIndex: currentIndex + 1, status: 'ACTIVE' },
+              include: { journey: true, journeyVersion: true },
+            })
+            return { shouldContinue: true, enrollment: advanced }
+          }
+
+          const destHash = this.hashDestination(recipientPhone)
+          const suppression = await tx.marketingSuppression.findFirst({
+            where: { organizationId: ctx.organizationId, channel, normalizedDestinationHash: destHash },
+          })
+          if (suppression) {
+            await tx.automationStepExecution.update({
+              where: { id: stepExec.id },
+              data: { status: 'SKIPPED', completedAt: new Date() },
+            })
+            await tx.automationExecutionAttempt.create({
+              data: {
+                organizationId: ctx.organizationId,
+                stepExecutionId: stepExec.id,
+                attemptNumber: stepExec.attemptCount + 1,
+                status: 'SKIPPED_POLICY',
+                metadata: { reason: `${channel} destination is suppressed` } as Prisma.InputJsonValue,
+              },
+            })
+            const advanced = await tx.automationEnrollment.update({
+              where: { id: enrollment.id },
+              data: { currentStepIndex: currentIndex + 1, status: 'ACTIVE' },
+              include: { journey: true, journeyVersion: true },
+            })
+            return { shouldContinue: true, enrollment: advanced }
+          }
+
+          const renderedContent = (currentStep.content || '').replace(/\{\{\s*name\s*\}\}/gi, recipientName || 'bạn')
+          const sendFn = isZalo ? this.provider.sendZalo : this.provider.sendSms
+          const deliveryRes = sendFn
+            ? await sendFn.call(this.provider, {
+                recipientId: enrollment.subjectId,
+                organizationId: ctx.organizationId,
+                deliveryId: `auto:${stepExec.id}`,
+                idempotencyKey: `auto_${channel.toLowerCase()}_${stepExec.id}`,
+                to: recipientPhone,
+                content: renderedContent,
+              })
+            : {
+                success: false,
+                provider: channel,
+                errorCode: 'PROVIDER_CHANNEL_UNSUPPORTED',
+                errorCategory: 'PERMANENT' as const,
+                deliveryState: 'FAILED' as const,
+              }
+
+          await tx.automationExecutionAttempt.create({
+            data: {
+              organizationId: ctx.organizationId,
+              stepExecutionId: stepExec.id,
+              attemptNumber: stepExec.attemptCount + 1,
+              status: deliveryRes.success ? 'SUCCESS' : 'FAILURE',
+              metadata: {
+                channel,
+                provider: deliveryRes.provider,
+                providerMessageId: deliveryRes.providerMessageId ?? null,
+                errorCode: deliveryRes.errorCode ?? null,
+              } as Prisma.InputJsonValue,
+            },
+          })
+
+          await tx.automationStepExecution.update({
+            where: { id: stepExec.id },
+            data: {
+              status: deliveryRes.success ? 'SUCCEEDED' : 'FAILED',
+              completedAt: new Date(),
+            },
+          })
+          const advanced = await tx.automationEnrollment.update({
+            where: { id: enrollment.id },
+            data: { currentStepIndex: currentIndex + 1, status: 'ACTIVE' },
+            include: { journey: true, journeyVersion: true },
+          })
+          return { shouldContinue: true, enrollment: advanced }
+        }
+
         // Handle REMOVE_CUSTOMER_TAG
         if (currentStep.actionType === 'REMOVE_CUSTOMER_TAG') {
           if (enrollment.subjectType === 'CUSTOMER') {

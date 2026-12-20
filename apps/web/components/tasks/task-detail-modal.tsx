@@ -105,6 +105,16 @@ export function TaskDetailModal({
     setError(null)
   }, [task, isOpen])
 
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
+
   if (!isOpen || !task) return null
 
   const isCompleted = task.status === 'DONE'
@@ -292,6 +302,9 @@ export function TaskDetailModal({
     >
       <div
         id="task-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEditing ? (isEn ? 'Edit task' : 'Chỉnh sửa việc cần làm') : (isEn ? 'Task detail' : 'Chi tiết việc cần làm')}
         className="w-full max-w-lg bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 font-inter"
       >
         {/* Header */}
@@ -601,7 +614,7 @@ export function TaskDetailModal({
               {customerName ? (
                 <Link
                   id="task-detail-customer"
-                  href={task.studentId ? `/customers?id=${task.studentId}` : `/customers?search=${encodeURIComponent(customerName)}`}
+                  href={task.studentId ? `/customers/${task.studentId}` : `/customers?search=${encodeURIComponent(customerName)}`}
                   onClick={onClose}
                   className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2563EB] hover:text-blue-700 hover:underline mt-0.5 group cursor-pointer"
                   title={isEn ? 'View customer details' : 'Xem chi tiết khách hàng'}

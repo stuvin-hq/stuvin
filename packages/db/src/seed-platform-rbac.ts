@@ -1,4 +1,4 @@
-import { prisma } from './index'
+import { platformPrisma, prisma, type PrismaClient } from './index'
 
 export const PLATFORM_PERMISSIONS = [
   // Organization
@@ -254,12 +254,10 @@ export const ROLE_PRESETS = [
   },
 ]
 
-export async function seedPlatformRbac() {
-  console.log('Seeding Platform RBAC Permissions...')
-
+export async function seedPlatformRbac(db: PrismaClient = platformPrisma ?? prisma) {
   // 1. Seed Permissions
   for (const perm of PLATFORM_PERMISSIONS) {
-    await prisma.platformPermission.upsert({
+    await db.platformPermission.upsert({
       where: { key: perm.key },
       create: perm,
       update: {
@@ -271,9 +269,8 @@ export async function seedPlatformRbac() {
   }
 
   // 2. Seed Roles & RolePermissions
-  console.log('Seeding Platform Roles & RolePermissions...')
   for (const roleDef of ROLE_PRESETS) {
-    const role = await prisma.platformRole.upsert({
+    const role = await db.platformRole.upsert({
       where: { name: roleDef.name },
       create: {
         name: roleDef.name,
@@ -287,13 +284,13 @@ export async function seedPlatformRbac() {
     })
 
     // Get permission IDs
-    const permissions = await prisma.platformPermission.findMany({
+    const permissions = await db.platformPermission.findMany({
       where: { key: { in: roleDef.permissionKeys } },
       select: { id: true },
     })
 
     for (const perm of permissions) {
-      await prisma.platformRolePermission.upsert({
+      await db.platformRolePermission.upsert({
         where: {
           roleId_permissionId: {
             roleId: role.id,
@@ -310,19 +307,18 @@ export async function seedPlatformRbac() {
   }
 
   // 3. Deterministic Backfill: Assign SUPER_ADMIN role to all existing SuperAdmin users
-  console.log('Backfilling existing isSuperAdmin users with SUPER_ADMIN role...')
-  const superAdminRole = await prisma.platformRole.findUnique({
+  const superAdminRole = await db.platformRole.findUnique({
     where: { name: 'SUPER_ADMIN' },
   })
 
   if (superAdminRole) {
-    const existingSuperAdmins = await prisma.user.findMany({
+    const existingSuperAdmins = await db.user.findMany({
       where: { isSuperAdmin: true },
       select: { id: true, email: true },
     })
 
     for (const adminUser of existingSuperAdmins) {
-      await prisma.platformRoleAssignment.upsert({
+      await db.platformRoleAssignment.upsert({
         where: {
           userId_roleId: {
             userId: adminUser.id,
@@ -336,11 +332,8 @@ export async function seedPlatformRbac() {
         },
         update: {},
       })
-      console.log(`  Assigned SUPER_ADMIN role to ${adminUser.email}`)
     }
   }
-
-  console.log('✅ Platform RBAC Seed & Backfill completed successfully!')
 }
 
 if (process.argv[1]?.includes('seed-platform-rbac')) {

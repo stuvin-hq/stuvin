@@ -5,6 +5,7 @@ import { handleApiError } from '@/lib/api-response'
 import { auth, getUserPermissions } from '@stuvin/auth'
 import { createMarketingConsentService } from '@/lib/service-factory'
 import { requireFeatureFlag } from '@/lib/feature-flags'
+import { requirePlanCapability } from '@/lib/app-gate'
 import { RecordMarketingConsentSchema } from '@stuvin/marketing'
 
 async function buildCtx(organizationId: string) {
@@ -27,6 +28,7 @@ export async function GET(
     const { id } = await params
     const webCtx = await requireTenant()
     await requireFeatureFlag(webCtx.organizationId, 'feature_marketing_enabled')
+    await requirePlanCapability(webCtx.organizationId, 'marketing.leads', 'PRO')
     const ctx = await buildCtx(webCtx.organizationId)
     const service = createMarketingConsentService(webCtx.organizationId)
 
@@ -54,6 +56,7 @@ export async function POST(
     const { id } = await params
     const webCtx = await requireTenant()
     await requireFeatureFlag(webCtx.organizationId, 'feature_marketing_enabled')
+    await requirePlanCapability(webCtx.organizationId, 'marketing.leads', 'PRO')
     const ctx = await buildCtx(webCtx.organizationId)
     const service = createMarketingConsentService(webCtx.organizationId)
 

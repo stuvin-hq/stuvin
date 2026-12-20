@@ -1,14 +1,16 @@
 import { getTenantContext } from "@/lib/tenant";
 import { redirect } from "next/navigation";
 import { AppShellClient } from "./app-shell-client";
-import { auth } from "@stuvin/auth";
+import { auth, getUserPermissions, resolveEffectivePlanTier, normalizePlanTier } from "@stuvin/auth";
 import { withTenantContext, platformPrisma } from "@stuvin/db";
 import { headers } from "next/headers";
-import { getUserPermissions } from "@stuvin/auth";
 import { NAV_ITEMS_V2, isRouteActive } from "@/lib/config/navigation-data";
 import { evaluateAccessControl } from "@/lib/access-control";
 import { resolveApplicationVisibility } from "@/lib/config/application-visibility";
+import { isAppEligibleForPlan } from "@/lib/config/application-catalog";
 import { ImpersonateBanner } from "@/components/impersonate-banner";
+import { SubscriptionLifecycleBanner } from "@/components/subscription-lifecycle-banner";
+import { evaluateOverdueLifecycleStage, toCanonicalPlanTier } from "@stuvin/organization";
 
 export default async function DashboardLayout({
   children,
@@ -135,6 +137,16 @@ export default async function DashboardLayout({
         settings: true,
         onboardingCompleted: true,
         planTier: true,
+        platformSubscription: {
+          select: {
+            planTier: true,
+            status: true,
+            currentPeriodEnd: true,
+            pendingPlanTier: true,
+            pendingPlanInvoiceId: true,
+            pendingPlanEffectiveAt: true,
+          },
+        },
       },
     }),
   ]);
@@ -143,9 +155,57 @@ export default async function DashboardLayout({
     featureFlagsRecord.map((f) => [f.key, f.enabled]),
   );
 
-  const effectiveActiveApps = resolveApplicationVisibility(activeAppsList);
+  const liveSub = orgRecord?.platformSubscription;
+  const liveSubStatus = (liveSub?.status || tenant.subscriptionStatus || "ACTIVE").toUpperCase();
+  if (
+    liveSubStatus === "SUSPENDED" ||
+    liveSubStatus === "CANCELLED" ||
+    liveSubStatus === "CANCELED" ||
+    liveSubStatus === "TRIAL_EXPIRED"
+  ) {
+    const isAllowedSuspendedPath =
+      invokePath === "/billing" ||
+      invokePath.startsWith("/billing/") ||
+      invokePath === "/settings/data-export" ||
+      invokePath.startsWith("/settings/data-export/") ||
+      invokePath === "/settings/billing" ||
+      invokePath.startsWith("/settings/billing/");
+    if (!isAllowedSuspendedPath) {
+      redirect("/billing");
+    }
+  }
 
-  const effectivePlanTier = orgRecord?.planTier || tenant.planTier;
+  const effectivePlanTier = normalizePlanTier(
+    resolveEffectivePlanTier({
+      organizationId: tenant.organizationId,
+      planTier: orgRecord?.planTier,
+      platformSubscription: liveSub
+        ? {
+            planTier: liveSub.planTier,
+            status: liveSub.status,
+            currentPeriodEnd: liveSub.currentPeriodEnd,
+          }
+        : null,
+    }),
+  );
+
+  const effectiveActiveApps = resolveApplicationVisibility(
+    activeAppsList,
+    effectivePlanTier,
+  );
+
+  const subscribedCanonicalTier = toCanonicalPlanTier(
+    liveSub?.planTier || orgRecord?.planTier || tenant.planTier,
+  );
+  const lifecycleEval = evaluateOverdueLifecycleStage({
+    planTier: subscribedCanonicalTier,
+    status: liveSubStatus,
+    currentPeriodEnd: liveSub?.currentPeriodEnd ?? null,
+  });
+  const pendingDowngradeTier =
+    liveSub?.pendingPlanTier && !liveSub?.pendingPlanInvoiceId
+      ? toCanonicalPlanTier(liveSub.pendingPlanTier)
+      : null;
 
   const allNavItems = NAV_ITEMS_V2.flatMap((item) => [
     item,
@@ -156,9 +216,14 @@ export default async function DashboardLayout({
   );
 
   if (activeNavItem) {
-    // Check app activation gate first (deactivated app → redirect to dashboard)
-    if (activeNavItem.appId && !effectiveActiveApps[activeNavItem.appId]) {
-      redirect("/dashboard");
+    // Check plan eligibility & app activation gate
+    if (activeNavItem.appId) {
+      if (!isAppEligibleForPlan(activeNavItem.appId, effectivePlanTier)) {
+        redirect(`/billing?feature=${encodeURIComponent(activeNavItem.appId)}`);
+      }
+      if (!effectiveActiveApps[activeNavItem.appId]) {
+        redirect("/dashboard");
+      }
     }
 
     const isOwner =
@@ -176,30 +241,21 @@ export default async function DashboardLayout({
     }
   }
 
-  // 7. Load real-time badge counts for Onboarding steps & Inbox
+  // 7. Load real-time badge counts for Onboarding steps (10-step wizard parity) & Inbox
   const [
     invoicesCount,
-    membershipsCount,
     teachersCount,
-    payConfigsCount,
     locationsCount,
+    roomsCount,
     templatesCount,
+    classesCount,
+    offeringsCount,
     openConversations,
   ] = await Promise.all([
     platformPrisma.invoice
       .count({ where: { organizationId: tenant.organizationId } })
       .catch(() => 0),
-    platformPrisma.membership
-      .count({
-        where: { organizationId: tenant.organizationId, deletedAt: null },
-      })
-      .catch(() => 1),
     platformPrisma.instructorProfile
-      .count({
-        where: { organizationId: tenant.organizationId, deletedAt: null },
-      })
-      .catch(() => 0),
-    platformPrisma.payRate
       .count({
         where: { organizationId: tenant.organizationId, deletedAt: null },
       })
@@ -209,7 +265,22 @@ export default async function DashboardLayout({
         where: { organizationId: tenant.organizationId, deletedAt: null },
       })
       .catch(() => 0),
+    platformPrisma.room
+      .count({
+        where: { organizationId: tenant.organizationId, deletedAt: null },
+      })
+      .catch(() => 0),
     platformPrisma.marketingTemplate
+      .count({
+        where: { organizationId: tenant.organizationId, deletedAt: null },
+      })
+      .catch(() => 0),
+    platformPrisma.classSchedule
+      .count({
+        where: { organizationId: tenant.organizationId, deletedAt: null },
+      })
+      .catch(() => 0),
+    platformPrisma.offering
       .count({
         where: { organizationId: tenant.organizationId, deletedAt: null },
       })
@@ -241,56 +312,48 @@ export default async function DashboardLayout({
       ? orgRecord.settings
       : {}
   ) as Record<string, unknown>;
-  const manualCompleted: string[] = Array.isArray(
-    orgSettings.onboardingCompleted,
-  )
-    ? (orgSettings.onboardingCompleted as string[])
-    : [];
-
-  const integrations = (
-    typeof orgSettings.integrations === "object" &&
-    orgSettings.integrations !== null
-      ? orgSettings.integrations
-      : {}
-  ) as Record<string, unknown>;
   const brand = (
     typeof orgSettings.brand === "object" && orgSettings.brand !== null
       ? orgSettings.brand
       : {}
   ) as Record<string, unknown>;
-  const policies = (
-    typeof orgSettings.policies === "object" && orgSettings.policies !== null
-      ? orgSettings.policies
-      : {}
-  ) as Record<string, unknown>;
 
-  const autoDetected: Record<string, boolean> = {
-    "general-setup": Boolean(
-      orgRecord?.timezone && orgRecord?.currency && orgRecord?.name,
-    ),
-    "setup-payments": invoicesCount > 0 || Boolean(orgSettings.payments),
-    "staff-accounts": membershipsCount > 1 || teachersCount > 0,
-    "connecting-zoom": Boolean(integrations.zoom),
-    "tax-settings": Boolean(orgSettings.taxes),
-    "setting-branding": Boolean(orgRecord?.logo || brand.primaryColor),
-    "pay-rates": payConfigsCount > 0,
-    "creating-locations": locationsCount > 0,
-    "transactional-templates":
-      templatesCount > 0 || Boolean(orgSettings.templates),
-    "custom-fields": Boolean(orgSettings.customFields),
-    "digital-waivers": Boolean(policies.waiver),
-    "booking-widget": Boolean(orgSettings.embeds),
+  const WIZARD_STEP_IDS = [
+    "step-1",
+    "step-2",
+    "step-3",
+    "step-4",
+    "step-5",
+    "step-6",
+    "step-7",
+    "step-8",
+    "step-9",
+    "step-10",
+  ] as const;
+
+  const autoDetectedWizard: Record<string, boolean> = {
+    "step-1": Boolean(orgRecord?.timezone && orgRecord?.currency && orgRecord?.name),
+    "step-2": Boolean(orgRecord?.logo || brand.primaryColor || brand.logoUrl),
+    "step-3": locationsCount > 0,
+    "step-4": roomsCount > 0,
+    "step-5": teachersCount > 0,
+    "step-6": templatesCount > 0 || classesCount > 0,
+    "step-7": classesCount > 0,
+    "step-8": offeringsCount > 0,
+    "step-9": Boolean(orgSettings.payments) || invoicesCount > 0,
+    "step-10": Boolean(orgSettings.studioLaunched),
   };
 
-  const completedSet = new Set<string>([...manualCompleted]);
-  Object.entries(autoDetected).forEach(([key, isDone]) => {
-    if (isDone) completedSet.add(key);
-  });
+  const completedWizardIds = Array.isArray(orgSettings.onboardingCompleted)
+    ? (orgSettings.onboardingCompleted as string[]).filter((id) =>
+        (WIZARD_STEP_IDS as readonly string[]).includes(id),
+      )
+    : WIZARD_STEP_IDS.filter((id) => autoDetectedWizard[id]);
 
-  const totalOnboardingSteps = 12;
+  const totalOnboardingSteps = WIZARD_STEP_IDS.length;
   const onboardingRemainingCount = orgRecord?.onboardingCompleted
     ? 0
-    : Math.max(0, totalOnboardingSteps - completedSet.size);
+    : Math.max(0, totalOnboardingSteps - new Set(completedWizardIds).size);
 
   const inboxUnreadCount = (openConversations || []).filter((conv) => {
     if (!conv.latestMessageAt) return false;
@@ -303,14 +366,29 @@ export default async function DashboardLayout({
     return false;
   }).length;
 
+  const resolvedOrgLogo =
+    orgRecord?.logo ||
+    (typeof brand.logoUrl === "string" && brand.logoUrl.trim() ? brand.logoUrl.trim() : null);
+
   return (
     <>
       <ImpersonateBanner />
+      <SubscriptionLifecycleBanner
+        planTier={subscribedCanonicalTier}
+        status={liveSubStatus}
+        daysOverdue={lifecycleEval.daysOverdue}
+        daysUntilRestricted={lifecycleEval.daysUntilRestricted}
+        daysUntilSuspended={lifecycleEval.daysUntilSuspended}
+        currentPeriodEnd={liveSub?.currentPeriodEnd ? liveSub.currentPeriodEnd.toISOString() : null}
+        pendingDowngradeTier={pendingDowngradeTier}
+        pendingEffectiveAt={liveSub?.pendingPlanEffectiveAt ? liveSub.pendingPlanEffectiveAt.toISOString() : null}
+      />
       <AppShellClient
         organizationId={tenant.organizationId}
         viewerUserId={userId}
         orgName={tenant.name}
         orgSlug={tenant.slug}
+        orgLogo={resolvedOrgLogo}
         timezone={tenant.timezone}
         permissions={permissionKeys}
         featureFlags={featureFlags}

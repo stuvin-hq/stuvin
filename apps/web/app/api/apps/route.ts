@@ -8,7 +8,7 @@
  */
 
 import { type NextRequest } from "next/server";
-import { auth, resolvePlatformPermissions } from "@stuvin/auth";
+import { auth, normalizePlanTier, resolveEffectivePlanTier, resolvePlatformPermissions } from "@stuvin/auth";
 import { withTenantContext } from "@stuvin/db";
 import { getTenantContext } from "@/lib/tenant";
 import { resolveApplicationVisibility } from "@/lib/config/application-visibility";
@@ -57,7 +57,16 @@ export async function GET(request: NextRequest): Promise<Response> {
           }),
           tx.organization.findUnique({
             where: { id: organizationId },
-            select: { planTier: true },
+            select: {
+              planTier: true,
+              platformSubscription: {
+                select: {
+                  planTier: true,
+                  status: true,
+                  currentPeriodEnd: true,
+                },
+              },
+            },
           }),
         ]);
         return { activations, org };
@@ -65,14 +74,27 @@ export async function GET(request: NextRequest): Promise<Response> {
     );
     if (!org)
       return Response.json({ error: "Tenant not found" }, { status: 404, headers: privateHeaders });
-    const activeMap = resolveApplicationVisibility(activations);
+    const effectivePlanTier = normalizePlanTier(
+      resolveEffectivePlanTier({
+        organizationId,
+        planTier: org.planTier,
+        platformSubscription: org.platformSubscription
+          ? {
+              planTier: org.platformSubscription.planTier,
+              status: org.platformSubscription.status,
+              currentPeriodEnd: org.platformSubscription.currentPeriodEnd,
+            }
+          : null,
+      }),
+    );
+    const activeMap = resolveApplicationVisibility(activations, effectivePlanTier);
 
     return Response.json({
       success: true,
       organizationId,
       viewerUserId: session.user.id,
       activeApps: activeMap,
-      planTier: org.planTier,
+      planTier: effectivePlanTier,
       totalActive: Object.values(activeMap).filter(Boolean).length,
     }, { headers: privateHeaders });
   } catch (err) {

@@ -7,7 +7,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale()
   const isVi = locale !== 'en'
   return {
-    title: isVi ? 'Giáo viên & Huấn luyện viên | STUVIN Studio' : 'Instructors | STUVIN Studio',
+    title: isVi ? 'Giáo viên & Huấn luyện viên' : 'Instructors',
     description: isVi
       ? 'Quản lý giáo viên, định mức thù lao, lịch dạy và lịch hẹn'
       : 'Manage instructors, pay rates, schedules and appointments',

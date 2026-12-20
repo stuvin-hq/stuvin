@@ -10,13 +10,19 @@ function TuitionLedgersContent() {
   const locale = useLocale()
   const isEn = locale === 'en'
   const permissions = useStudioPermissions()
-  const canWrite = permissions.some(grant =>
-    matchesScopedPermission(grant, 'class.write') || matchesScopedPermission(grant, 'finance.write'),
-  )
+  const has = (required: string) =>
+    permissions.some((grant) => matchesScopedPermission(grant, required))
+  const canWrite = has('class.write') || has('finance.write')
 
   return (
     <div className="space-y-5 font-inter max-w-full">
-      <TuitionLedgersView canWrite={canWrite} isEn={isEn} />
+      <TuitionLedgersView
+        canWrite={canWrite}
+        canReadRoster={has('finance.read')}
+        canCollect={has('finance.write')}
+        canSendReceipt={has('finance.write')}
+        isEn={isEn}
+      />
     </div>
   )
 }

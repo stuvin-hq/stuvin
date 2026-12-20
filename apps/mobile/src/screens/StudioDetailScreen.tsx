@@ -25,6 +25,7 @@ import { tenantService } from '../services/tenant'
 import { colors } from '../theme/tokens'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface StudioDetailScreenProps {
   organizationId?: string | undefined
@@ -36,13 +37,16 @@ type StudioTab = 'main' | 'classes' | 'memberships' | 'products' | 'giftcards'
 
 interface ClassScheduleItem {
   id: string
+  classSessionId: string
   title: string
   teacherName?: string | null
   roomName?: string | null
   startAt: string
   endAt: string
+  timezone: string
   spotsRemaining?: number | null
   priceAmount?: number | null
+  currency?: string
 }
 
 interface MembershipItem {
@@ -73,8 +77,9 @@ export function StudioDetailScreen({
 }: StudioDetailScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
   const theme = isDarkMode ? colors.dark : colors.light
+  const { l, t, dateLocale } = useLanguage()
   const activeTenant = tenantService.getActiveTenant()
-  const targetOrgId = organizationId || activeTenant?.id || 'org_pilot_studio_01'
+  const targetOrgId = organizationId || activeTenant?.id || ''
 
   const [activeTab, setActiveTab] = useState<StudioTab>('main')
   const [loading, setLoading] = useState<boolean>(true)
@@ -87,30 +92,47 @@ export function StudioDetailScreen({
     description: string
   }>({
     id: targetOrgId,
-    name: activeTenant?.name || 'STUVIN Studio',
-    address: '15 Lê Thánh Tôn, Bến Nghé, Quận 1, TP. Hồ Chí Minh',
-    phone: '0901 234 567',
-    description: 'Không gian tập luyện Pilates & Wellness chuyên nghiệp chuẩn quốc tế.',
+    name: activeTenant?.name || 'Studio',
+    address: '',
+    phone: '',
+    description: '',
   })
 
-  // Date strip for Classes Tab
-  const [selectedDateIndex, setSelectedDateIndex] = useState<number>(0)
+  // Date strip for Classes Tab ("ALL" shows all upcoming sessions; tapping a day filters)
+  const [selectedDateIso, setSelectedDateIso] = useState<string>('ALL')
   const [classesList, setClassesList] = useState<ClassScheduleItem[]>([])
   const [membershipsList, setMembershipsList] = useState<MembershipItem[]>([])
   const [productsList, setProductsList] = useState<ProductItem[]>([])
-  const [membershipFilter, setMembershipFilter] = useState<'ALL' | 'OFFERS' | 'SUBSCRIPTIONS' | 'PACKAGES'>('ALL')
+  const [membershipFilter, setMembershipFilter] = useState<'ALL' | 'SUBSCRIPTIONS' | 'PACKAGES'>('ALL')
 
   // Generate 7 upcoming days
   const dateOptions = Array.from({ length: 7 }, (_, i) => {
     const d = new Date()
     d.setDate(d.getDate() + i)
+    const isoDate = d.toLocaleDateString('en-CA')
     return {
       index: i,
-      dayOfWeek: d.toLocaleDateString('vi-VN', { weekday: 'short' }).toUpperCase(),
+      isoDate,
+      dayOfWeek: d.toLocaleDateString(dateLocale, { weekday: 'short' }).toUpperCase(),
       dayNumber: d.getDate(),
       fullDate: d,
     }
   })
+
+  function localDayOf(iso: string, timeZone?: string) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        ...(timeZone ? { timeZone } : {}),
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(new Date(iso))
+      const part = (type: string) => parts.find((item) => item.type === type)?.value ?? ''
+      return `${part('year')}-${part('month')}-${part('day')}`
+    } catch {
+      return new Date(iso).toLocaleDateString('en-CA')
+    }
+  }
 
   async function loadStudioData() {
     try {
@@ -121,41 +143,61 @@ export function StudioDetailScreen({
         setStudioInfo({
           id: found.id,
           name: found.name,
-          address: found.locations?.[0]?.address || '15 Lê Thánh Tôn, Bến Nghé, Quận 1',
-          phone: '0901 234 567',
-          description: `Trung tâm trải nghiệm sức khỏe và vóc dáng cao cấp thuộc mạng lưới STUVIN.`,
+          address: found.locations?.[0]?.address || '',
+          phone: '',
+          description: '',
         })
       }
 
-      // 2. Classes
+      // 2. Classes (real API shape: CustomerClassCatalogItem)
       const clsRes = await mobileApiClient.portal.classes()
       const rawClasses = (clsRes.classes || []) as any[]
       setClassesList(
         rawClasses.map((c) => ({
           id: c.id,
-          title: c.title || c.name || 'Lớp tập Pilates',
-          teacherName: c.teacherName || c.instructorName || 'HLV STUVIN',
-          roomName: c.roomName || 'Phòng Reformer 1',
+          classSessionId: c.classSessionId || c.id,
+          title: c.name || c.title || l('Lớp học', 'Class'),
+          teacherName: c.teacher?.fullName || c.teacherName || c.instructorName || null,
+          roomName: c.room?.name || c.location?.name || c.roomName || null,
           startAt: c.startAt || new Date().toISOString(),
           endAt: c.endAt || new Date().toISOString(),
-          spotsRemaining: c.spotsRemaining ?? 4,
-          priceAmount: c.priceAmount ?? 250000,
+          timezone: c.timezone || 'Asia/Ho_Chi_Minh',
+          spotsRemaining:
+            typeof c.availableSpots === 'number'
+              ? c.availableSpots
+              : typeof c.spotsRemaining === 'number'
+                ? c.spotsRemaining
+                : null,
+          priceAmount:
+            typeof c.price === 'number'
+              ? c.price
+              : typeof c.priceAmount === 'number'
+                ? c.priceAmount
+                : null,
+          currency: c.currency || 'VND',
         }))
       )
 
-      // 3. Memberships
+      // 3. Memberships (real API shape: { activeMemberships, catalog })
       const memRes = await mobileApiClient.portal.memberships()
-      const rawMems = ((memRes as any).availableMemberships || (memRes as any).memberships || []) as any[]
+      const rawMems = ((memRes as any).catalog || (memRes as any).availableMemberships || (memRes as any).memberships || []) as any[]
       setMembershipsList(
         rawMems.map((m) => ({
           id: m.id,
-          name: m.name || 'Gói tập STUVIN',
-          description: m.description || 'Truy cập đầy đủ thiết bị và các lớp nhóm',
-          priceAmount: m.priceAmount || m.price || 1500000,
+          name: m.name || l('Gói hội viên', 'Studio Membership'),
+          description: m.description || null,
+          priceAmount: typeof m.price === 'number' ? m.price : typeof m.priceAmount === 'number' ? m.priceAmount : null,
           currency: m.currency || 'VND',
-          creditCount: m.creditCount || m.credits || 10,
-          validityDays: m.validityDays || 30,
-          type: m.type || 'PACKAGE',
+          creditCount:
+            typeof m.creditsPerPeriod === 'number'
+              ? m.creditsPerPeriod
+              : typeof m.creditCount === 'number'
+                ? m.creditCount
+                : typeof m.credits === 'number'
+                  ? m.credits
+                  : null,
+          validityDays: typeof m.validityDays === 'number' ? m.validityDays : null,
+          type: String(m.type || 'PACKAGE').toUpperCase(),
         }))
       )
 
@@ -171,6 +213,17 @@ export function StudioDetailScreen({
       setRefreshing(false)
     }
   }
+
+  const visibleClasses =
+    selectedDateIso === 'ALL'
+      ? classesList
+      : classesList.filter((cls) => localDayOf(cls.startAt, cls.timezone) === selectedDateIso)
+
+  const visibleMemberships = membershipsList.filter((mem) => {
+    if (membershipFilter === 'ALL') return true
+    const isPack = mem.type === 'CREDIT_PACK' || mem.type === 'PACKAGE' || mem.type === 'PACK'
+    return membershipFilter === 'PACKAGES' ? isPack : !isPack
+  })
 
   useEffect(() => {
     void loadStudioData()
@@ -210,7 +263,7 @@ export function StudioDetailScreen({
           onPress={onBack || (() => onNavigate('CustomerHome'))}
           style={[styles.circleActionBtn, { borderColor: theme.borderStrong, backgroundColor: theme.bgSurfaceElevated }]}
           accessibilityRole="button"
-          accessibilityLabel="Quay lại"
+          accessibilityLabel={t('back')}
         >
           <Text style={[styles.circleActionText, { color: theme.textPrimary }]}>‹</Text>
         </Pressable>
@@ -220,10 +273,10 @@ export function StudioDetailScreen({
         </Text>
 
         <Pressable
-          onPress={() => onNavigate('DiscoverStudios')}
+          onPress={() => setActiveTab('main')}
           style={[styles.circleActionBtn, { borderColor: theme.borderStrong, backgroundColor: theme.bgSurfaceElevated }]}
           accessibilityRole="button"
-          accessibilityLabel="Thông tin studio"
+          accessibilityLabel={l('Thông tin studio', 'Studio info')}
         >
           <Text style={[styles.circleActionText, { color: theme.textPrimary, fontSize: 15 }]}>ℹ</Text>
         </Pressable>
@@ -245,22 +298,24 @@ export function StudioDetailScreen({
             {studioInfo.name}
           </Text>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginBottom: 12 }}>
-            <StuvinIcon name="MapPin" size={14} color={theme.textSecondary} />
-            <Text style={[styles.studioHeroAddress, { color: theme.textSecondary, marginBottom: 0 }]}>
-              {studioInfo.address}
-            </Text>
-          </View>
+          {studioInfo.address ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginBottom: 12 }}>
+              <StuvinIcon name="MapPin" size={14} color={theme.textSecondary} />
+              <Text style={[styles.studioHeroAddress, { color: theme.textSecondary, marginBottom: 0 }]}>
+                {studioInfo.address}
+              </Text>
+            </View>
+          ) : null}
 
           {/* STUVIN 'Message' Pill Button */}
           <Pressable
             onPress={() => onNavigate('ConversationDetail', { organizationId: targetOrgId })}
             style={[styles.messagePillBtn, { backgroundColor: isDarkMode ? theme.primary : '#0f172a' }]}
             accessibilityRole="button"
-            accessibilityLabel="Nhắn tin với studio"
+            accessibilityLabel={l('Nhắn tin với studio', 'Message studio')}
           >
             <StuvinIcon name="ChatCircleDots" size={16} color="#ffffff" />
-            <Text style={styles.messagePillText}>Nhắn tin cho studio</Text>
+            <Text style={styles.messagePillText}>{l('Nhắn tin cho studio', 'Message studio')}</Text>
           </Pressable>
         </View>
 
@@ -277,7 +332,7 @@ export function StudioDetailScreen({
               focused={activeTab === 'main'}
             />
             <Text style={[styles.tabLabel, { color: activeTab === 'main' ? theme.primary : theme.textSecondary }]}>
-              Main
+              {l('Tổng quan', 'Main')}
             </Text>
           </Pressable>
 
@@ -292,7 +347,7 @@ export function StudioDetailScreen({
               focused={activeTab === 'classes'}
             />
             <Text style={[styles.tabLabel, { color: activeTab === 'classes' ? theme.primary : theme.textSecondary }]}>
-              Classes
+              {l('Lớp học', 'Classes')}
             </Text>
           </Pressable>
 
@@ -307,7 +362,7 @@ export function StudioDetailScreen({
               focused={activeTab === 'memberships'}
             />
             <Text style={[styles.tabLabel, { color: activeTab === 'memberships' ? theme.primary : theme.textSecondary }]}>
-              Memberships
+              {l('Gói tập', 'Memberships')}
             </Text>
           </Pressable>
 
@@ -322,7 +377,7 @@ export function StudioDetailScreen({
               focused={activeTab === 'products'}
             />
             <Text style={[styles.tabLabel, { color: activeTab === 'products' ? theme.primary : theme.textSecondary }]}>
-              Products
+              {l('Sản phẩm', 'Products')}
             </Text>
           </Pressable>
 
@@ -337,7 +392,7 @@ export function StudioDetailScreen({
               focused={activeTab === 'giftcards'}
             />
             <Text style={[styles.tabLabel, { color: activeTab === 'giftcards' ? theme.primary : theme.textSecondary }]}>
-              Gift cards
+              {l('Quà tặng', 'Gift cards')}
             </Text>
           </Pressable>
         </View>
@@ -349,57 +404,30 @@ export function StudioDetailScreen({
         {/* TAB 1: MAIN (Tổng quan) */}
         {activeTab === 'main' && (
           <View style={styles.tabContent}>
-            {/* Description */}
             <View style={[styles.cardContainer, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Giới thiệu</Text>
+              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+                {l('Thông tin studio', 'Studio Information')}
+              </Text>
               <Text style={[styles.cardBodyText, { color: theme.textSecondary }]}>
-                {studioInfo.description}
+                {studioInfo.description ||
+                  (studioInfo.address
+                    ? `${l('Địa chỉ', 'Address')}: ${studioInfo.address}`
+                    : l(
+                        'Xem lịch lớp, gói hội viên và sản phẩm hiện có của studio ở các mục bên trên.',
+                        'Browse studio classes, memberships, and products using the tabs above.',
+                      ))}
               </Text>
             </View>
 
-            {/* Amenities */}
-            <View style={[styles.cardContainer, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Tiện ích studio</Text>
-              <View style={styles.amenitiesList}>
-                <View style={styles.amenityRow}>
-                  <StuvinIcon name="Shower" size={20} color={theme.primary} />
-                  <Text style={[styles.amenityText, { color: theme.textSecondary }]}>Phòng tắm nóng lạnh & khăn riêng</Text>
-                </View>
-                <View style={styles.amenityRow}>
-                  <StuvinIcon name="Lock" size={20} color={theme.primary} />
-                  <Text style={[styles.amenityText, { color: theme.textSecondary }]}>Tủ khóa thông minh Smart Locker</Text>
-                </View>
-                <View style={styles.amenityRow}>
-                  <StuvinIcon name="Coffee" size={20} color={theme.primary} />
-                  <Text style={[styles.amenityText, { color: theme.textSecondary }]}>Quầy Detox Bar & nước kiềm ion</Text>
-                </View>
-                <View style={styles.amenityRow}>
-                  <StuvinIcon name="Barbell" size={20} color={theme.primary} />
-                  <Text style={[styles.amenityText, { color: theme.textSecondary }]}>Thảm Manduka & máy Reformer Merrithew</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Operating Hours */}
-            <View style={[styles.cardContainer, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
-              <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>Giờ mở cửa</Text>
-              <View style={styles.hourRow}>
-                <Text style={[styles.hourDay, { color: theme.textPrimary }]}>Thứ 2 - Thứ 6:</Text>
-                <Text style={[styles.hourTime, { color: theme.textSecondary }]}>06:30 - 21:00</Text>
-              </View>
-              <View style={styles.hourRow}>
-                <Text style={[styles.hourDay, { color: theme.textPrimary }]}>Thứ 7 & Chủ Nhật:</Text>
-                <Text style={[styles.hourTime, { color: theme.textSecondary }]}>07:00 - 19:30</Text>
-              </View>
-            </View>
-
             {/* Make default studio action */}
-            {activeTenant?.id !== targetOrgId && (
+            {targetOrgId && activeTenant?.id !== targetOrgId && (
               <Pressable
                 onPress={() => void handleSetAsActiveStudio()}
                 style={[styles.primaryActionBtn, { backgroundColor: theme.primary }]}
               >
-                <Text style={styles.primaryActionBtnText}>Đặt làm studio mặc định</Text>
+                <Text style={styles.primaryActionBtnText}>
+                  {l('Đặt làm studio mặc định', 'Set as default studio')}
+                </Text>
               </Pressable>
             )}
           </View>
@@ -410,12 +438,30 @@ export function StudioDetailScreen({
           <View style={styles.tabContent}>
             {/* STUVIN Date Selector Strip */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dateStrip}>
+              <Pressable
+                key="ALL"
+                onPress={() => setSelectedDateIso('ALL')}
+                style={[
+                  styles.datePill,
+                  {
+                    backgroundColor: selectedDateIso === 'ALL' ? theme.primary : theme.bgSurfaceElevated,
+                    borderColor: selectedDateIso === 'ALL' ? theme.primary : theme.borderDefault,
+                  },
+                ]}
+              >
+                <Text style={[styles.dateDayOfWeek, { color: selectedDateIso === 'ALL' ? '#ffffff' : theme.textSecondary }]}>
+                  {l('TẤT CẢ', 'ALL')}
+                </Text>
+                <Text style={[styles.dateDayNumber, { fontSize: 12, color: selectedDateIso === 'ALL' ? '#ffffff' : theme.textPrimary }]}>
+                  {l('Ngày', 'Dates')}
+                </Text>
+              </Pressable>
               {dateOptions.map((opt) => {
-                const isSelected = opt.index === selectedDateIndex
+                const isSelected = selectedDateIso === opt.isoDate
                 return (
                   <Pressable
-                    key={opt.index}
-                    onPress={() => setSelectedDateIndex(opt.index)}
+                    key={opt.isoDate}
+                    onPress={() => setSelectedDateIso(opt.isoDate)}
                     style={[
                       styles.datePill,
                       {
@@ -436,10 +482,10 @@ export function StudioDetailScreen({
             </ScrollView>
 
             {/* Classes List */}
-            {classesList.length > 0 ? (
-              classesList.map((cls) => (
+            {visibleClasses.length > 0 ? (
+              visibleClasses.map((cls) => (
                 <View
-                  key={cls.id}
+                  key={cls.classSessionId || cls.id}
                   style={[
                     styles.classCard,
                     {
@@ -456,19 +502,34 @@ export function StudioDetailScreen({
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 3 }}>
                         <StuvinIcon name="Clock" size={13} color={theme.primary} />
                         <Text style={[styles.classCardTime, { color: theme.primary, marginVertical: 0 }]}>
-                          {new Date(cls.startAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} • 50 phút
+                          {new Date(cls.startAt).toLocaleTimeString(dateLocale, {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            timeZone: cls.timezone,
+                          })}{' '}
+                          ·{' '}
+                          {new Date(cls.startAt).toLocaleDateString(dateLocale, {
+                            day: '2-digit',
+                            month: '2-digit',
+                            timeZone: cls.timezone,
+                          })}
                         </Text>
                       </View>
                       <Text style={[styles.classCardTeacher, { color: theme.textSecondary }]}>
-                        HLV: {cls.teacherName} • {cls.roomName}
+                        {l('HLV', 'Instructor')}: {cls.teacherName || l('Chưa phân công', 'Unassigned')}{cls.roomName ? ` • ${cls.roomName}` : ''}
                       </Text>
                     </View>
 
                     <Pressable
-                      onPress={() => onNavigate('ClassesSchedule')}
+                      onPress={() =>
+                        onNavigate('ClassDetailModal', {
+                          classScheduleId: cls.id,
+                          sessionId: cls.classSessionId,
+                        })
+                      }
                       style={[styles.bookClassBtn, { backgroundColor: isDarkMode ? theme.primary : '#0f172a' }]}
                     >
-                      <Text style={styles.bookClassBtnText}>Book</Text>
+                      <Text style={styles.bookClassBtnText}>{l('Đặt lớp', 'Book')}</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -478,8 +539,16 @@ export function StudioDetailScreen({
                 <View style={{ marginBottom: 8 }}>
                   <StuvinIcon name="CalendarBlank" size={32} color={theme.textSecondary} />
                 </View>
-                <Text style={[styles.emptyTabTitle, { color: theme.textPrimary }]}>Không có lớp học trong ngày này</Text>
-                <Text style={[styles.emptyTabSub, { color: theme.textSecondary }]}>Vui lòng chọn ngày khác trên thanh lịch</Text>
+                <Text style={[styles.emptyTabTitle, { color: theme.textPrimary }]}>
+                  {selectedDateIso === 'ALL'
+                    ? l('Studio chưa có lịch lớp nào', 'No upcoming classes yet')
+                    : l('Không có lớp học trong ngày này', 'No classes on this day')}
+                </Text>
+                <Text style={[styles.emptyTabSub, { color: theme.textSecondary }]}>
+                  {selectedDateIso === 'ALL'
+                    ? l('Lịch lớp mới sẽ hiển thị tại đây khi studio mở đăng ký', 'New classes will appear here when scheduled')
+                    : l('Vui lòng chọn ngày khác hoặc chọn Tất cả ngày', 'Please select another date or All dates')}
+                </Text>
               </View>
             )}
           </View>
@@ -490,9 +559,13 @@ export function StudioDetailScreen({
           <View style={styles.tabContent}>
             {/* STUVIN Sub-category Pills */}
             <View style={styles.filterPillRow}>
-              {(['ALL', 'OFFERS', 'SUBSCRIPTIONS', 'PACKAGES'] as const).map((tab) => {
+              {(['ALL', 'SUBSCRIPTIONS', 'PACKAGES'] as const).map((tab) => {
                 const isSel = membershipFilter === tab
-                const labelMap = { ALL: 'All', OFFERS: 'Offers', SUBSCRIPTIONS: 'Subscriptions', PACKAGES: 'Packages' }
+                const labelMap = {
+                  ALL: l('Tất cả', 'All'),
+                  SUBSCRIPTIONS: l('Định kỳ', 'Subscriptions'),
+                  PACKAGES: l('Gói buổi', 'Packages'),
+                }
                 return (
                   <Pressable
                     key={tab}
@@ -514,37 +587,59 @@ export function StudioDetailScreen({
             </View>
 
             {/* Membership Cards */}
-            {membershipsList.map((mem) => (
-              <View
-                key={mem.id}
-                style={[
-                  styles.memOfferCard,
-                  {
-                    backgroundColor: theme.bgSurfaceElevated,
-                    borderColor: theme.borderDefault,
-                  },
-                ]}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.memOfferTitle, { color: theme.textPrimary }]}>{mem.name}</Text>
-                  <Text style={[styles.memOfferCredits, { color: theme.primary }]}>
-                    {mem.creditCount ? `${mem.creditCount} buổi tập` : 'Không giới hạn'} • {mem.validityDays} ngày
-                  </Text>
-                  {mem.description ? (
-                    <Text style={[styles.memOfferDesc, { color: theme.textSecondary }]}>{mem.description}</Text>
-                  ) : null}
-                </View>
-
-                <Pressable
-                  onPress={() => onNavigate('Memberships')}
-                  style={[styles.buyMemBtn, { backgroundColor: isDarkMode ? theme.primary : '#0f172a' }]}
+            {visibleMemberships.length > 0 ? (
+              visibleMemberships.map((mem) => (
+                <View
+                  key={mem.id}
+                  style={[
+                    styles.memOfferCard,
+                    {
+                      backgroundColor: theme.bgSurfaceElevated,
+                      borderColor: theme.borderDefault,
+                    },
+                  ]}
                 >
-                  <Text style={styles.buyMemBtnText}>
-                    Buy for {Number(mem.priceAmount || 0).toLocaleString('vi-VN')} đ
-                  </Text>
-                </Pressable>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.memOfferTitle, { color: theme.textPrimary }]}>{mem.name}</Text>
+                    <Text style={[styles.memOfferCredits, { color: theme.primary }]}>
+                      {mem.creditCount ? `${mem.creditCount} ${l('buổi tập', 'classes')}` : l('Không giới hạn', 'Unlimited')}
+                      {mem.validityDays ? ` • ${mem.validityDays} ${l('ngày', 'days')}` : ''}
+                    </Text>
+                    {mem.description ? (
+                      <Text style={[styles.memOfferDesc, { color: theme.textSecondary }]}>{mem.description}</Text>
+                    ) : null}
+                  </View>
+
+                  <Pressable
+                    onPress={() =>
+                      onNavigate('PaymentCheckout', {
+                        offeringId: mem.id,
+                        amount: mem.priceAmount ?? undefined,
+                        purpose: `${l('Mua', 'Purchase')} ${mem.name}`,
+                        serviceName: mem.name,
+                      })
+                    }
+                    style={[styles.buyMemBtn, { backgroundColor: isDarkMode ? theme.primary : '#0f172a' }]}
+                  >
+                    <Text style={styles.buyMemBtnText}>
+                      {l('Mua', 'Buy')} {Number(mem.priceAmount || 0).toLocaleString(dateLocale)} {mem.currency || 'VND'}
+                    </Text>
+                  </Pressable>
+                </View>
+              ))
+            ) : (
+              <View style={[styles.emptyTabCard, { borderColor: theme.borderDefault, backgroundColor: theme.bgSurfaceElevated }]}>
+                <View style={{ marginBottom: 8 }}>
+                  <StuvinIcon name="CreditCard" size={32} color={theme.textSecondary} />
+                </View>
+                <Text style={[styles.emptyTabTitle, { color: theme.textPrimary }]}>
+                  {l('Chưa có gói tập nào', 'No memberships available yet')}
+                </Text>
+                <Text style={[styles.emptyTabSub, { color: theme.textSecondary }]}>
+                  {l('Các gói hội viên của studio sẽ hiển thị tại đây', 'Studio memberships will appear here')}
+                </Text>
               </View>
-            ))}
+            )}
           </View>
         )}
 
@@ -571,13 +666,13 @@ export function StudioDetailScreen({
                       {prod.name}
                     </Text>
                     <Text style={[styles.productPrice, { color: theme.primary }]}>
-                      {Number(prod.price).toLocaleString('vi-VN')} {prod.currency}
+                      {Number(prod.price).toLocaleString(dateLocale)} {prod.currency}
                     </Text>
                     <Pressable
                       onPress={() => onNavigate('ProductsCatalog')}
                       style={[styles.productBuyBtn, { backgroundColor: isDarkMode ? theme.primary : '#0f172a' }]}
                     >
-                      <Text style={styles.productBuyBtnText}>Buy</Text>
+                      <Text style={styles.productBuyBtnText}>{l('Xem', 'View')}</Text>
                     </Pressable>
                   </View>
                 ))
@@ -586,8 +681,12 @@ export function StudioDetailScreen({
                   <View style={{ marginBottom: 8 }}>
                     <StuvinIcon name="ShoppingBag" size={32} color={theme.textSecondary} />
                   </View>
-                  <Text style={[styles.emptyTabTitle, { color: theme.textPrimary }]}>Chưa có sản phẩm bán lẻ</Text>
-                  <Text style={[styles.emptyTabSub, { color: theme.textSecondary }]}>Các phụ kiện tập luyện sẽ sớm có mặt</Text>
+                  <Text style={[styles.emptyTabTitle, { color: theme.textPrimary }]}>
+                    {l('Chưa có sản phẩm bán lẻ', 'No retail products yet')}
+                  </Text>
+                  <Text style={[styles.emptyTabSub, { color: theme.textSecondary }]}>
+                    {l('Các phụ kiện tập luyện sẽ sớm có mặt', 'Studio gear and accessories will appear here')}
+                  </Text>
                 </View>
               )}
             </View>
@@ -609,16 +708,23 @@ export function StudioDetailScreen({
               <View style={{ marginBottom: 12 }}>
                 <StuvinIcon name="Gift" size={40} color="#ffffff" />
               </View>
-              <Text style={styles.giftHeroTitle}>Thẻ Quà Tặng STUVIN</Text>
+              <Text style={styles.giftHeroTitle}>
+                {l('Thẻ Quà Tặng Studio', 'Studio Gift Cards')}
+              </Text>
               <Text style={styles.giftHeroSub}>
-                Món quà sức khỏe ý nghĩa dành tặng bạn bè, người thân trải nghiệm Pilates & Wellness
+                {l(
+                  'Món quà sức khỏe ý nghĩa dành tặng bạn bè, người thân trải nghiệm tại studio',
+                  'Share wellness with friends and family through digital studio gift cards',
+                )}
               </Text>
 
               <Pressable
                 onPress={() => onNavigate('GiftCards')}
                 style={styles.giftBuyActionBtn}
               >
-                <Text style={styles.giftBuyActionText}>Buy a gift card →</Text>
+                <Text style={styles.giftBuyActionText}>
+                  {l('Mua thẻ quà tặng →', 'Buy a gift card →')}
+                </Text>
               </Pressable>
             </View>
 
@@ -633,10 +739,16 @@ export function StudioDetailScreen({
               ]}
             >
               <View>
-                <Text style={[styles.giftOptionTitle, { color: theme.textPrimary }]}>Mệnh giá tùy chỉnh</Text>
-                <Text style={[styles.giftOptionSub, { color: theme.textSecondary }]}>Nhập số tiền bất kỳ theo ý bạn</Text>
+                <Text style={[styles.giftOptionTitle, { color: theme.textPrimary }]}>
+                  {l('Mệnh giá tùy chỉnh', 'Custom amount')}
+                </Text>
+                <Text style={[styles.giftOptionSub, { color: theme.textSecondary }]}>
+                  {l('Nhập số tiền bất kỳ theo ý bạn', 'Choose any gift card amount you prefer')}
+                </Text>
               </View>
-              <Text style={[styles.giftOptionChevron, { color: theme.primary }]}>Custom value ›</Text>
+              <Text style={[styles.giftOptionChevron, { color: theme.primary }]}>
+                {l('Tùy chỉnh ›', 'Customize ›')}
+              </Text>
             </Pressable>
           </View>
         )}

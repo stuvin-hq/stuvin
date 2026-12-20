@@ -115,13 +115,52 @@ export default function CheckInKioskDashboardPage() {
     }
   }
 
+  const [qrInput, setQrInput] = useState('')
+  const [qrScanning, setQrScanning] = useState(false)
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement))
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [])
+
+  const handleQrTokenCheckIn = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const token = qrInput.trim()
+    if (!token || qrScanning) return
+    setQrScanning(true)
+    setErrorMessage(null)
+    try {
+      const res = await fetch('/api/attendance/kiosk/qr-check-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qrToken: token }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.message || data.error || (isVi ? 'Mã QR không hợp lệ hoặc đã hết hạn' : 'Invalid or expired QR token'))
+      }
+      setQrInput('')
+      setSuccessToast({
+        studentName: data.studentName || data.data?.studentName || (isVi ? 'Học viên QR' : 'QR Student'),
+        className: data.className || data.data?.className || 'STUVIN Check-in',
+      })
+      setTimeout(() => setSuccessToast(null), 4000)
+      void fetchRoster(searchTerm)
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : (isVi ? 'Điểm danh QR thất bại' : 'QR check-in failed'))
+    } finally {
+      setQrScanning(false)
+    }
+  }
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       kioskRef.current?.requestFullscreen().catch(() => {})
-      setIsFullscreen(true)
     } else {
       document.exitFullscreen().catch(() => {})
-      setIsFullscreen(false)
     }
   }
 
@@ -221,32 +260,43 @@ export default function CheckInKioskDashboardPage() {
         </div>
       </div>
 
-      {/* QR Banner & Scanner Card */}
+      {/* QR Banner & Live Scanner Card */}
       <div className="p-6 rounded-2xl border border-[var(--border-default)] bg-gradient-to-r from-indigo-50/70 to-blue-50/40 dark:from-indigo-950/20 dark:to-blue-950/20 flex flex-col sm:flex-row items-center gap-6 shadow-xs">
         <div className="w-20 h-20 rounded-2xl bg-[var(--bg-surface)] border-2 border-dashed border-[var(--brand-primary)]/50 flex items-center justify-center text-[var(--brand-primary)] shadow-sm shrink-0">
           <QrCode size={40} />
         </div>
-        <div className="space-y-1 text-center sm:text-left flex-1">
-          <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--brand-primary)]/25 mb-1">
+        <div className="space-y-2 text-center sm:text-left flex-1 w-full">
+          <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--brand-primary)]/25">
             <Sparkle size={11} weight="fill" />
-            <span>{isVi ? 'Kiosk Check-in Tự Động' : 'Automated Check-in Kiosk'}</span>
+            <span>{isVi ? 'Kiosk Check-in Tự Động (QR / Barcode)' : 'Automated Check-in Kiosk (QR / Barcode)'}</span>
           </div>
           <h3 className="font-bold text-base text-[var(--text-primary)]">
             {isVi
-              ? 'Học viên quét mã QR trên ứng dụng STUVIN Mobile Pass'
-              : 'Students scan their QR code in the STUVIN Mobile Pass app'}
+              ? 'Quét mã QR STUVIN Mobile Pass hoặc nhập mã điểm danh'
+              : 'Scan STUVIN Mobile Pass QR or enter check-in token'}
           </h3>
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            {isVi ? (
-              <>
-                Học viên mở ứng dụng STUVIN, chọn <strong>Thẻ thành viên / Lớp học</strong> và hướng mã QR vào máy quét tại quầy để tự động check-in trong 1 giây.
-              </>
-            ) : (
-              <>
-                Students open the STUVIN app, select <strong>Membership Pass / Classes</strong>, and hold their QR code up to the front-desk scanner for instant 1-second check-in.
-              </>
-            )}
-          </p>
+          <form onSubmit={handleQrTokenCheckIn} className="flex flex-col sm:flex-row gap-2 pt-1">
+            <input
+              type="text"
+              value={qrInput}
+              onChange={(e) => setQrInput(e.target.value)}
+              placeholder={
+                isVi
+                  ? 'Đặt con trỏ tại đây cho máy quét QR/Barcode USB hoặc dán mã QR token...'
+                  : 'Focus here for USB/Bluetooth QR scanner or paste QR token...'
+              }
+              className="flex-1 px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] font-mono focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
+            />
+            <button
+              type="submit"
+              disabled={!qrInput.trim() || qrScanning}
+              className="px-4 py-2.5 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {qrScanning
+                ? (isVi ? 'Đang kiểm tra...' : 'Verifying...')
+                : (isVi ? 'Xác nhận QR Check-in' : 'Verify QR Check-in')}
+            </button>
+          </form>
         </div>
       </div>
 

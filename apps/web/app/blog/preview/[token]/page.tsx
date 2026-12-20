@@ -18,11 +18,21 @@ import {
 } from '@stuvin/blog'
 import { notFound } from 'next/navigation'
 import { Eye, Tag as TagIcon, CaretRight } from '@phosphor-icons/react/dist/ssr'
+import { getImageObjectPosition } from '@/lib/image-focal-point'
 
 export const dynamic = 'force-dynamic'
 
+async function getSafeLocale(): Promise<'vi' | 'en'> {
+  try {
+    const locale = await getLocale()
+    return locale === 'en' ? 'en' : 'vi'
+  } catch {
+    return 'vi'
+  }
+}
+
 export async function generateMetadata(): Promise<Metadata> {
-  const locale = await getLocale()
+  const locale = await getSafeLocale()
   const isVi = locale !== 'en'
   return {
     referrer: 'no-referrer',
@@ -39,7 +49,7 @@ interface PreviewPageProps {
 }
 
 export default async function BlogPreviewPage(props: PreviewPageProps) {
-  const locale = await getLocale()
+  const locale = await getSafeLocale()
   const isVi = locale !== 'en'
   const { token } = await props.params
   const verified = verifyPreviewToken(token)
@@ -182,10 +192,13 @@ export default async function BlogPreviewPage(props: PreviewPageProps) {
                     </span>
                   </div>
 
-                  <span>•</span>
-
                   {/* Date */}
-                  {formattedDate && <span>{formattedDate}</span>}
+                  {formattedDate && (
+                    <>
+                      <span>•</span>
+                      <span>{formattedDate}</span>
+                    </>
+                  )}
 
                   <span>•</span>
 
@@ -215,7 +228,8 @@ export default async function BlogPreviewPage(props: PreviewPageProps) {
                     fill
                     priority
                     sizes="(max-width: 1024px) 100vw, 1024px"
-                    className="object-cover object-center"
+                    style={{ objectPosition: getImageObjectPosition(post.featuredImage) }}
+                    className="object-cover"
                   />
                 </div>
                 {post.featuredImageCaption && (

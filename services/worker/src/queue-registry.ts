@@ -24,6 +24,9 @@ export const QUEUE_NAMES = {
   INBOX_DELIVERY_POLLER: 'inbox-delivery-poller',
   STRIPE_WEBHOOK: 'stripe-webhook',
   MEMBER_RENEWAL: 'member-renewal',
+  STUDIO_OPERATIONS: 'studio-operations',
+  GROWTH_INTELLIGENCE: 'growth-intelligence',
+  DEVELOPER_WEBHOOK: 'developer-webhook-dispatcher',
 } as const
 
 export const CRON_JOB_IDS = {
@@ -37,6 +40,9 @@ export const CRON_JOB_IDS = {
   EMAIL_JOURNAL: 'email-journal-cron',
   MARKETING_DELIVERY: 'marketing-delivery-cron',
   PRIVACY_EXPORT_RETENTION: 'privacy-export-retention-cron',
+  STUDIO_OPERATIONS: 'studio-operations-cron',
+  GROWTH_INTELLIGENCE: 'growth-intelligence-cron',
+  DEVELOPER_WEBHOOK: 'developer-webhook-dispatcher-cron',
 } as const
 
 export const CRON_PATTERNS = {
@@ -50,6 +56,9 @@ export const CRON_PATTERNS = {
   EMAIL_JOURNAL: '*/30 * * * * *', // Every 30 seconds
   MARKETING_DELIVERY: '*/30 * * * * *',
   PRIVACY_EXPORT_RETENTION: '0 * * * *',
+  STUDIO_OPERATIONS: '*/5 * * * *',
+  GROWTH_INTELLIGENCE: '*/15 * * * *',
+  DEVELOPER_WEBHOOK: '*/15 * * * * *',
 } as const
 
 export interface QueueSpecification {
@@ -195,6 +204,42 @@ export const QUEUE_SPECIFICATIONS: Record<QueueName, QueueSpecification> = {
     backoffType: 'exponential',
     lockDurationMs: 120000,
     description: 'Polls and processes due Domain A manual member renewals (creates periods, invoices, payment codes)',
+  },
+  [QUEUE_NAMES.STUDIO_OPERATIONS]: {
+    queueName: QUEUE_NAMES.STUDIO_OPERATIONS,
+    jobName: 'run-studio-operations-cycle',
+    cronJobId: CRON_JOB_IDS.STUDIO_OPERATIONS,
+    cronPattern: CRON_PATTERNS.STUDIO_OPERATIONS,
+    concurrency: 1,
+    maxAttempts: 3,
+    backoffDelayMs: 5000,
+    backoffType: 'exponential',
+    lockDurationMs: 120000,
+    description: 'Runs pre-session class reminders (24h/2h), post-session auto NO_SHOW finalizer, and Zalo OA 25h token refresh',
+  },
+  [QUEUE_NAMES.GROWTH_INTELLIGENCE]: {
+    queueName: QUEUE_NAMES.GROWTH_INTELLIGENCE,
+    jobName: 'run-growth-intelligence-cycle',
+    cronJobId: CRON_JOB_IDS.GROWTH_INTELLIGENCE,
+    cronPattern: CRON_PATTERNS.GROWTH_INTELLIGENCE,
+    concurrency: 1,
+    maxAttempts: 3,
+    backoffDelayMs: 10000,
+    backoffType: 'exponential',
+    lockDurationMs: 240000,
+    description: 'Computes CustomerHealthScore & retention insights, scans SpotFiller, sends review invites, runs dunning reminders and entitlement expiry',
+  },
+  [QUEUE_NAMES.DEVELOPER_WEBHOOK]: {
+    queueName: QUEUE_NAMES.DEVELOPER_WEBHOOK,
+    jobName: 'dispatch-developer-webhooks',
+    cronJobId: CRON_JOB_IDS.DEVELOPER_WEBHOOK,
+    cronPattern: CRON_PATTERNS.DEVELOPER_WEBHOOK,
+    concurrency: 3,
+    maxAttempts: 3,
+    backoffDelayMs: 3000,
+    backoffType: 'exponential',
+    lockDurationMs: 60000,
+    description: 'Signs and dispatches STUVIN API v1 outbound developer webhooks with SSRF protection and exponential backoff',
   },
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sanitizeHtmlContent } from '../lib/inbox-html'
+import { getSafeAnnouncementActionUrl, sanitizeHtmlContent } from '../lib/inbox-html'
 
 // Old flawed regex implementation for comparison / proof
 function legacyRegexSanitizeHtml(content: string, isHtml: boolean = false): string {
@@ -54,5 +54,17 @@ describe('MSG-R1-003: HTML Sanitization Hardening in Studio Inbox', () => {
     const plainText = 'Line 1: <alert>\nLine 2: & "quoted"'
     const result = sanitizeHtmlContent(plainText, false)
     expect(result).toBe('Line 1: &lt;alert&gt;<br />Line 2: &amp; &quot;quoted&quot;')
+  })
+
+  it('validates announcement action URLs safely', () => {
+    expect(getSafeAnnouncementActionUrl('/dashboard')).toBe('/dashboard')
+    expect(getSafeAnnouncementActionUrl('  /apps?tab=featured  ')).toBe('/apps?tab=featured')
+    expect(getSafeAnnouncementActionUrl('https://stuvin.com/updates')).toBe('https://stuvin.com/updates')
+    expect(getSafeAnnouncementActionUrl('//evil.com/phish')).toBeNull()
+    expect(getSafeAnnouncementActionUrl('javascript:alert(1)')).toBeNull()
+    expect(getSafeAnnouncementActionUrl('http://insecure.example.com')).toBeNull()
+    expect(getSafeAnnouncementActionUrl('data:text/html,<script>alert(1)</script>')).toBeNull()
+    expect(getSafeAnnouncementActionUrl('   ')).toBeNull()
+    expect(getSafeAnnouncementActionUrl(null)).toBeNull()
   })
 })

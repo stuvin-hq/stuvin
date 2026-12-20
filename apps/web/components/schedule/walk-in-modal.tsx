@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import Link from 'next/link'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocale } from 'next-intl'
 import {
@@ -47,6 +48,39 @@ export function WalkInModal({
   const [selectedStudent, setSelectedStudent] = useState<StudentOption | null>(null)
   const [notes, setNotes] = useState('')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [showQuickCreate, setShowQuickCreate] = useState(false)
+  const [newGuestName, setNewGuestName] = useState('')
+  const [newGuestPhone, setNewGuestPhone] = useState('')
+  const [creatingGuest, setCreatingGuest] = useState(false)
+
+  const handleQuickCreateGuest = async () => {
+    if (!newGuestName.trim() || creatingGuest) return
+    setCreatingGuest(true)
+    setErrorMessage(null)
+    try {
+      const res = await fetch('/api/customers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: newGuestName.trim(),
+          ...(newGuestPhone.trim() ? { phone: newGuestPhone.trim() } : {}),
+        }),
+      })
+      const json = (await res.json()) as { data?: StudentOption; customer?: StudentOption; id?: string; fullName?: string; error?: string }
+      if (!res.ok) throw new Error(json.error || (isEn ? 'Could not create walk-in customer' : 'Không thể tạo khách hàng mới'))
+      const created = json.data ?? json.customer ?? (json.id ? { id: json.id, fullName: json.fullName || newGuestName.trim(), phone: newGuestPhone.trim() || null } : null)
+      if (created?.id) {
+        setSelectedStudent(created)
+        setShowQuickCreate(false)
+        setNewGuestName('')
+        setNewGuestPhone('')
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to create guest')
+    } finally {
+      setCreatingGuest(false)
+    }
+  }
 
   // Query tìm kiếm khách hàng
   const { data: searchResults, isLoading: isSearching } = useQuery({
@@ -69,9 +103,14 @@ export function WalkInModal({
         throw new Error(isEn ? 'Please select a customer' : 'Vui lòng chọn khách hàng')
       }
 
+      const linkedStudentId =
+        'studentRelationships' in selectedStudent &&
+        Array.isArray((selectedStudent as { studentRelationships?: Array<{ studentId?: string }> }).studentRelationships)
+          ? (selectedStudent as { studentRelationships?: Array<{ studentId?: string }> }).studentRelationships?.[0]?.studentId
+          : undefined
       const studentId =
         selectedStudent.student?.id ||
-        (selectedStudent as any).studentRelationships?.[0]?.studentId ||
+        linkedStudentId ||
         selectedStudent.id
       const res = await fetch(`/api/classes/${sessionId}/roster/walk-in`, {
         method: 'POST',
@@ -204,9 +243,60 @@ export function WalkInModal({
             )}
 
             {!selectedStudent && searchTerm.length >= 2 && searchResults && searchResults.length === 0 && !isSearching && (
-              <p className="text-xs text-[var(--text-muted)] italic px-1">
-                {isEn ? 'No matching customers found.' : 'Không tìm thấy khách hàng khớp với từ khóa.'}
-              </p>
+              <div className="space-y-2 px-1">
+                <p className="text-xs text-[var(--text-muted)] italic">
+                  {isEn ? 'No matching customers found.' : 'Không tìm thấy khách hàng khớp với từ khóa.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickCreate(true)
+                    setNewGuestName(searchTerm)
+                  }}
+                  className="text-xs font-semibold text-[var(--brand-text)] underline cursor-pointer"
+                >
+                  + {isEn ? 'Quick-register new walk-in guest' : 'Tạo nhanh khách Walk-in mới'}
+                </button>
+              </div>
+            )}
+
+            {showQuickCreate && !selectedStudent && (
+              <div className="p-3.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-muted)] space-y-2.5">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'New Walk-in Guest' : 'Đăng ký nhanh khách Walk-in'}
+                </p>
+                <input
+                  type="text"
+                  value={newGuestName}
+                  onChange={(e) => setNewGuestName(e.target.value)}
+                  placeholder={isEn ? 'Full name *' : 'Họ và tên *'}
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs"
+                />
+                <input
+                  type="tel"
+                  value={newGuestPhone}
+                  onChange={(e) => setNewGuestPhone(e.target.value)}
+                  placeholder={isEn ? 'Phone number (optional)' : 'Số điện thoại (tùy chọn)'}
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickCreate(false)}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-default)] text-xs cursor-pointer"
+                  >
+                    {isEn ? 'Cancel' : 'Đóng'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={creatingGuest || !newGuestName.trim()}
+                    onClick={() => void handleQuickCreateGuest()}
+                    className="px-3 py-1.5 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {creatingGuest ? (isEn ? 'Creating...' : 'Đang tạo...') : (isEn ? 'Create & Select' : 'Tạo & Chọn')}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 
@@ -224,9 +314,17 @@ export function WalkInModal({
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--state-success-text)] bg-[var(--state-success-bg)] px-2.5 py-1 rounded-full">
-                <CheckCircle size={14} weight="bold" />
-                <span>{isEn ? 'Selected' : 'Đã chọn'}</span>
+              <div className="flex items-center gap-2">
+                <Link
+                  href={`/pos?customerId=${encodeURIComponent(selectedStudent.id)}`}
+                  className="px-2.5 py-1 rounded-full text-xs font-semibold border border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--brand-text)]"
+                >
+                  {isEn ? 'Sell Drop-in (POS)' : 'Bán gói / Drop-in (POS)'}
+                </Link>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--state-success-text)] bg-[var(--state-success-bg)] px-2.5 py-1 rounded-full">
+                  <CheckCircle size={14} weight="bold" />
+                  <span>{isEn ? 'Selected' : 'Đã chọn'}</span>
+                </div>
               </div>
             </div>
           )}

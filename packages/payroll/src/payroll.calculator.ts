@@ -178,3 +178,65 @@ export function buildPeriodLabel(period: string): string {
   const [year, month] = period.split('-')
   return `${parseInt(month!, 10)}/${year}`
 }
+
+// ================================================================
+// calculateHeadcountTierBonus & calculateRevenueCommission (Phase 2)
+// ================================================================
+
+export interface HeadcountTier {
+  minStudents: number
+  bonusPerStudent: number
+}
+
+/**
+ * calculateHeadcountTierBonus — tính thưởng theo bậc sĩ số học viên thực tế có mặt.
+ * Ví dụ: trên 8 học viên thì mỗi học viên thêm nhận 25.000đ.
+ */
+export function calculateHeadcountTierBonus(
+  attendedCounts: number[],
+  tiers: HeadcountTier[],
+  periodLabel: string,
+): ComponentDraft | null {
+  if (attendedCounts.length === 0 || tiers.length === 0) return null
+  const sortedTiers = [...tiers].sort((a, b) => b.minStudents - a.minStudents)
+
+  let totalBonus = 0
+  let qualifiedSessions = 0
+  for (const count of attendedCounts) {
+    const matched = sortedTiers.find((t) => count >= t.minStudents)
+    if (matched && matched.bonusPerStudent > 0) {
+      const extraStudents = Math.max(0, count - matched.minStudents + 1)
+      totalBonus += extraStudents * matched.bonusPerStudent
+      qualifiedSessions++
+    }
+  }
+
+  if (totalBonus <= 0) return null
+  return {
+    type: 'ALLOWANCE',
+    amount: Math.round(totalBonus),
+    sessionCount: qualifiedSessions,
+    description: `Thưởng sĩ số theo bậc (${qualifiedSessions} buổi đạt ngưỡng, tháng ${periodLabel})`,
+  }
+}
+
+/**
+ * calculateRevenueCommission — tính hoa hồng (% doanh thu buổi học / 1-on-1 / POS).
+ */
+export function calculateRevenueCommission(
+  grossRevenue: number,
+  commissionRatePct: number,
+  periodLabel: string,
+): ComponentDraft | null {
+  if (grossRevenue <= 0 || commissionRatePct <= 0 || commissionRatePct > 100) {
+    return null
+  }
+  const amount = Math.round((grossRevenue * commissionRatePct) / 100)
+  if (amount <= 0) return null
+
+  return {
+    type: 'COMMISSION',
+    amount,
+    description: `Hoa hồng ${commissionRatePct}% trên doanh thu ${Math.round(grossRevenue).toLocaleString('vi-VN')}đ (tháng ${periodLabel})`,
+  }
+}

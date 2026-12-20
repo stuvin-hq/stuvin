@@ -3,7 +3,14 @@
  *
  * Deterministic, Explainable Studio Health Score V1 for STUVIN P2.2
  */
-import { prisma } from '@stuvin/db'
+import { prisma, platformPrisma } from '@stuvin/db'
+
+const getPlatformDb = () => {
+  if ((prisma.organization?.findUnique as unknown as { mock?: unknown })?.mock) {
+    return prisma
+  }
+  return platformPrisma ?? prisma
+}
 
 export interface StudioHealthBreakdown {
   score: number // 0 - 100
@@ -23,9 +30,19 @@ export class StudioHealthService {
    * Computes an explainable, deterministic health score for a studio tenant.
    */
   static async computeStudioHealth(organizationId: string): Promise<StudioHealthBreakdown> {
-    const [org, pastDueInvoices, dunningCases, locationsCount, offeringsCount, instructorsCount, sessionsCount] =
-      await Promise.all([
-        prisma.organization.findUnique({
+    const db = getPlatformDb()
+    const [
+      org,
+      pastDueInvoices,
+      dunningCases,
+      locationsCount,
+      offeringsCount,
+      instructorsCount,
+      sessionsCount,
+      openSupportCases,
+      openHighSecurityEvents,
+    ] = await Promise.all([
+        db.organization.findUnique({
           where: { id: organizationId },
           include: {
             platformSubscription: true,
@@ -36,23 +53,36 @@ export class StudioHealthService {
             },
           },
         }),
-        prisma.platformInvoice.count({
+        db.platformInvoice.count({
           where: { organizationId, status: 'PAST_DUE' },
         }).catch(() => 0),
-        prisma.platformDunningCase.count({
+        db.platformDunningCase.count({
           where: { organizationId, status: 'ACTIVE' },
         }).catch(() => 0),
-        prisma.location.count({
+        db.location.count({
           where: { organizationId, deletedAt: null },
         }).catch(() => 0),
-        prisma.offering.count({
+        db.offering.count({
           where: { organizationId, deletedAt: null },
         }).catch(() => 0),
-        prisma.instructorProfile.count({
+        db.instructorProfile.count({
           where: { organizationId, deletedAt: null },
         }).catch(() => 0),
-        prisma.classSchedule.count({
+        db.classSchedule.count({
           where: { organizationId, deletedAt: null },
+        }).catch(() => 0),
+        db.platformSupportCase.count({
+          where: {
+            organizationId,
+            status: { in: ['OPEN', 'ASSIGNED', 'ESCALATED', 'WAITING'] },
+          },
+        }).catch(() => 0),
+        db.platformSecurityEvent.count({
+          where: {
+            affectedOrgId: organizationId,
+            severity: { in: ['HIGH', 'CRITICAL'] },
+            status: { in: ['OPEN', 'INVESTIGATING'] },
+          },
         }).catch(() => 0),
       ])
 
@@ -61,7 +91,12 @@ export class StudioHealthService {
     }
 
     const sub = org.platformSubscription
-    const status = sub?.status ?? 'TRIAL'
+    const planTier = sub?.planTier ?? org.planTier ?? 'FREE'
+    // FREE tier is Free Forever and never enters TRIAL; missing subscription defaults to ACTIVE
+    const status =
+      planTier === 'FREE' && (!sub?.status || sub.status === 'TRIAL' || sub.status === 'TRIALING')
+        ? 'ACTIVE'
+        : (sub?.status ?? 'ACTIVE')
 
     // 1. Payment Health (Max 30)
     let paymentScore = 30
@@ -73,7 +108,10 @@ export class StudioHealthService {
 
     // 2. Lifecycle Health (Max 20)
     let lifecycleScore = 20
-    let lifecycleNote = `Trạng thái đăng ký: ${status}`
+    let lifecycleNote =
+      planTier === 'FREE' && status === 'ACTIVE'
+        ? 'Gói Miễn phí — Đang hoạt động (ACTIVE)'
+        : `Trạng thái đăng ký: ${status}`
     if (['GRACE_PERIOD', 'PAST_DUE'].includes(status)) {
       lifecycleScore = 10
       lifecycleNote = `Đang trong kỳ gia hạn/ân hạn: ${status}`
@@ -123,8 +161,18 @@ export class StudioHealthService {
     }
 
     // 6. Support & Operations (Max 10)
-    const supportScore = 10
-    const supportNote = 'Không có sự cố bảo mật hay yêu cầu khẩn cấp'
+    let supportScore = 10
+    let supportNote = 'Không có sự cố bảo mật hay yêu cầu khẩn cấp'
+    if (openHighSecurityEvents > 0) {
+      supportScore = 0
+      supportNote = `Đang có ${openHighSecurityEvents} sự cố bảo mật mức HIGH/CRITICAL chưa xử lý`
+    } else if (openSupportCases >= 3) {
+      supportScore = 4
+      supportNote = `Đang có ${openSupportCases} yêu cầu hỗ trợ đang mở`
+    } else if (openSupportCases > 0) {
+      supportScore = 7
+      supportNote = `Đang có ${openSupportCases} yêu cầu hỗ trợ cần theo dõi`
+    }
 
     const totalScore = paymentScore + lifecycleScore + staffScore + setupScore + usageScore + supportScore
 

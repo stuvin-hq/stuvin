@@ -12,6 +12,7 @@ import { LoadingView } from '../components/LoadingView'
 import { ErrorView } from '../components/ErrorView'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type MediaCollection } from '@stuvin/api-client'
+import { useLanguage } from '../i18n'
 
 export interface CustomerOnDemandScreenProps {
   onSelectCollection?: ((collectionId: string) => void) | undefined
@@ -19,6 +20,7 @@ export interface CustomerOnDemandScreenProps {
 
 export function CustomerOnDemandScreen({ onSelectCollection }: CustomerOnDemandScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l } = useLanguage()
   const [loading, setLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
   const [collections, setCollections] = useState<MediaCollection[]>([])
@@ -30,7 +32,7 @@ export function CustomerOnDemandScreen({ onSelectCollection }: CustomerOnDemandS
       const res = await mobileApiClient.portal.mediaCollections()
       setCollections(res.data)
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Không thể tải thư viện video theo yêu cầu')
+      setError(err instanceof Error ? err.message : l('Không thể tải thư viện video theo yêu cầu', 'Unable to load on-demand video library'))
     } finally {
       setLoading(false)
     }
@@ -40,7 +42,7 @@ export function CustomerOnDemandScreen({ onSelectCollection }: CustomerOnDemandS
     void loadCollections()
   }, [])
 
-  if (loading) return <LoadingView message="Đang tải thư viện video..." />
+  if (loading) return <LoadingView message={l('Đang tải thư viện video...', 'Loading video library...')} />
   if (error && collections.length === 0) return <ErrorView error={error} onRetry={loadCollections} />
 
   return (
@@ -70,7 +72,7 @@ export function CustomerOnDemandScreen({ onSelectCollection }: CustomerOnDemandS
                 { color: isDarkMode ? '#94a3b8' : '#64748b' },
               ]}
             >
-              Chưa có bộ sưu tập video nào được phát hành.
+              {l('Chưa có bộ sưu tập video nào được phát hành.', 'No video collections have been published yet.')}
             </Text>
           </View>
         }
@@ -117,7 +119,7 @@ export function CustomerOnDemandScreen({ onSelectCollection }: CustomerOnDemandS
                   { color: isDarkMode ? '#818cf8' : '#4f46e5' },
                 ]}
               >
-                {item.itemsCount ?? 0} video trong bộ sưu tập
+                {item.itemsCount ?? 0} {l('video trong bộ sưu tập', 'videos in collection')}
               </Text>
             </View>
           </Pressable>

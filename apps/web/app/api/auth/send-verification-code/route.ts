@@ -1,7 +1,8 @@
-import { randomInt } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@stuvin/db'
 import { renderStuvinEmail } from '@stuvin/notification'
+import { resolveDirectEmailTransport } from '@/lib/email-delivery-service'
 import { z } from 'zod'
 
 export const dynamic = 'force-dynamic'
@@ -24,6 +25,7 @@ export async function POST(req: NextRequest) {
 
     const email = parsed.data.email.toLowerCase()
     const locale = parsed.data.locale
+    const isVi = locale === 'vi'
 
     // Rate limit: Check if a code was created less than 20 seconds ago
     const identifier = `signup-otp:${email}`
@@ -40,13 +42,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            locale === 'vi'
-              ? `Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu mã mới.`
-              : `Please wait ${waitSeconds} seconds before requesting a new code.`,
+          error: isVi
+            ? `Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu mã mới.`
+            : `Please wait ${waitSeconds} seconds before requesting a new code.`,
           retryAfter: waitSeconds,
         },
         { status: 429 },
+      )
+    }
+
+    // Resolve active multi-provider email transport (Resend / Brevo / SMTP) before mutating DB
+    const direct = resolveDirectEmailTransport(process.env)
+    if (!direct && process.env.NODE_ENV === 'production') {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'EMAIL_DELIVERY_UNAVAILABLE',
+          error: isVi
+            ? 'Dịch vụ gửi email xác thực chưa được cấu hình trên máy chủ.'
+            : 'Verification email delivery service is not configured on this server.',
+        },
+        { status: 503 },
       )
     }
 
@@ -64,35 +80,44 @@ export async function POST(req: NextRequest) {
       },
     })
 
-    // Deliver email via Resend
-    const resendApiKey = process.env.RESEND_API_KEY?.trim()
-    const fromAddress = process.env.EMAIL_FROM?.trim() || 'STUVIN <noreply@stuvin.com>'
-    const isVi = locale === 'vi'
-
     const rendered = renderStuvinEmail({
       templateKey: 'verify_email_otp',
       locale,
       variables: { code },
     })
 
-    if (resendApiKey) {
-      try {
-        await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${resendApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: fromAddress,
-            to: [email],
-            subject: rendered.subject,
-            html: rendered.html,
-            text: rendered.text,
-          }),
+    if (direct) {
+      const outcome = await direct.transport.send(
+        {
+          from: direct.sender,
+          to: email,
+          subject: rendered.subject,
+          html: rendered.html,
+          text: rendered.text,
+        },
+        `email/signup-otp-${randomUUID()}`,
+        { protocolVersion: 1, deliveryKey: null },
+      )
+
+      if (outcome.state !== 'SENT') {
+        console.error('[send-verification-code] Provider delivery failed:', {
+          provider: direct.provider,
+          state: outcome.state,
+          errorCode: outcome.errorCode,
         })
-      } catch (err) {
-        console.error('[send-verification-code] Resend error:', err)
+        if (process.env.NODE_ENV === 'production') {
+          await prisma.verification.deleteMany({ where: { identifier } }).catch(() => {})
+          return NextResponse.json(
+            {
+              success: false,
+              code: 'EMAIL_DELIVERY_FAILED',
+              error: isVi
+                ? 'Không thể gửi email mã xác thực lúc này. Vui lòng thử lại sau.'
+                : 'Unable to deliver verification email right now. Please try again shortly.',
+            },
+            { status: 503 },
+          )
+        }
       }
     }
 
@@ -102,6 +127,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      provider: direct?.provider ?? 'DEV_CONSOLE',
       message: isVi
         ? 'Mã xác thực đã được gửi tới email của bạn.'
         : 'Verification code sent to your email.',

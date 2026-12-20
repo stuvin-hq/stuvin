@@ -38,6 +38,11 @@ vi.mock('../lib/tenant', () => ({
   requireTenant: vi.fn(),
 }))
 
+vi.mock('@/lib/app-gate', () => ({
+  requireAppActive: vi.fn().mockResolvedValue(undefined),
+  requirePlanCapability: vi.fn().mockResolvedValue(undefined),
+}))
+
 vi.mock('../lib/service-factory', () => ({
   createLoyaltyService: vi.fn(),
   createReferralService: vi.fn(),
@@ -346,7 +351,7 @@ describe('Wave 2B Security & Authorization Suite', () => {
       expect(res.status).toBe(200)
       const json = await res.json()
       expect(json.data[0].id).toBe('cls_1')
-      expect(mockSearch.search).toHaveBeenCalledWith('org_pilot_studio', 'yoga', { limit: 10, types: undefined })
+      expect(mockSearch.search).toHaveBeenCalledWith('org_pilot_studio', 'yoga', { limit: 10, locale: 'vi', types: undefined })
     })
   })
 })

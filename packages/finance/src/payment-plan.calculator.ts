@@ -2,7 +2,10 @@ import { Prisma, type PaymentPlanFrequency } from '@stuvin/db'
 import { Money, getCurrencyDecimals } from './money.ts'
 
 // Percentage multiplication must retain all minor units without changing Prisma's global Decimal settings.
-const ScheduleDecimal = Prisma.Decimal.clone({ precision: 80 })
+const ScheduleDecimal =
+  typeof Prisma?.Decimal?.clone === 'function'
+    ? Prisma.Decimal.clone({ precision: 80 })
+    : Prisma?.Decimal
 
 export interface CalculatedInstallment {
   installmentNumber: number

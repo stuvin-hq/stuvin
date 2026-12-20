@@ -111,6 +111,7 @@ export type CreateApiKeyInput = z.infer<typeof CreateApiKeySchema>
 export interface BlogPostFilter {
   status?: BlogPostStatus | undefined
   categorySlug?: string | undefined
+  excludeCategorySlugs?: string[] | undefined
   categoryId?: string | undefined
   tagSlug?: string | undefined
   search?: string | undefined

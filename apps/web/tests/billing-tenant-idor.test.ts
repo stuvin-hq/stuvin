@@ -24,7 +24,16 @@ vi.mock('@stuvin/db', () => ({
   withTenantContext: vi.fn(async (_orgId, callback) => callback({
     entitlement: { findFirst: entitlementFind, update: write },
     memberSubscription: { findFirst: subscriptionFind, findMany: subscriptionList, create: write },
-    invoice: { create: write }, notification: { create: write },
+    memberSubscriptionPeriod: { findFirst: vi.fn().mockResolvedValue(null) },
+    invoice: { create: write, findFirst: vi.fn().mockResolvedValue({ id: 'invoice_a' }) },
+    notification: { create: write },
+  })),
+}))
+vi.mock('@/lib/invoice-retry-collection', () => ({
+  retryInvoiceCollection: vi.fn(async () => ({
+    outcome: 'NO_PROVIDER_CONFIGURED',
+    errorCode: 'RETRY_PROVIDER_UNAVAILABLE',
+    message: 'No configured payment provider',
   })),
 }))
 vi.mock('@stuvin/finance', () => ({
@@ -119,7 +128,7 @@ describe('Tenant billing renewal and retry', () => {
     expect((await retry(request({ entitlementId: 'ent_b' }))).status).toBe(404)
     entitlementFind.mockResolvedValueOnce({ id: 'ent_a', invoiceId: 'invoice_a' })
     const response = await retry(request({ entitlementId: 'ent_a' }))
-    expect(response.status).toBe(501)
+    expect(response.status).toBe(422)
     expect(await response.json()).toMatchObject({ code: 'RETRY_PROVIDER_UNAVAILABLE', invoiceId: 'invoice_a' })
     expect(write).not.toHaveBeenCalled()
   })

@@ -28,6 +28,8 @@ export function FaqAccordion({ items }: { items: FaqItem[] }) {
             }}
           >
             <button
+              type="button"
+              aria-expanded={isOpen}
               onClick={() => setOpenIndex(isOpen ? null : idx)}
               style={{
                 width: '100%',

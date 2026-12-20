@@ -8,6 +8,7 @@ import { authService } from '../services/auth'
 import { useNativeScope } from '../services/use-cursor-resource'
 import { isCurrentAppointmentPurchaseScope, parseAppointmentPurchase, type AppointmentPurchaseScope } from '../services/appointment-purchase'
 import { colors } from '../theme/tokens'
+import { useLanguage } from '../i18n'
 
 export interface AppointmentPaymentScreenProps {
   appointmentId?: string | undefined
@@ -22,6 +23,7 @@ export function AppointmentPaymentScreen(props: AppointmentPaymentScreenProps) {
   useNativeScope()
   const { appointmentId, organizationId, viewerUserId, viewerSessionId, viewerGeneration, onClose } = props
   const palette = colors[useColorScheme() === 'dark' ? 'dark' : 'light']
+  const { l } = useLanguage()
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true })
     return () => subscription.remove()
@@ -30,14 +32,15 @@ export function AppointmentPaymentScreen(props: AppointmentPaymentScreenProps) {
     ? { appointmentId, organizationId, viewerUserId, viewerSessionId, generation: viewerGeneration } : null,
   [appointmentId, organizationId, viewerUserId, viewerSessionId, viewerGeneration])
   if (!scope || !isCurrentAppointmentPurchaseScope(scope)) return <View style={[styles.container, { backgroundColor: palette.bgApp }]}>
-    <Text accessibilityRole="alert" style={[styles.body, { color: palette.textPrimary }]}>Tài khoản, phiên đăng nhập hoặc studio đã thay đổi. Vui lòng mở lại thanh toán từ lịch đặt hiện tại.</Text>
-    <Pressable accessibilityRole="button" onPress={onClose} style={styles.button}><Text style={styles.buttonText}>Về lịch đặt</Text></Pressable>
+    <Text accessibilityRole="alert" style={[styles.body, { color: palette.textPrimary }]}>{l('Tài khoản, phiên đăng nhập hoặc studio đã thay đổi. Vui lòng mở lại thanh toán từ lịch đặt hiện tại.', 'Account, session, or studio changed. Please reopen payment from your current booking.')}</Text>
+    <Pressable accessibilityRole="button" onPress={onClose} style={styles.button}><Text style={styles.buttonText}>{l('Về lịch đặt', 'Back to bookings')}</Text></Pressable>
   </View>
   return <AppointmentPaymentSession key={JSON.stringify(scope)} scope={scope} onClose={onClose} />
 }
 
 function AppointmentPaymentSession({ scope, onClose }: { scope: AppointmentPurchaseScope; onClose: () => void }) {
   const palette = colors[useColorScheme() === 'dark' ? 'dark' : 'light']
+  const { l, t } = useLanguage()
   const [data, setData] = useState<CustomerAppointmentPurchaseView | null>(null)
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
   const [failedQr, setFailedQr] = useState<string | null>(null)
@@ -116,37 +119,37 @@ function AppointmentPaymentSession({ scope, onClose }: { scope: AppointmentPurch
   const displayedAttempt = sequence.current
   return <View style={[styles.container, { backgroundColor: palette.bgApp }]}>
     <View style={[styles.header, { borderColor: palette.borderDefault }]}>
-      <Text accessibilityRole="header" style={[styles.title, { color: palette.textPrimary }]}>Thanh toán lịch hẹn</Text>
-      <Pressable accessibilityRole="button" onPress={onClose} style={styles.close}><Text style={[styles.body, { color: palette.textPrimary }]}>Đóng</Text></Pressable>
+      <Text accessibilityRole="header" style={[styles.title, { color: palette.textPrimary }]}>{l('Thanh toán lịch hẹn', 'Appointment Payment')}</Text>
+      <Pressable accessibilityRole="button" onPress={onClose} style={styles.close}><Text style={[styles.body, { color: palette.textPrimary }]}>{t('close')}</Text></Pressable>
     </View>
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
-      {busy ? <View accessibilityLiveRegion="polite"><ActivityIndicator /><Text style={[styles.body, { color: palette.textPrimary }]}>Đang kiểm tra đơn thanh toán…</Text></View> : null}
-      {error ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.textPrimary }]}>{error} Chưa gửi yêu cầu thay thế. Hãy kiểm tra lại đơn hiện có.</Text> : null}
+      {busy ? <View accessibilityLiveRegion="polite"><ActivityIndicator /><Text style={[styles.body, { color: palette.textPrimary }]}>{l('Đang kiểm tra đơn thanh toán…', 'Checking payment status…')}</Text></View> : null}
+      {error ? <Text accessibilityRole="alert" style={[styles.body, { color: palette.textPrimary }]}>{error} {l('Chưa gửi yêu cầu thay thế. Hãy kiểm tra lại đơn hiện có.', 'No duplicate request sent. Please re-check your existing invoice.')}</Text> : null}
       {data ? <View style={styles.details}>
-        <Text style={[styles.body, { color: palette.textPrimary }]}>Trạng thái lịch: {customerBookingStatusLabel(data.appointmentStatus)}</Text>
+        <Text style={[styles.body, { color: palette.textPrimary }]}>{l('Trạng thái lịch:', 'Booking status:')} {customerBookingStatusLabel(data.appointmentStatus)}</Text>
         <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.textPrimary }]}>{data.message}</Text>
-        {data.totalAmount !== null && data.currency ? <Text style={[styles.body, { color: palette.textPrimary }]}>Giá lịch hẹn: {formatAppointmentMoney(data.totalAmount, data.currency)}</Text> : null}
+        {data.totalAmount !== null && data.currency ? <Text style={[styles.body, { color: palette.textPrimary }]}>{l('Giá lịch hẹn:', 'Appointment price:')} {formatAppointmentMoney(data.totalAmount, data.currency)}</Text> : null}
         {receipt ? <View style={[styles.receipt, { backgroundColor: palette.bgSurface, borderColor: palette.borderDefault }]}>
-          <Text style={[styles.label, { color: palette.textSecondary }]}>Mã đơn</Text>
+          <Text style={[styles.label, { color: palette.textSecondary }]}>{l('Mã đơn', 'Invoice ID')}</Text>
           <Text selectable style={[styles.body, { color: palette.textPrimary }]}>{receipt.invoiceId}</Text>
-          <Text style={[styles.body, { color: palette.textPrimary }]}>Tổng tiền trên đơn: {formatAppointmentMoney(receipt.totalAmount, receipt.currency)}</Text>
-          <Text style={[styles.body, { color: palette.textPrimary }]}>Đã ghi nhận thu: {formatAppointmentMoney(receipt.capturedAmount, receipt.currency)}</Text>
-          <Text style={[styles.body, { color: palette.textPrimary }]}>Còn phải thanh toán: {formatAppointmentMoney(receipt.outstandingAmount, receipt.currency)}</Text>
-          {receipt.refundedAmount !== '0.0000' ? <Text style={[styles.body, { color: palette.textPrimary }]}>Đã hoàn tiền: {formatAppointmentMoney(receipt.refundedAmount, receipt.currency)}</Text> : null}
+          <Text style={[styles.body, { color: palette.textPrimary }]}>{l('Tổng tiền trên đơn:', 'Total amount:')} {formatAppointmentMoney(receipt.totalAmount, receipt.currency)}</Text>
+          <Text style={[styles.body, { color: palette.textPrimary }]}>{l('Đã ghi nhận thu:', 'Amount paid:')} {formatAppointmentMoney(receipt.capturedAmount, receipt.currency)}</Text>
+          <Text style={[styles.body, { color: palette.textPrimary }]}>{l('Còn phải thanh toán:', 'Amount due:')} {formatAppointmentMoney(receipt.outstandingAmount, receipt.currency)}</Text>
+          {receipt.refundedAmount !== '0.0000' ? <Text style={[styles.body, { color: palette.textPrimary }]}>{l('Đã hoàn tiền:', 'Refunded:')} {formatAppointmentMoney(receipt.refundedAmount, receipt.currency)}</Text> : null}
         </View> : null}
         {receipt?.canPay ? <View style={styles.details}>
           {data.qrUrl && data.bankInfo ? <>
-            {failedQr !== data.qrUrl ? <Image source={{ uri: data.qrUrl }} accessibilityLabel="Mã VietQR thanh toán lịch hẹn" accessible cachePolicy="none" contentFit="contain" recyclingKey={data.qrUrl} style={styles.qr} onError={() => {
+            {failedQr !== data.qrUrl ? <Image source={{ uri: data.qrUrl }} accessibilityLabel={l('Mã VietQR thanh toán lịch hẹn', 'Appointment VietQR code')} accessible cachePolicy="none" contentFit="contain" recyclingKey={data.qrUrl} style={styles.qr} onError={() => {
               if (live.current && sequence.current === displayedAttempt && foreground.current && connected.current && isCurrentAppointmentPurchaseScope(scope)) setFailedQr(data.qrUrl)
-            }} /> : <Text style={[styles.body, { color: palette.textPrimary }]}>Chưa tải được ảnh VietQR. Kiểm tra thông tin ngân hàng hoặc liên hệ studio.</Text>}
-            <Text selectable style={[styles.body, { color: palette.textPrimary }]}>Ngân hàng: {data.bankInfo.bankCode} · Số tài khoản: {data.bankInfo.bankAccount}</Text>
-            <Text selectable style={[styles.body, { color: palette.textPrimary }]}>Nội dung chuyển khoản: {receipt.paymentCode}</Text>
-          </> : <Text style={[styles.body, { color: palette.textPrimary }]}>Vui lòng liên hệ studio để thanh toán bằng phương thức được hỗ trợ cho {receipt.currency}.</Text>}
-          <Text style={[styles.body, { color: palette.textSecondary }]}>Trước khi chuyển khoản, kiểm tra đúng số tiền còn lại và người nhận trên ứng dụng ngân hàng. Đơn chỉ hoàn tất sau khoản thu đã xác minh.</Text>
+            }} /> : <Text style={[styles.body, { color: palette.textPrimary }]}>{l('Chưa tải được ảnh VietQR. Kiểm tra thông tin ngân hàng hoặc liên hệ studio.', 'Could not load VietQR image. Check bank details or contact the studio.')}</Text>}
+            <Text selectable style={[styles.body, { color: palette.textPrimary }]}>{l('Ngân hàng:', 'Bank:')} {data.bankInfo.bankCode} · {l('Số tài khoản:', 'Account:')} {data.bankInfo.bankAccount}</Text>
+            <Text selectable style={[styles.body, { color: palette.textPrimary }]}>{l('Nội dung chuyển khoản:', 'Transfer note:')} {receipt.paymentCode}</Text>
+          </> : <Text style={[styles.body, { color: palette.textPrimary }]}>{l(`Vui lòng liên hệ studio để thanh toán bằng phương thức được hỗ trợ cho ${receipt.currency}.`, `Please contact the studio to pay with a supported method for ${receipt.currency}.`)}</Text>}
+          <Text style={[styles.body, { color: palette.textSecondary }]}>{l('Trước khi chuyển khoản, kiểm tra đúng số tiền còn lại và người nhận trên ứng dụng ngân hàng. Đơn chỉ hoàn tất sau khoản thu đã xác minh.', 'Verify the exact amount due and recipient in your banking app before transferring. Payment completes after server verification.')}</Text>
         </View> : null}
-        {data.canStart ? <Pressable accessibilityRole="button" onPress={() => void run.current(true)} style={styles.button}><Text style={styles.buttonText}>Tạo đơn và xem hướng dẫn</Text></Pressable> : null}
+        {data.canStart ? <Pressable accessibilityRole="button" onPress={() => void run.current(true)} style={styles.button}><Text style={styles.buttonText}>{l('Tạo đơn và xem hướng dẫn', 'Create invoice & view instructions')}</Text></Pressable> : null}
       </View> : null}
-      <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => probe.current()} style={[styles.secondary, { borderColor: palette.borderStrong }]}><Text style={[styles.body, { color: palette.textPrimary }]}>Kiểm tra thanh toán</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => probe.current()} style={[styles.secondary, { borderColor: palette.borderStrong }]}><Text style={[styles.body, { color: palette.textPrimary }]}>{l('Kiểm tra thanh toán', 'Check payment')}</Text></Pressable>
     </ScrollView>
   </View>
 }

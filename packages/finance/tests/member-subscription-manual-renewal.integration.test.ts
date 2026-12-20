@@ -1472,6 +1472,12 @@ describe.skipIf(!isolatedMemberDatabase)('STUVIN GATE R4B-1: Domain A Manual Rec
 
   it('19. Extended reconciliation safety: zero destructive credit undo and audit of stacked obligations', async () => {
     // 19A: Premature activation with existing credit ledger entry -> MANUAL_REVIEW, RECONCILIATION_DESTRUCTIVE_CREDIT_UNDO = 0
+    const nowMs = Date.now()
+    const currentStart = new Date(nowMs - 15 * 86_400_000)
+    const futureStart = new Date(nowMs + 15 * 86_400_000)
+    const futureEnd = new Date(nowMs + 45 * 86_400_000)
+    const paidTimestamp = new Date(nowMs - 2 * 86_400_000)
+
     const subA = await admin.memberSubscription.create({
       data: {
         organizationId: orgId,
@@ -1482,14 +1488,11 @@ describe.skipIf(!isolatedMemberDatabase)('STUVIN GATE R4B-1: Domain A Manual Rec
         billingExecutionMode: 'MANUAL',
         collectionMode: 'BANK_TRANSFER',
         commercialModel: 'DIRECT_MERCHANT',
-        currentPeriodStart: new Date('2026-11-01T00:00:00Z'),
-        currentPeriodEnd: new Date('2026-12-01T00:00:00Z'),
-        nextBillingAt: new Date('2026-12-01T00:00:00Z'),
+        currentPeriodStart: currentStart,
+        currentPeriodEnd: futureStart,
+        nextBillingAt: futureStart,
       },
     })
-
-    const futureStart = new Date('2026-12-01T00:00:00Z')
-    const futureEnd = new Date('2027-01-01T00:00:00Z')
 
     const paidInvoice = await admin.invoice.create({
       data: {
@@ -1505,7 +1508,7 @@ describe.skipIf(!isolatedMemberDatabase)('STUVIN GATE R4B-1: Domain A Manual Rec
         pricingSourceId: basicPriceId,
         paymentCode: `STV${Date.now().toString().slice(-7)}EARLY`,
         status: 'PAID',
-        paidAt: new Date('2026-11-20T00:00:00Z'),
+        paidAt: paidTimestamp,
       },
     })
 
@@ -1517,8 +1520,8 @@ describe.skipIf(!isolatedMemberDatabase)('STUVIN GATE R4B-1: Domain A Manual Rec
         periodStart: futureStart,
         periodEnd: futureEnd,
         status: 'ACTIVE', // Incorrectly activated early!
-        settledAt: new Date('2026-11-20T00:00:00Z'),
-        activatedAt: new Date('2026-11-20T00:00:00Z'),
+        settledAt: paidTimestamp,
+        activatedAt: paidTimestamp,
       },
     })
 
@@ -1531,8 +1534,8 @@ describe.skipIf(!isolatedMemberDatabase)('STUVIN GATE R4B-1: Domain A Manual Rec
         status: 'ACTIVE',
         initialCredits: 10,
         remainingCredits: 10,
-        validFrom: new Date('2026-11-01T00:00:00Z'),
-        validUntil: new Date('2026-12-01T00:00:00Z'),
+        validFrom: currentStart,
+        validUntil: futureStart,
       },
     })
 

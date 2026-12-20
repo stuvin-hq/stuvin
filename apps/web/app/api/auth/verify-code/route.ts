@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@stuvin/db'
 import { checkRateLimit } from '@stuvin/redis'
@@ -63,8 +63,27 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // Code matches and is valid -> delete OTP so it cannot be reused
+    // Code matches and is valid -> consume OTP and persist a short-lived single-use
+    // verification proof so Better Auth user creation marks emailVerified = true.
     await prisma.verification.delete({ where: { id: record.id } })
+    const verifiedIdentifier = `signup-otp-verified:${email}`
+    await prisma.verification.deleteMany({ where: { identifier: verifiedIdentifier } })
+    await prisma.verification.create({
+      data: {
+        identifier: verifiedIdentifier,
+        value: randomUUID(),
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      },
+    })
+
+    // Also mark any existing unverified user with this email as verified
+    // (e.g. invited staff accounts or users verifying from the login screen).
+    if (prisma.user?.updateMany) {
+      await prisma.user.updateMany({
+        where: { email, emailVerified: false },
+        data: { emailVerified: true },
+      })
+    }
 
     return NextResponse.json({
       success: true,

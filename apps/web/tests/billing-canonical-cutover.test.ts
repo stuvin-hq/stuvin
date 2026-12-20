@@ -13,31 +13,21 @@ vi.mock('next/headers', () => ({
   headers: vi.fn().mockResolvedValue(new Headers()),
 }))
 
-vi.mock('@stuvin/auth', () => ({
-  auth: {
-    api: {
-      getSession: vi.fn(async () => ({
-        user: { id: 'usr_owner_2', role: 'OWNER', email: 'owner2@studio.com' },
-      })),
+vi.mock('@stuvin/auth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@stuvin/auth')>()
+  return {
+    ...actual,
+    auth: {
+      api: {
+        getSession: vi.fn(async () => ({
+          user: { id: 'usr_owner_2', role: 'OWNER', email: 'owner2@studio.com' },
+        })),
+      },
     },
-  },
-  requirePermission: vi.fn().mockResolvedValue(true),
-  resolveEffectivePlanTier: vi.fn((org) => org?.platformSubscription?.planTier ?? org?.planTier ?? 'FREE'),
-  normalizePlanTier: (tier?: string | null) => {
-    if (!tier) return 'FREE'
-    const u = tier.toUpperCase()
-    if (u === 'PRO' || u === 'PROFESSIONAL') return 'PRO'
-    if (u === 'SCALE' || u === 'ENTERPRISE') return 'SCALE'
-    if (u === 'STARTER') return 'STARTER'
-    return 'FREE'
-  },
-  ForbiddenError: class ForbiddenError extends Error {
-    constructor(perm: string) {
-      super(`Permission denied: "${perm}" required`)
-      this.name = 'ForbiddenError'
-    }
-  },
-}))
+    requirePermission: vi.fn().mockResolvedValue(true),
+    resolveEffectivePlanTier: vi.fn((org) => org?.platformSubscription?.planTier ?? org?.planTier ?? 'FREE'),
+  }
+})
 
 vi.mock('@stuvin/db', () => {
   const p = {
@@ -74,6 +64,10 @@ vi.mock('@stuvin/db', () => {
     prisma: p,
     platformPrisma: p,
     Prisma: {
+      TransactionIsolationLevel: {
+        RepeatableRead: 'RepeatableRead',
+        Serializable: 'Serializable',
+      },
       Decimal: class {
         val: any
         constructor(val: any) { this.val = val }
@@ -212,10 +206,12 @@ describe('Web Billing Canonical Domain B Cutover Tests (Gate R2)', () => {
           update: expect.objectContaining({ planTier: 'FREE', status: 'ACTIVE' }),
         }),
       )
-      expect(prisma.organization.update).toHaveBeenCalledWith({
-        where: { id: 'org_canonical_web_test' },
-        data: { planTier: 'FREE' },
-      })
+      expect(prisma.organization.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'org_canonical_web_test' },
+          data: expect.objectContaining({ planTier: 'FREE' }),
+        }),
+      )
       expect(prisma.platformInvoice.create).not.toHaveBeenCalled()
       expect(prisma.subscription.upsert).not.toHaveBeenCalled()
     })

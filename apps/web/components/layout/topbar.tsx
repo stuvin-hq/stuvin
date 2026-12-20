@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/quick-add-dialog";
 import { ClockInDialog } from "@/components/ui/clock-in-dialog";
 import { FeedbackModal } from "@/components/feedback/feedback-modal";
+import { SupportCenterModal } from "@/components/support/support-center-modal";
 import { NotificationsPopover } from "@/components/layout/notifications-popover";
 import { authClient } from "@/lib/auth-client";
 import { switchLocale } from "@/lib/locale-client";
@@ -103,6 +104,7 @@ export function Topbar({
   const [quickAddType, setQuickAddType] = useState<QuickAddType>(null);
   const [clockInOpen, setClockInOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const userRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -177,7 +179,10 @@ export function Topbar({
         setTimeout(() => searchInputRef.current?.focus(), 20);
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (typeof window !== "undefined" && window.innerWidth < 768) {
+          return;
+        }
         e.preventDefault();
         setSearchFocused(true);
         setTimeout(() => searchInputRef.current?.focus(), 20);
@@ -194,12 +199,17 @@ export function Topbar({
       setSearchFocused(true);
       setTimeout(() => searchInputRef.current?.focus(), 20);
     };
+    const handleOpenSupportEvent = () => {
+      setSupportOpen(true);
+    };
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     window.addEventListener("open-global-search", handleOpenEvent);
+    window.addEventListener("stuvin:open-support", handleOpenSupportEvent);
     return () => {
       window.removeEventListener("keydown", handleGlobalKeyDown);
       window.removeEventListener("open-global-search", handleOpenEvent);
+      window.removeEventListener("stuvin:open-support", handleOpenSupportEvent);
     };
   }, [searchFocused]);
 
@@ -322,9 +332,10 @@ export function Topbar({
           ref={searchContainerRef}
           style={{
             position: "relative",
-            flex: searchFocused ? 1 : "0 0 auto",
-            maxWidth: searchFocused ? "600px" : "240px",
-            width: searchFocused ? "100%" : "240px",
+            flex: searchFocused ? "1 1 280px" : "0 1 220px",
+            minWidth: "150px",
+            maxWidth: searchFocused ? "540px" : "220px",
+            width: searchFocused ? "100%" : "220px",
             transition: "all 220ms cubic-bezier(0.4, 0, 0.2, 1)",
             zIndex: 40,
           }}
@@ -674,11 +685,13 @@ export function Topbar({
         </div>
 
         {/* ── Right Controls: Quick Actions, POS, Schedule, Theme, Notifications & Profile ── */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
           {/* 1. Feedback Link */}
           <button
+            type="button"
             onClick={() => setFeedbackOpen(true)}
             title={locale === "vi" ? "Góp ý" : "Feedback"}
+            className="whitespace-nowrap shrink-0"
             style={{
               display: "flex",
               alignItems: "center",
@@ -692,6 +705,7 @@ export function Topbar({
               cursor: "pointer",
               padding: "5px 8px",
               borderRadius: "6px",
+              whiteSpace: "nowrap",
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.backgroundColor =
@@ -701,8 +715,8 @@ export function Topbar({
               e.currentTarget.style.backgroundColor = "transparent";
             }}
           >
-            <ChatTeardropText size={15} weight="regular" />
-            <span className="hidden xl:inline">
+            <ChatTeardropText size={15} weight="regular" className="shrink-0" />
+            <span className="hidden xl:inline whitespace-nowrap">
               {locale === "vi" ? "Góp ý" : "Feedback"}
             </span>
           </button>
@@ -716,8 +730,8 @@ export function Topbar({
               matchesScopedPermission(granted, "marketing.manage") ||
               matchesScopedPermission(granted, "lead.write"),
             )) && (
-            <div className="hidden lg:flex items-center gap-1.5 pl-1">
-              <span className="text-xs text-[var(--text-muted)] font-medium">
+            <div className="hidden lg:flex items-center gap-1.5 pl-1 shrink-0 whitespace-nowrap">
+              <span className="text-xs text-[var(--text-muted)] font-medium whitespace-nowrap">
                 {locale === "vi" ? "Thêm:" : "Add:"}
               </span>
               {permissions.some(
@@ -729,9 +743,9 @@ export function Topbar({
                   type="button"
                   onClick={() => setQuickAddType("customer")}
                   title={locale === "vi" ? "Thêm khách hàng" : "Add Customer"}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-[var(--bg-surface-muted)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--border-default)]/40 transition-colors cursor-pointer"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-[var(--bg-surface-muted)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--border-default)]/40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Users size={13} weight="bold" />
+                  <Users size={13} weight="bold" className="shrink-0" />
                   <span>{locale === "vi" ? "+ Khách hàng" : "+ Customer"}</span>
                 </button>
               )}
@@ -744,9 +758,9 @@ export function Topbar({
                   type="button"
                   onClick={() => setQuickAddType("lead")}
                   title={locale === "vi" ? "Thêm khách tiềm năng" : "Add Lead"}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-[var(--bg-surface-muted)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--border-default)]/40 transition-colors cursor-pointer"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-[var(--bg-surface-muted)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--border-default)]/40 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Funnel size={13} weight="bold" />
+                  <Funnel size={13} weight="bold" className="shrink-0" />
                   <span>{locale === "vi" ? "+ Khách tiềm năng" : "+ Lead"}</span>
                 </button>
               )}
@@ -763,13 +777,13 @@ export function Topbar({
                 suppressHydrationWarning
                 href="/pos"
                 title={locale === "vi" ? "Bán hàng tại quầy (POS)" : "Point of Sale (POS)"}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold font-inter no-underline transition-colors cursor-pointer !text-[var(--brand-primary)] hover:!text-[var(--brand-primary)] ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold font-inter no-underline transition-colors cursor-pointer whitespace-nowrap shrink-0 !text-[var(--brand-primary)] hover:!text-[var(--brand-primary)] ${
                   isPosActive
                     ? "!bg-[var(--brand-surface)]"
                     : "hover:!bg-[var(--brand-surface)]"
                 }`}
               >
-                <Storefront size={14} weight="bold" />
+                <Storefront size={14} weight="bold" className="shrink-0" />
                 <span>{locale === "vi" ? "Bán hàng" : "POS"}</span>
               </Link>
             )}
@@ -783,13 +797,13 @@ export function Topbar({
                 suppressHydrationWarning
                 href="/schedule"
                 title={locale === "vi" ? "Lịch học" : "Schedule"}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold font-inter no-underline transition-colors cursor-pointer !text-[var(--brand-primary)] hover:!text-[var(--brand-primary)] ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold font-inter no-underline transition-colors cursor-pointer whitespace-nowrap shrink-0 !text-[var(--brand-primary)] hover:!text-[var(--brand-primary)] ${
                   isScheduleActive
                     ? "!bg-[var(--brand-surface)]"
                     : "hover:!bg-[var(--brand-surface)]"
                 }`}
               >
-                <CalendarBlank size={14} weight="bold" />
+                <CalendarBlank size={14} weight="bold" className="shrink-0" />
                 <span>{locale === "vi" ? "Lịch học" : "Schedule"}</span>
               </Link>
             )}
@@ -908,7 +922,9 @@ export function Topbar({
           {/* User Account Dropdown Menu */}
           <div ref={userRef} style={{ position: "relative" }}>
             <button
+              type="button"
               onClick={() => setUserDropdownOpen(!userDropdownOpen)}
+              className="whitespace-nowrap shrink-0"
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -922,6 +938,7 @@ export function Topbar({
                 fontSize: "13px",
                 fontFamily: "var(--font-inter)",
                 fontWeight: 500,
+                whiteSpace: "nowrap",
               }}
               onMouseEnter={(e) => {
                 e.currentTarget.style.backgroundColor =
@@ -1161,7 +1178,7 @@ export function Topbar({
                   type="button"
                   onClick={() => {
                     setUserDropdownOpen(false);
-                    setFeedbackOpen(true);
+                    setSupportOpen(true);
                   }}
                   style={{
                     display: "flex",
@@ -1241,6 +1258,10 @@ export function Topbar({
       <FeedbackModal
         open={feedbackOpen}
         onClose={() => setFeedbackOpen(false)}
+      />
+      <SupportCenterModal
+        open={supportOpen}
+        onClose={() => setSupportOpen(false)}
       />
     </>
   );

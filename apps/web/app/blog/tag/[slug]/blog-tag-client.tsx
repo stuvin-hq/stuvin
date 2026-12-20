@@ -43,6 +43,7 @@ export function BlogTagClient({
       params.set('tag', tagSlug)
       params.set('page', String(nextPage))
       params.set('limit', String(initialPagination.limit || 9))
+      params.set('locale', locale)
 
       const res = await fetch(`/api/blog/posts?${params.toString()}`)
       if (!res.ok) throw new Error('Failed to load more posts')

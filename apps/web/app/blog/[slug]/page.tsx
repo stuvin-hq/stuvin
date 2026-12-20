@@ -18,13 +18,36 @@ import {
   renderBlogDisplayHtml,
 } from '@stuvin/blog'
 import { CaretRight, Tag as TagIcon } from '@phosphor-icons/react/dist/ssr'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
+import { detectLocaleFromHeaders } from '@/lib/locale-detect'
 import {
+  EXCLUDED_BLOG_CATEGORY_SLUGS,
+  localizeAuthorName,
   localizeCategoryName,
   localizeTagName,
 } from '@/lib/blog-localization'
+import { getImageObjectPosition } from '@/lib/image-focal-point'
 
 export const dynamic = 'force-dynamic'
+
+async function resolveArticleLocale(urlLang?: string): Promise<'vi' | 'en'> {
+  if (urlLang?.toLowerCase() === 'en') return 'en'
+  if (urlLang?.toLowerCase() === 'vi') return 'vi'
+  const cookieStore = await cookies()
+  const cookieLocale = cookieStore.get('stuvin_locale')?.value
+  if (cookieLocale === 'en' || cookieLocale === 'vi') {
+    return cookieLocale
+  }
+  if (typeof headers === 'function') {
+    try {
+      const reqHeaders = await headers()
+      return detectLocaleFromHeaders(reqHeaders)
+    } catch {
+      // Fallback when headers() is unavailable in isolated test contexts
+    }
+  }
+  return 'vi'
+}
 
 interface ArticlePageProps {
   params: Promise<{ slug: string }>
@@ -37,28 +60,27 @@ export async function generateMetadata(
   const { slug } = await props.params
   const sParams = props.searchParams ? await props.searchParams : {}
   const urlLang = typeof sParams.lang === 'string' ? sParams.lang : typeof sParams.locale === 'string' ? sParams.locale : undefined
-  const cookieStore = await cookies()
-  const cookieLocale = cookieStore.get('stuvin_locale')?.value
-  const locale = (urlLang || cookieLocale)?.toLowerCase() === 'en' ? 'en' : 'vi'
+  const locale = await resolveArticleLocale(urlLang)
   const isVi = locale === 'vi'
 
   const post = await getBlogPostBySlug(slug, false, locale)
 
   if (!post) {
     return {
-      title: isVi ? 'Bài viết không tồn tại | STUVIN Blog' : 'Article Not Found | STUVIN Blog',
+      title: { absolute: isVi ? 'Bài viết không tồn tại | STUVIN Blog' : 'Article Not Found | STUVIN Blog' },
       robots: { index: false, follow: false },
     }
   }
 
   const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://stuvin.com').replace(/\/+$/, '')
-  const title = `${post.seoTitle || post.title} | STUVIN Blog`
+  const rawSeoTitle = (post.seoTitle || post.title).replace(/(?:\s*\|\s*STUVIN(?:\s+Blog)?)+$/i, '').trim()
+  const title = `${rawSeoTitle} | STUVIN Blog`
   const description = post.seoDescription || post.excerpt || ''
   const canonical = post.canonicalUrl || `${baseUrl}/blog/${post.slug}`
   const ogImage = post.featuredImage ? [post.featuredImage] : []
 
   return {
-    title,
+    title: { absolute: title },
     description,
     alternates: {
       canonical,
@@ -89,9 +111,7 @@ export default async function BlogPostPage(props: ArticlePageProps) {
   const { slug } = await props.params
   const sParams = props.searchParams ? await props.searchParams : {}
   const urlLang = typeof sParams.lang === 'string' ? sParams.lang : typeof sParams.locale === 'string' ? sParams.locale : undefined
-  const cookieStore = await cookies()
-  const cookieLocale = cookieStore.get('stuvin_locale')?.value
-  const locale = (urlLang || cookieLocale)?.toLowerCase() === 'en' ? 'en' : 'vi'
+  const locale = await resolveArticleLocale(urlLang)
   const isVi = locale === 'vi'
 
   const post = await getBlogPostBySlug(slug, false, locale)
@@ -103,15 +123,13 @@ export default async function BlogPostPage(props: ArticlePageProps) {
   const postTitle = post.title
   const postExcerpt = post.excerpt
   const categoryName = post.category ? localizeCategoryName(post.category.slug, post.category.name, isVi) : ''
-  const authorDisplayName =
-    post.authorName && post.authorName !== 'Super Admin'
-      ? post.authorName
-      : isVi
-        ? 'Ban biên tập STUVIN'
-        : 'STUVIN Editorial Team'
+  const authorDisplayName = localizeAuthorName(post.authorName, isVi)
 
-  // Related posts (same category + fallback)
-  const relatedPosts = await getRelatedPosts(post.id, post.primaryCategoryId, 3)
+  // Related posts (same category + fallback, localized & excluding Customer Stories)
+  const relatedPosts = await getRelatedPosts(post.id, post.primaryCategoryId, 3, {
+    locale,
+    excludeCategorySlugs: [...EXCLUDED_BLOG_CATEGORY_SLUGS],
+  })
 
   const rawHtml = renderBlogDisplayHtml(post)
   const { htmlWithIds, headings } = injectHeadingIds(rawHtml)
@@ -274,10 +292,13 @@ export default async function BlogPostPage(props: ArticlePageProps) {
                     </span>
                   </div>
 
-                  <span>•</span>
-
                   {/* Date */}
-                  {formattedDate && <span>{formattedDate}</span>}
+                  {formattedDate && (
+                    <>
+                      <span>•</span>
+                      <span>{formattedDate}</span>
+                    </>
+                  )}
 
                   <span>•</span>
 
@@ -308,14 +329,15 @@ export default async function BlogPostPage(props: ArticlePageProps) {
                 >
                   <Image
                     src={post.featuredImage}
-                    alt={post.featuredImageAlt || postTitle}
+                    alt={isVi ? post.featuredImageAlt || postTitle : postTitle}
                     fill
                     priority
                     sizes="(max-width: 1024px) 100vw, 1024px"
-                    className="object-cover object-center"
+                    style={{ objectPosition: getImageObjectPosition(post.featuredImage) }}
+                    className="object-cover"
                   />
                 </div>
-                {post.featuredImageCaption && (
+                {isVi && post.featuredImageCaption && (
                   <p
                     style={{ fontFamily: 'var(--font-inter)' }}
                     className="text-xs text-center text-[#64748B] italic pt-1"
@@ -413,7 +435,14 @@ export default async function BlogPostPage(props: ArticlePageProps) {
                       <TagIcon size={14} weight="bold" />
                       {isVi ? 'Thẻ chủ đề:' : 'Tags:'}
                     </span>
-                    {post.tags.map((tag) => (
+                    {Array.from(
+                      new Map(
+                        post.tags.map((tag) => {
+                          const label = localizeTagName(tag.slug, tag.name, isVi)
+                          return [label.toLowerCase(), { ...tag, label }]
+                        })
+                      ).values()
+                    ).map((tag) => (
                       <Link
                         key={tag.id}
                         href={`/blog/tag/${tag.slug}`}
@@ -430,7 +459,7 @@ export default async function BlogPostPage(props: ArticlePageProps) {
                         }}
                         className="hover:bg-[#CCFBF1] hover:text-[#0D9488] hover:border-[#99F6E4] transition-all duration-150"
                       >
-                        #{localizeTagName(tag.slug, tag.name, isVi)}
+                        #{tag.label}
                       </Link>
                     ))}
                   </div>

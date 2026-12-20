@@ -4,7 +4,8 @@ import { currentOfferingPrice } from '@/lib/offering-price'
 
 import { useOfferingRequestHeaders } from '@/lib/use-offering-request-headers'
 
-import React, { useState, useEffect, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
 import { getCurrencyOptions } from '@/lib/i18n-options'
@@ -137,6 +138,19 @@ export default function MembershipsPage() {
   const [showFiltersDropdown, setShowFiltersDropdown] = useState(false)
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'ARCHIVED'>('ACTIVE')
   const [checkoutFilter, setCheckoutFilter] = useState<'ALL' | 'FEATURED' | 'HIDDEN'>('ALL')
+
+  useEffect(() => {
+    if (!showFiltersDropdown && !showOptionsDropdown && !showCreateDropdown) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowFiltersDropdown(false)
+        setShowOptionsDropdown(false)
+        setShowCreateDropdown(false)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [showFiltersDropdown, showOptionsDropdown, showCreateDropdown])
 
   // Modals state
   const [createModalOpen, setCreateModalOpen] = useState(false)
@@ -589,7 +603,7 @@ export default function MembershipsPage() {
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[#6366F1] border border-[#6366F1] rounded-lg hover:bg-[#6366F1]/10 transition"
           >
             <Plus size={15} weight="bold" />
-            <span>{isEn ? '+ Add new' : '+ Thêm mới'}</span>
+            <span>{isEn ? 'Add new' : 'Thêm mới'}</span>
           </button>
         </div>
 
@@ -708,7 +722,7 @@ export default function MembershipsPage() {
               {showFiltersDropdown && (
                 <>
                   <div className="fixed inset-0 z-20" onClick={() => setShowFiltersDropdown(false)} />
-                  <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 p-3 z-30 space-y-3">
+                  <div className="absolute right-0 mt-2 w-64 max-h-[65vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 p-3 z-30 space-y-3">
                     <div>
                       <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
                         {isEn ? 'Status' : 'Trạng thái'}
@@ -1079,6 +1093,59 @@ function OfferingRow({
   onClickActiveCount,
 }: OfferingRowProps) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; ready: boolean }>({
+    top: 0,
+    left: 0,
+    ready: false,
+  })
+
+  const updateMenuPosition = useCallback(() => {
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const rect = trigger.getBoundingClientRect()
+    const menuWidth = menuRef.current?.offsetWidth || 240
+    const menuHeight = menuRef.current?.offsetHeight || 280
+    const margin = 12
+
+    const left = Math.max(margin, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - margin))
+    const spaceBelow = window.innerHeight - rect.bottom - margin
+    const spaceAbove = rect.top - margin
+    const openUpward = spaceBelow < menuHeight && spaceAbove > spaceBelow
+    const top = openUpward
+      ? Math.max(margin, rect.top - menuHeight - 6)
+      : Math.min(window.innerHeight - menuHeight - margin, rect.bottom + 6)
+
+    setMenuPos({ top: Math.max(margin, top), left, ready: true })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      setMenuPos((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+      return
+    }
+    updateMenuPosition()
+  }, [menuOpen, updateMenuPosition])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    const handleScrollOrResize = () => updateMenuPosition()
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('resize', handleScrollOrResize)
+    window.addEventListener('scroll', handleScrollOrResize, true)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('resize', handleScrollOrResize)
+      window.removeEventListener('scroll', handleScrollOrResize, true)
+    }
+  }, [menuOpen, updateMenuPosition])
 
   // Active price
   const activePrice = currentOfferingPrice(offering.prices)
@@ -1184,136 +1251,163 @@ function OfferingRow({
         </button>
       </td>
 
-      {/* 4. Action Menu ⋮ (STUVIN EXACT - 8 ITEMS) */}
-      <td className="py-4 px-6 text-right relative">
+      {/* 4. Action Menu ⋮ (STUVIN EXACT - 8 ITEMS, PORTALED TO ESCAPE TABLE OVERFLOW) */}
+      <td className="py-4 px-6 text-right">
         <div className="inline-block text-left">
           <button
+            ref={triggerRef}
             type="button"
-            onClick={() => setMenuOpen(!menuOpen)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            aria-label={isEn ? `Actions for ${offering.name}` : `Thao tác cho ${offering.name}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
           >
             <DotsThreeVertical size={18} weight="bold" />
           </button>
 
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 mt-1 w-56 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 py-1.5 z-40 text-left text-sm divide-y divide-slate-100 dark:divide-slate-800/80 animate-in fade-in duration-100">
-                {/* Group 1 */}
-                <div className="py-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onEdit()
-                    }}
-                    className="w-full px-4 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-3 transition"
-                  >
-                    <PencilSimple size={16} className="text-slate-400" />
-                    <span>{isEn ? 'Edit' : 'Chỉnh sửa'}</span>
-                  </button>
+          {menuOpen &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <>
+                <div className="fixed inset-0 z-[90]" onClick={() => setMenuOpen(false)} />
+                <div
+                  ref={menuRef}
+                  role="menu"
+                  style={{
+                    position: 'fixed',
+                    top: `${menuPos.top}px`,
+                    left: `${menuPos.left}px`,
+                    opacity: menuPos.ready ? 1 : 0,
+                  }}
+                  className="w-60 max-h-[calc(100vh-24px)] overflow-y-auto bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 py-1 z-[100] text-left text-[13.5px] divide-y divide-slate-100 dark:divide-slate-800/80 transition-opacity duration-100"
+                >
+                  {/* Group 1 */}
+                  <div className="py-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onEdit()
+                      }}
+                      className="w-full px-3.5 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 whitespace-nowrap transition cursor-pointer"
+                    >
+                      <PencilSimple size={15} className="text-slate-400 shrink-0" />
+                      <span>{isEn ? 'Edit' : 'Chỉnh sửa'}</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onEditTags()
-                    }}
-                    className="w-full px-4 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-3 transition"
-                  >
-                    <Tag size={16} className="text-slate-400" />
-                    <span>{isEn ? 'Edit tags' : 'Chỉnh sửa nhãn (tags)'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onEditTags()
+                      }}
+                      className="w-full px-3.5 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 whitespace-nowrap transition cursor-pointer"
+                    >
+                      <Tag size={15} className="text-slate-400 shrink-0" />
+                      <span>{isEn ? 'Edit tags' : 'Chỉnh sửa nhãn (tags)'}</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onShare()
-                    }}
-                    className="w-full px-4 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-3 transition"
-                  >
-                    <ShareNetwork size={16} className="text-slate-400" />
-                    <span>{isEn ? 'Share with another host' : 'Chia sẻ với studio đối tác'}</span>
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onShare()
+                      }}
+                      className="w-full px-3.5 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 whitespace-nowrap transition cursor-pointer"
+                    >
+                      <ShareNetwork size={15} className="text-slate-400 shrink-0" />
+                      <span>{isEn ? 'Share with another host' : 'Chia sẻ với studio đối tác'}</span>
+                    </button>
+                  </div>
 
-                {/* Group 2 */}
-                <div className="py-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onDuplicate()
-                    }}
-                    className="w-full px-4 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-3 transition"
-                  >
-                    <Copy size={16} className="text-slate-400" />
-                    <span>{isEn ? 'Duplicate' : 'Nhân bản (Duplicate)'}</span>
-                  </button>
+                  {/* Group 2 */}
+                  <div className="py-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onDuplicate()
+                      }}
+                      className="w-full px-3.5 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 whitespace-nowrap transition cursor-pointer"
+                    >
+                      <Copy size={15} className="text-slate-400 shrink-0" />
+                      <span>{isEn ? 'Duplicate' : 'Nhân bản (Duplicate)'}</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onSell()
-                    }}
-                    className="w-full px-4 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-3 transition"
-                  >
-                    <CreditCard size={16} className="text-slate-400" />
-                    <span>{isEn ? 'Sell' : 'Bán / Cấp thẻ'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onSell()
+                      }}
+                      className="w-full px-3.5 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 whitespace-nowrap transition cursor-pointer"
+                    >
+                      <CreditCard size={15} className="text-slate-400 shrink-0" />
+                      <span>{isEn ? 'Sell' : 'Bán / Cấp thẻ'}</span>
+                    </button>
 
-                  <a
-                    href={`/checkout?offeringId=${offering.id}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setMenuOpen(false)}
-                    className="w-full px-4 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-3 transition"
-                  >
-                    <ArrowSquareOut size={16} className="text-slate-400" />
-                    <span>{isEn ? 'Open purchase page' : 'Mở trang mua thẻ'}</span>
-                  </a>
-                </div>
+                    <a
+                      href={`/customer/memberships?offeringId=${offering.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className="w-full px-3.5 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 whitespace-nowrap transition"
+                    >
+                      <ArrowSquareOut size={15} className="text-slate-400 shrink-0" />
+                      <span>{isEn ? 'Open purchase page' : 'Mở trang mua thẻ'}</span>
+                    </a>
+                  </div>
 
-                {/* Group 3 */}
-                <div className="py-1">
-                  {offering.status !== 'ARCHIVED' && <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onToggleStatus()
-                    }}
-                    className="w-full px-4 py-2 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-3 transition"
-                  >
-                    {offering.status === 'ACTIVE' ? (
-                      <>
-                        <EyeSlash size={16} className="text-slate-400" />
-                        <span>{isEn ? 'Archive' : 'Lưu trữ'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Eye size={16} className="text-emerald-500" />
-                        <span>{isEn ? 'Publish' : 'Mở bán'}</span>
-                      </>
+                  {/* Group 3 */}
+                  <div className="py-1">
+                    {offering.status !== 'ARCHIVED' && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false)
+                          onToggleStatus()
+                        }}
+                        className="w-full px-3.5 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 whitespace-nowrap transition cursor-pointer"
+                      >
+                        {offering.status === 'ACTIVE' ? (
+                          <>
+                            <EyeSlash size={15} className="text-slate-400 shrink-0" />
+                            <span>{isEn ? 'Archive' : 'Lưu trữ'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye size={15} className="text-emerald-500 shrink-0" />
+                            <span>{isEn ? 'Publish' : 'Mở bán'}</span>
+                          </>
+                        )}
+                      </button>
                     )}
-                  </button>}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onDelete()
-                    }}
-                    className="w-full px-4 py-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-3 transition"
-                  >
-                    <Trash size={16} className="text-rose-600" />
-                    <span>{isEn ? 'Delete' : 'Xoá gói'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onDelete()
+                      }}
+                      className="w-full px-3.5 py-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5 whitespace-nowrap transition cursor-pointer"
+                    >
+                      <Trash size={15} className="text-rose-600 shrink-0" />
+                      <span>{isEn ? 'Delete' : 'Xoá gói'}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
+              </>,
+              document.body,
+            )}
         </div>
       </td>
     </tr>

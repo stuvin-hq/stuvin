@@ -142,7 +142,7 @@ export const ALL_STUDIO_PERMISSIONS = [
   'inventory.read', 'inventory.manage',
   'gift_card.manage',
   'membership.read', 'membership.write', 'membership.delete',
-  'team.read', 'team.write', 'team.manage',
+  'team.read', 'team.write', 'team.manage', 'staff.shift.clock',
   'marketing.read', 'marketing.write', 'marketing.manage',
   'community.read', 'community.write', 'community.manage',
   'media.read', 'media.write', 'media.manage',
@@ -239,6 +239,7 @@ export const FRONT_DESK_PERMISSIONS: string[] = [
   'room.read',
   'spot_layout.read',
   'notification.read',
+  'staff.shift.clock',
 ]
 
 /**
@@ -257,6 +258,7 @@ export const INSTRUCTOR_PERMISSIONS: string[] = [
   'location.read',
   'room.read',
   'notification.read',
+  'staff.shift.clock',
 ]
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<FounderStudioRole, string[]> = {

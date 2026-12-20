@@ -6,6 +6,7 @@ import Image from 'next/image'
 import { useLocale } from 'next-intl'
 import { CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { localizeCategoryName } from '@/lib/blog-localization'
+import { getImageObjectPosition } from '@/lib/image-focal-point'
 
 export interface HeroSlidePost {
   id: string
@@ -62,7 +63,7 @@ export function BlogHeroSlider({ posts }: BlogHeroSliderProps) {
       {/* Slides */}
       {posts.map((post, idx) => {
         const isActive = idx === activeIndex
-        const imageUrl = post.featuredImage || post.coverImage || '/images/1-hero-mindbody.jpg'
+        const imageUrl = post.featuredImage || post.coverImage || '/images/multi-location-curtain-bg.jpg'
         const formattedDate = post.publishedAt
           ? new Date(post.publishedAt).toLocaleDateString(isVi ? 'vi-VN' : 'en-US', {
               day: 'numeric',
@@ -89,7 +90,8 @@ export function BlogHeroSlider({ posts }: BlogHeroSliderProps) {
                 fill
                 priority={idx === 0}
                 sizes="(max-width: 1280px) 100vw, 1280px"
-                className="object-cover object-center group-hover:scale-[1.02] transition-transform duration-700 ease-out"
+                style={{ objectPosition: getImageObjectPosition(imageUrl) }}
+                className="object-cover group-hover:scale-[1.02] transition-transform duration-700 ease-out"
               />
 
               {/* Gradient Overlay */}

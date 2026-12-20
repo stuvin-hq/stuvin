@@ -201,6 +201,19 @@ export default function CustomerAccountProfilePage() {
 
   // Delete Account Modal State
   const [deleteModalOpen, setDeleteModalOpen] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!emailModalOpen && !deleteModalOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEmailModalOpen(false)
+        setDeleteModalOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [emailModalOpen, deleteModalOpen])
 
   // Notification settings local state
   const [feedNotification, setFeedNotification] = useState(true)
@@ -484,7 +497,7 @@ export default function CustomerAccountProfilePage() {
       <div className="flex items-center justify-center min-h-[400px]">
         <div className="flex flex-col items-center gap-3">
           <SpinnerGap size={32} className="animate-spin text-indigo-600" />
-          <p className="text-sm text-gray-500 font-medium">{isVi ? 'Đang tải thông tin tài khoản...' : 'Loading account details...'}</p>
+          <p className="text-sm text-[var(--text-muted)] font-medium">{isVi ? 'Đang tải thông tin tài khoản...' : 'Loading account details...'}</p>
         </div>
       </div>
     )
@@ -493,20 +506,20 @@ export default function CustomerAccountProfilePage() {
   return (
     <div className="max-w-[880px] mx-auto py-2 px-1 font-inter">
       {/* ── Page Title ── */}
-      <h1 className="text-2xl md:text-3xl font-bold text-gray-900 tracking-tight mb-6">
+      <h1 className="text-2xl md:text-3xl font-bold text-[var(--text-primary)] tracking-tight mb-6 font-manrope">
         {isVi ? 'Tài khoản người dùng' : 'User account'}
       </h1>
 
       {isError && (
-        <div className="mb-6 p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between text-rose-800 text-sm shadow-sm">
+        <div className="mb-6 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center justify-between text-rose-600 dark:text-rose-400 text-sm shadow-sm">
           <div className="flex items-center gap-2">
-            <WarningCircle size={20} className="text-rose-600 shrink-0" />
+            <WarningCircle size={20} className="text-rose-500 shrink-0" />
             <span>{error instanceof Error ? error.message : (isVi ? 'Không thể tải thông tin tài khoản' : 'Could not load account details')}</span>
           </div>
           <button
             type="button"
             onClick={() => refetch()}
-            className="px-3 py-1.5 bg-white border border-rose-300 rounded-lg text-xs font-semibold hover:bg-rose-100 transition-colors"
+            className="px-3 py-1.5 bg-[var(--bg-surface)] border border-rose-500/40 rounded-lg text-xs font-semibold hover:bg-rose-500/15 transition-colors cursor-pointer"
           >
             {isVi ? 'Thử lại' : 'Retry'}
           </button>
@@ -516,48 +529,48 @@ export default function CustomerAccountProfilePage() {
       {/* ── ROW 1: General info & Account e-mail ── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
         {/* Card 1: General info */}
-        <div className="bg-white rounded-xl border border-gray-200/90 p-6 flex flex-col justify-between shadow-sm">
+        <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-6 flex flex-col justify-between shadow-sm">
           <form onSubmit={handleSaveGeneral} className="flex-1 flex flex-col justify-between">
             <div>
-              <h2 className="text-base font-semibold text-gray-900 mb-4">{isVi ? 'Thông tin chung' : 'General info'}</h2>
+              <h2 className="text-base font-semibold text-[var(--text-primary)] mb-4">{isVi ? 'Thông tin chung' : 'General info'}</h2>
 
               {/* First name */}
               <div className="mb-4">
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Tên' : 'First name'}</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Tên' : 'First name'}</label>
                 <input
                   type="text"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+                  className="w-full bg-[var(--bg-app)] border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
                   placeholder={isVi ? 'Tên' : 'First name'}
                 />
               </div>
 
               {/* Last name */}
               <div className="mb-4">
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Họ' : 'Last name'}</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Họ' : 'Last name'}</label>
                 <input
                   type="text"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+                  className="w-full bg-[var(--bg-app)] border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
                   placeholder={isVi ? 'Họ' : 'Last name'}
                 />
               </div>
 
               {/* Date/time formats */}
               <div className="mb-3">
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Định dạng ngày/giờ' : 'Date/time formats'}</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Định dạng ngày/giờ' : 'Date/time formats'}</label>
                 <div className="relative">
                   <select
                     value={dateFormat}
                     onChange={(e) => setDateFormat(e.target.value)}
-                    className="w-full appearance-none border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 bg-white pr-9 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
+                    className="w-full appearance-none border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] bg-[var(--bg-app)] pr-9 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
                   >
                     <option value="en">{isVi ? 'Tiếng Anh (MM/DD/YYYY)' : 'English'}</option>
                     <option value="vi">{isVi ? 'Tiếng Việt (DD/MM/YYYY)' : 'Vietnamese'}</option>
                   </select>
-                  <CaretDown size={14} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                  <CaretDown size={14} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
                 </div>
               </div>
 
@@ -565,8 +578,8 @@ export default function CustomerAccountProfilePage() {
               <div className="space-y-1 mb-5">
                 {previews.map((item) => (
                   <div key={item.label} className="flex items-center justify-between text-xs py-0.5">
-                    <span className="text-gray-600">{item.label}</span>
-                    <span className="text-gray-900 font-medium text-right">{item.value}</span>
+                    <span className="text-[var(--text-muted)]">{item.label}</span>
+                    <span className="text-[var(--text-primary)] font-medium text-right">{item.value}</span>
                   </div>
                 ))}
               </div>
@@ -574,44 +587,32 @@ export default function CustomerAccountProfilePage() {
               {/* Language with Tooltip icon */}
               <div className="mb-2">
                 <div className="flex items-center gap-1 mb-1.5">
-                  <label className="text-xs font-medium text-gray-700">{isVi ? 'Ngôn ngữ' : 'Language'}</label>
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">{isVi ? 'Ngôn ngữ' : 'Language'}</label>
                   <span title={isVi ? 'Chọn ngôn ngữ hiển thị mặc định của bạn' : 'Set your default display language'} className="cursor-help">
-                    <Question size={13} className="text-gray-400 hover:text-gray-600" />
+                    <Question size={13} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]" />
                   </span>
                 </div>
                 <div className="relative flex items-center">
                   <select
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
-                    className="w-full appearance-none border border-gray-300 rounded-lg pl-3.5 pr-14 py-2 text-sm text-gray-900 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
+                    className="w-full appearance-none border border-[var(--border-default)] rounded-lg pl-3.5 pr-9 py-2 text-sm text-[var(--text-primary)] bg-[var(--bg-app)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
                   >
                     <option value="en">🇺🇸 English</option>
                     <option value="vi">🇻🇳 Tiếng Việt</option>
                   </select>
-                  <div className="absolute right-3 flex items-center gap-1.5 text-gray-400 pointer-events-none">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setLanguage('vi')
-                      }}
-                      className="pointer-events-auto hover:text-gray-600"
-                    >
-                      <X size={13} />
-                    </button>
-                    <CaretDown size={13} />
-                  </div>
+                  <CaretDown size={14} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
                 </div>
               </div>
 
               {generalError && (
-                <div className="mt-2 text-xs text-rose-600 flex items-center gap-1">
+                <div className="mt-2 text-xs text-rose-500 flex items-center gap-1">
                   <WarningCircle size={14} />
                   <span>{generalError}</span>
                 </div>
               )}
               {generalSuccess && (
-                <div className="mt-2 text-xs text-emerald-600 flex items-center gap-1">
+                <div className="mt-2 text-xs text-emerald-500 flex items-center gap-1">
                   <CheckCircle size={14} />
                   <span>{isVi ? 'Đã lưu thay đổi thành công' : 'Changes saved successfully'}</span>
                 </div>
@@ -623,7 +624,7 @@ export default function CustomerAccountProfilePage() {
               <button
                 type="submit"
                 disabled={savingGeneral || !isGeneralDirty}
-                className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm"
+                className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
               >
                 {savingGeneral && <SpinnerGap size={14} className="animate-spin" />}
                 <span>{isVi ? 'Lưu thay đổi' : 'Save changes'}</span>
@@ -633,16 +634,16 @@ export default function CustomerAccountProfilePage() {
         </div>
 
         {/* Card 2: Account e-mail */}
-        <div className="bg-white rounded-xl border border-gray-200/90 p-6 flex flex-col justify-between shadow-sm">
+        <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-6 flex flex-col justify-between shadow-sm">
           <div>
-            <h2 className="text-base font-semibold text-gray-900 mb-4">{isVi ? 'Email tài khoản' : 'Account e-mail'}</h2>
+            <h2 className="text-base font-semibold text-[var(--text-primary)] mb-4">{isVi ? 'Email tài khoản' : 'Account e-mail'}</h2>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Email' : 'E-mail'}</label>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Email' : 'E-mail'}</label>
               <input
                 type="email"
                 value={account?.user?.email || sessionUser?.email || ''}
                 readOnly
-                className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 bg-gray-50/50 cursor-default"
+                className="w-full border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] bg-[var(--bg-surface-muted)] cursor-default"
               />
             </div>
           </div>
@@ -656,7 +657,7 @@ export default function CustomerAccountProfilePage() {
                 setEmailModalError(null)
                 setEmailModalOpen(true)
               }}
-              className="bg-[#5046E5] hover:bg-[#4338CA] text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors shadow-sm"
+              className="bg-[#5046E5] hover:bg-[#4338CA] text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors shadow-sm cursor-pointer"
             >
               {isVi ? 'Đổi email' : 'Change e-mail'}
             </button>
@@ -666,15 +667,15 @@ export default function CustomerAccountProfilePage() {
 
       {/* ── SECTION: Parent account(s) ── */}
       <div className="mb-6">
-        <h2 className="text-lg font-bold text-gray-900 mb-3.5">{isVi ? 'Tài khoản phụ huynh' : 'Parent account(s)'}</h2>
+        <h2 className="text-lg font-bold text-[var(--text-primary)] mb-3.5 font-manrope">{isVi ? 'Tài khoản phụ huynh' : 'Parent account(s)'}</h2>
         {account?.parentAccounts && account.parentAccounts.length > 0 ? (
           <div className="flex flex-wrap gap-4">
             {account.parentAccounts.map((parent) => (
               <div
                 key={parent.id}
-                className="bg-white rounded-xl border border-gray-200/90 p-4 min-w-[300px] max-w-sm flex items-center gap-3.5 shadow-sm"
+                className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-4 min-w-[300px] max-w-sm flex items-center gap-3.5 shadow-sm"
               >
-                <div className="w-11 h-11 rounded-full bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0 overflow-hidden">
+                <div className="w-11 h-11 rounded-full bg-[var(--brand-surface)] text-[var(--brand-primary)] flex items-center justify-center shrink-0 overflow-hidden">
                   {parent.avatar ? (
                     <img src={parent.avatar} alt={parent.name} className="w-full h-full object-cover" />
                   ) : (
@@ -682,15 +683,15 @@ export default function CustomerAccountProfilePage() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-gray-900 truncate">{parent.name}</div>
-                  <div className="text-xs text-gray-500 truncate">{parent.email}</div>
-                  <div className="text-xs text-gray-400 mt-0.5">{formatDateSince(parent.since, isVi)}</div>
+                  <div className="text-sm font-semibold text-[var(--text-primary)] truncate">{parent.name}</div>
+                  <div className="text-xs text-[var(--text-secondary)] truncate">{parent.email}</div>
+                  <div className="text-xs text-[var(--text-muted)] mt-0.5">{formatDateSince(parent.since, isVi)}</div>
                 </div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="bg-white rounded-xl border border-gray-200/90 p-5 text-sm text-gray-500 max-w-md shadow-sm">
+          <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-5 text-sm text-[var(--text-secondary)] max-w-md shadow-sm">
             {isVi
               ? 'Hiện chưa có tài khoản phụ huynh hoặc người giám hộ nào liên kết với hồ sơ của bạn.'
               : 'No parent or guardian account is currently linked to your profile.'}
@@ -701,19 +702,19 @@ export default function CustomerAccountProfilePage() {
       {/* ── ROW 2: Account password & Forgot password? ── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
         {/* Card 3: Account password */}
-        <div className="bg-white rounded-xl border border-gray-200/90 p-6 flex flex-col justify-between shadow-sm">
+        <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-6 flex flex-col justify-between shadow-sm">
           <form onSubmit={handleChangePassword} className="flex-1 flex flex-col justify-between">
             <div>
-              <h2 className="text-base font-semibold text-gray-900 mb-4">{isVi ? 'Mật khẩu tài khoản' : 'Account password'}</h2>
+              <h2 className="text-base font-semibold text-[var(--text-primary)] mb-4">{isVi ? 'Mật khẩu tài khoản' : 'Account password'}</h2>
 
               {/* Old password */}
               <div className="mb-4">
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Mật khẩu cũ' : 'Old password'}</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Mật khẩu cũ' : 'Old password'}</label>
                 <input
                   type="password"
                   value={oldPassword}
                   onChange={(e) => setOldPassword(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+                  className="w-full bg-[var(--bg-app)] border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
                   placeholder="••••••••"
                 />
               </div>
@@ -721,40 +722,40 @@ export default function CustomerAccountProfilePage() {
               {/* New password with (?) */}
               <div className="mb-4">
                 <div className="flex items-center gap-1 mb-1.5">
-                  <label className="text-xs font-medium text-gray-700">{isVi ? 'Mật khẩu mới' : 'New password'}</label>
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">{isVi ? 'Mật khẩu mới' : 'New password'}</label>
                   <span title={isVi ? 'Mật khẩu phải có ít nhất 8 ký tự' : 'Password must be at least 8 characters long'} className="cursor-help">
-                    <Question size={13} className="text-gray-400 hover:text-gray-600" />
+                    <Question size={13} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]" />
                   </span>
                 </div>
                 <input
                   type="password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+                  className="w-full bg-[var(--bg-app)] border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
                   placeholder="••••••••"
                 />
               </div>
 
               {/* Retype new password */}
               <div className="mb-2">
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Nhập lại mật khẩu mới' : 'Retype new password'}</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Nhập lại mật khẩu mới' : 'Retype new password'}</label>
                 <input
                   type="password"
                   value={retypePassword}
                   onChange={(e) => setRetypePassword(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
+                  className="w-full bg-[var(--bg-app)] border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition-colors"
                   placeholder="••••••••"
                 />
               </div>
 
               {passwordError && (
-                <div className="mt-2 text-xs text-rose-600 flex items-center gap-1">
+                <div className="mt-2 text-xs text-rose-500 flex items-center gap-1">
                   <WarningCircle size={14} />
                   <span>{passwordError}</span>
                 </div>
               )}
               {passwordSuccess && (
-                <div className="mt-2 text-xs text-emerald-600 flex items-center gap-1">
+                <div className="mt-2 text-xs text-emerald-500 flex items-center gap-1">
                   <CheckCircle size={14} />
                   <span>{isVi ? 'Đổi mật khẩu thành công' : 'Password changed successfully'}</span>
                 </div>
@@ -765,7 +766,7 @@ export default function CustomerAccountProfilePage() {
               <button
                 type="submit"
                 disabled={savingPassword}
-                className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm"
+                className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
               >
                 {savingPassword && <SpinnerGap size={14} className="animate-spin" />}
                 <span>{isVi ? 'Đổi mật khẩu' : 'Change password'}</span>
@@ -775,12 +776,12 @@ export default function CustomerAccountProfilePage() {
         </div>
 
         {/* Card 4: Forgot password? */}
-        <div className="bg-white rounded-xl border border-gray-200/90 p-6 flex flex-col justify-between shadow-sm">
+        <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-6 flex flex-col justify-between shadow-sm">
           <div>
-            <h2 className="text-base font-semibold text-gray-900 mb-4">{isVi ? 'Quên mật khẩu?' : 'Forgot password?'}</h2>
+            <h2 className="text-base font-semibold text-[var(--text-primary)] mb-4">{isVi ? 'Quên mật khẩu?' : 'Forgot password?'}</h2>
             {resetMessage && (
-              <div className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-200 p-3 rounded-lg mb-4 flex items-center gap-2">
-                <CheckCircle size={16} className="text-indigo-600 shrink-0" />
+              <div className="text-xs text-[var(--brand-text)] bg-[var(--brand-surface)] border border-[var(--border-default)] p-3 rounded-lg mb-4 flex items-center gap-2">
+                <CheckCircle size={16} className="text-[var(--brand-primary)] shrink-0" />
                 <span>{resetMessage}</span>
               </div>
             )}
@@ -791,7 +792,7 @@ export default function CustomerAccountProfilePage() {
               type="button"
               onClick={handleResetPassword}
               disabled={resettingPassword}
-              className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm"
+              className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               {resettingPassword && <SpinnerGap size={14} className="animate-spin" />}
               <span>{isVi ? 'Đặt lại mật khẩu' : 'Reset password'}</span>
@@ -801,16 +802,16 @@ export default function CustomerAccountProfilePage() {
       </div>
 
       {/* ── ROW 3: Two-step Verification setup ── */}
-      <div className="bg-white rounded-xl border border-gray-200/90 p-6 mb-8 flex items-center justify-between shadow-sm">
+      <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-6 mb-8 flex items-center justify-between shadow-sm">
         <div>
-          <h2 className="text-base font-semibold text-gray-900 mb-2">{isVi ? 'Thiết lập xác thực hai bước' : 'Two-step Verification setup'}</h2>
+          <h2 className="text-base font-semibold text-[var(--text-primary)] mb-2">{isVi ? 'Thiết lập xác thực hai bước' : 'Two-step Verification setup'}</h2>
           <div>
             {account?.user?.twoFactorEnabled ? (
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                 {isVi ? 'Đã bật' : 'Enabled'}
               </span>
             ) : (
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border border-[var(--border-default)]">
                 {isVi ? 'Chưa thiết lập' : 'Not setup'}
               </span>
             )}
@@ -822,7 +823,7 @@ export default function CustomerAccountProfilePage() {
             <button
               type="button"
               onClick={() => setTwoFactorMode('disable')}
-              className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium px-4 py-2 rounded-lg text-sm transition-colors"
+              className="bg-[var(--bg-surface-muted)] hover:bg-[var(--border-default)] text-[var(--text-primary)] font-medium px-4 py-2 rounded-lg text-sm transition-colors cursor-pointer"
             >
               {isVi ? 'Tắt 2FA' : 'Disable 2FA'}
             </button>
@@ -830,7 +831,7 @@ export default function CustomerAccountProfilePage() {
             <button
               type="button"
               onClick={() => setTwoFactorMode('setup')}
-              className="bg-[#5046E5] hover:bg-[#4338CA] text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors shadow-sm"
+              className="bg-[#5046E5] hover:bg-[#4338CA] text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors shadow-sm cursor-pointer"
             >
               {isVi ? 'Hoàn tất thiết lập' : 'Finish setup'}
             </button>
@@ -840,9 +841,9 @@ export default function CustomerAccountProfilePage() {
 
       {/* ── SECTION: Notification settings ── */}
       <div className="mb-8">
-        <h2 className="text-lg font-bold text-gray-900 mb-3.5">{isVi ? 'Cài đặt thông báo' : 'Notification settings'}</h2>
-        {notificationPreferenceError ? <p role="alert" className="text-sm text-red-600 mb-3">{notificationPreferenceError}</p> : null}
-        {savingNotificationPreference ? <p role="status" className="text-sm text-gray-500 mb-3">{isVi ? 'Đang lưu tùy chọn thông báo…' : 'Saving notification preferences…'}</p> : null}
+        <h2 className="text-lg font-bold text-[var(--text-primary)] mb-3.5 font-manrope">{isVi ? 'Cài đặt thông báo' : 'Notification settings'}</h2>
+        {notificationPreferenceError ? <p role="alert" className="text-sm text-rose-500 mb-3">{notificationPreferenceError}</p> : null}
+        {savingNotificationPreference ? <p role="status" className="text-sm text-[var(--text-muted)] mb-3">{isVi ? 'Đang lưu tùy chọn thông báo…' : 'Saving notification preferences…'}</p> : null}
 
         {/* Global Feed Email Toggle */}
         <div className="flex items-center gap-3 mb-4">
@@ -854,7 +855,7 @@ export default function CustomerAccountProfilePage() {
             disabled={savingNotificationPreference}
             onClick={handleToggleFeedNotification}
             className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-              feedNotification ? 'bg-[#5046E5]' : 'bg-gray-200'
+              feedNotification ? 'bg-[#5046E5]' : 'bg-[var(--border-strong)]'
             }`}
           >
             <span
@@ -863,23 +864,23 @@ export default function CustomerAccountProfilePage() {
               }`}
             />
           </button>
-          <span className="text-sm font-medium text-gray-800">{isVi ? 'Nhận email khi có bài viết mới trên bảng tin' : 'Email for new post in my feed'}</span>
+          <span className="text-sm font-medium text-[var(--text-primary)]">{isVi ? 'Nhận email khi có bài viết mới trên bảng tin' : 'Email for new post in my feed'}</span>
         </div>
 
         {/* Host Table */}
-        <div className="bg-white rounded-xl border border-gray-200/90 overflow-hidden shadow-sm">
+        <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] overflow-hidden shadow-sm">
           <table className="w-full border-collapse">
             <thead>
-              <tr className="border-b border-gray-200 text-left">
-                <th className="py-3.5 px-6 text-sm font-semibold text-gray-800 w-1/2">{isVi ? 'Studio' : 'Host'}</th>
-                <th className="py-3.5 px-6 text-sm font-semibold text-gray-800 text-center w-1/4">{isVi ? 'Tiếp thị' : 'Marketing'}</th>
-                <th className="py-3.5 px-6 text-sm font-semibold text-gray-800 text-center w-1/4">{isVi ? 'Giao dịch' : 'Transactional'}</th>
+              <tr className="border-b border-[var(--border-default)] text-left bg-[var(--bg-surface-muted)]/60">
+                <th className="py-3.5 px-6 text-sm font-semibold text-[var(--text-primary)] w-1/2">{isVi ? 'Studio' : 'Host'}</th>
+                <th className="py-3.5 px-6 text-sm font-semibold text-[var(--text-primary)] text-center w-1/4">{isVi ? 'Tiếp thị' : 'Marketing'}</th>
+                <th className="py-3.5 px-6 text-sm font-semibold text-[var(--text-primary)] text-center w-1/4">{isVi ? 'Giao dịch' : 'Transactional'}</th>
               </tr>
             </thead>
             <tbody>
               {paginatedHosts.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="py-6 text-center text-sm text-gray-500">
+                  <td colSpan={3} className="py-6 text-center text-sm text-[var(--text-muted)]">
                     {isVi ? 'Không tìm thấy studio nào.' : 'No studio hosts found.'}
                   </td>
                 </tr>
@@ -887,8 +888,8 @@ export default function CustomerAccountProfilePage() {
                 paginatedHosts.map((host) => {
                   const prefs = hostPrefs[host.organizationId] || { marketing: true, transactional: true }
                   return (
-                    <tr key={host.organizationId} className="border-b border-gray-100 last:border-b-0 hover:bg-gray-50/50 transition-colors">
-                      <td className="py-4 px-6 text-sm font-medium text-gray-900">{host.name}</td>
+                    <tr key={host.organizationId} className="border-b border-[var(--border-default)] last:border-b-0 hover:bg-[var(--bg-surface-muted)]/50 transition-colors">
+                      <td className="py-4 px-6 text-sm font-medium text-[var(--text-primary)]">{host.name}</td>
                       <td className="py-4 px-6 text-center">
                         <button
                           type="button"
@@ -898,7 +899,7 @@ export default function CustomerAccountProfilePage() {
                           disabled={savingNotificationPreference}
                           onClick={() => handleToggleHostPref(host.organizationId, 'MARKETING')}
                           className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                            prefs.marketing ? 'bg-[#5046E5]' : 'bg-gray-200'
+                            prefs.marketing ? 'bg-[#5046E5]' : 'bg-[var(--border-strong)]'
                           }`}
                         >
                           <span
@@ -917,7 +918,7 @@ export default function CustomerAccountProfilePage() {
                           disabled={savingNotificationPreference}
                           onClick={() => handleToggleHostPref(host.organizationId, 'TRANSACTIONAL')}
                           className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                            prefs.transactional ? 'bg-[#5046E5]' : 'bg-gray-200'
+                            prefs.transactional ? 'bg-[#5046E5]' : 'bg-[var(--border-strong)]'
                           }`}
                         >
                           <span
@@ -936,12 +937,13 @@ export default function CustomerAccountProfilePage() {
 
           {/* Table Pagination */}
           {totalHostPages > 1 && (
-            <div className="flex items-center justify-end gap-3 px-6 py-3 border-t border-gray-100 text-xs text-gray-500">
+            <div className="flex items-center justify-end gap-3 px-6 py-3 border-t border-[var(--border-default)] text-xs text-[var(--text-muted)]">
               <button
                 type="button"
+                aria-label={isVi ? 'Trang trước' : 'Previous page'}
                 disabled={hostPage <= 1}
                 onClick={() => setHostPage((p) => Math.max(1, p - 1))}
-                className="p-1 hover:text-gray-900 disabled:opacity-30 disabled:cursor-not-allowed"
+                className="p-1 hover:text-[var(--text-primary)] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
               >
                 <CaretLeft size={14} />
               </button>
@@ -950,9 +952,10 @@ export default function CustomerAccountProfilePage() {
               </span>
               <button
                 type="button"
+                aria-label={isVi ? 'Trang sau' : 'Next page'}
                 disabled={hostPage >= totalHostPages}
                 onClick={() => setHostPage((p) => Math.min(totalHostPages, p + 1))}
-                className="p-1 hover:text-gray-900 disabled:opacity-30 disabled:cursor-not-allowed"
+                className="p-1 hover:text-[var(--text-primary)] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
               >
                 <CaretRight size={14} />
               </button>
@@ -962,54 +965,57 @@ export default function CustomerAccountProfilePage() {
       </div>
 
       {/* ── SECTION: Delete account ── */}
-      <div className="bg-white rounded-xl border border-gray-200/90 p-6 mb-12 shadow-sm">
+      <div className="bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] p-6 mb-12 shadow-sm">
         <button
           type="button"
-          onClick={() => setDeleteModalOpen(true)}
-          className="bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#4F46E5] font-semibold text-sm px-4 py-2 rounded-lg transition-colors inline-block"
+          onClick={() => {
+            setDeleteError(null)
+            setDeleteModalOpen(true)
+          }}
+          className="bg-[var(--brand-surface)] hover:opacity-90 text-[var(--brand-text)] border border-[var(--border-default)] font-semibold text-sm px-4 py-2 rounded-lg transition-colors inline-block cursor-pointer"
         >
           {isVi ? 'Xóa tài khoản' : 'Delete account'}
         </button>
 
-        <p className="text-sm text-gray-600 mt-3 mb-6 leading-relaxed">
+        <p className="text-sm text-[var(--text-secondary)] mt-3 mb-6 leading-relaxed">
           {isVi
             ? 'Bạn vẫn còn tài khoản thành viên đang hoạt động tại các studio. Vui lòng yêu cầu studio xóa tài khoản của bạn trước để xác nhận không còn nghĩa vụ tồn đọng (như khoản thanh toán chưa hoàn tất). Sau khi hoàn tất, bạn có thể xóa hoàn toàn tài khoản của mình.'
             : 'You still have active member accounts open with hosts. Please ask them to delete your account first to confirm there are no pending obligations, e.g. unsettled payments. Once completed, you will be able to remove your account completely.'}
         </p>
 
         {/* Sub-card: Open member accounts */}
-        <div className="border border-gray-200/90 rounded-xl p-5 bg-white">
-          <h3 className="text-base font-semibold text-gray-900 mb-4">{isVi ? 'Tài khoản thành viên đang mở' : 'Open member accounts'}</h3>
+        <div className="border border-[var(--border-default)] rounded-xl p-5 bg-[var(--bg-app)]/40">
+          <h3 className="text-base font-semibold text-[var(--text-primary)] mb-4">{isVi ? 'Tài khoản thành viên đang mở' : 'Open member accounts'}</h3>
 
           <div className="space-y-1">
             {account?.openMemberAccounts && account.openMemberAccounts.length > 0 ? (
               account.openMemberAccounts.map((m) => (
                 <div
                   key={m.organizationId}
-                  className="flex items-center justify-between py-3.5 border-b border-gray-100 last:border-b-0"
+                  className="flex items-center justify-between py-3.5 border-b border-[var(--border-default)] last:border-b-0"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full border border-gray-200 flex items-center justify-center overflow-hidden bg-gray-50 text-xs font-bold text-gray-700 shrink-0">
+                    <div className="w-10 h-10 rounded-full border border-[var(--border-default)] flex items-center justify-center overflow-hidden bg-[var(--bg-surface-muted)] text-xs font-bold text-[var(--text-primary)] shrink-0">
                       {m.logo ? (
                         <img src={m.logo} alt={m.name} className="w-full h-full object-contain" />
                       ) : (
                         <span>{m.name.slice(0, 2).toUpperCase()}</span>
                       )}
                     </div>
-                    <span className="text-sm font-medium text-gray-900">{m.name}</span>
+                    <span className="text-sm font-medium text-[var(--text-primary)]">{m.name}</span>
                   </div>
 
                   <a
                     href={`mailto:${m.email}`}
-                    className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-indigo-600 transition-colors"
+                    className="flex items-center gap-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--brand-text)] transition-colors"
                   >
-                    <EnvelopeSimple size={16} className="text-gray-500" />
+                    <EnvelopeSimple size={16} className="text-[var(--text-muted)]" />
                     <span>{m.email}</span>
                   </a>
                 </div>
               ))
             ) : (
-              <div className="py-4 text-center text-sm text-gray-500">
+              <div className="py-4 text-center text-sm text-[var(--text-muted)]">
                 {isVi
                   ? 'Bạn không có tài khoản thành viên nào đang hoạt động tại các studio.'
                   : 'You have no active member accounts open with any hosts.'}
@@ -1021,14 +1027,20 @@ export default function CustomerAccountProfilePage() {
 
       {/* ── MODAL: Change E-mail ── */}
       {emailModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-gray-200 animate-in fade-in zoom-in-95 duration-150">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isVi ? 'Đổi email' : 'Change e-mail'}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+        >
+          <div className="bg-[var(--bg-surface)] rounded-xl max-w-md w-full p-6 shadow-2xl border border-[var(--border-default)] animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-gray-900">{isVi ? 'Đổi email' : 'Change e-mail'}</h3>
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">{isVi ? 'Đổi email' : 'Change e-mail'}</h3>
               <button
                 type="button"
+                aria-label={isVi ? 'Đóng' : 'Close'}
                 onClick={() => setEmailModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -1036,29 +1048,29 @@ export default function CustomerAccountProfilePage() {
 
             <form onSubmit={handleChangeEmailSubmit}>
               <div className="mb-4">
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Email mới' : 'New e-mail'}</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Email mới' : 'New e-mail'}</label>
                 <input
                   type="email"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   placeholder="your-new-email@example.com"
-                  className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
+                  className="w-full bg-[var(--bg-app)] border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
                 />
               </div>
 
               <div className="mb-4">
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">{isVi ? 'Mật khẩu hiện tại' : 'Current password'}</label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">{isVi ? 'Mật khẩu hiện tại' : 'Current password'}</label>
                 <input
                   type="password"
                   value={emailConfirmPassword}
                   onChange={(e) => setEmailConfirmPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full border border-gray-300 rounded-lg px-3.5 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
+                  className="w-full bg-[var(--bg-app)] border border-[var(--border-default)] rounded-lg px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
                 />
               </div>
 
               {emailModalError && (
-                <div className="mb-4 text-xs text-rose-600 flex items-center gap-1">
+                <div className="mb-4 text-xs text-rose-500 flex items-center gap-1">
                   <WarningCircle size={14} />
                   <span>{emailModalError}</span>
                 </div>
@@ -1068,14 +1080,14 @@ export default function CustomerAccountProfilePage() {
                 <button
                   type="button"
                   onClick={() => setEmailModalOpen(false)}
-                  className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  className="px-4 py-2 border border-[var(--border-default)] rounded-lg text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
                 >
                   {isVi ? 'Hủy' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   disabled={savingEmail}
-                  className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm"
+                  className="bg-[#5046E5] hover:bg-[#4338CA] disabled:opacity-50 text-white font-medium px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
                   {savingEmail && <SpinnerGap size={14} className="animate-spin" />}
                   <span>{isVi ? 'Lưu' : 'Save'}</span>
@@ -1091,29 +1103,42 @@ export default function CustomerAccountProfilePage() {
 
       {/* ── MODAL: Delete Account Confirmation / Guard ── */}
       {deleteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-gray-200 animate-in fade-in zoom-in-95 duration-150">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isVi ? 'Xóa tài khoản' : 'Delete Account'}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+        >
+          <div className="bg-[var(--bg-surface)] rounded-xl max-w-md w-full p-6 shadow-2xl border border-[var(--border-default)] animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-gray-900">{isVi ? 'Xóa tài khoản' : 'Delete Account'}</h3>
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">{isVi ? 'Xóa tài khoản' : 'Delete Account'}</h3>
               <button
                 type="button"
+                aria-label={isVi ? 'Đóng' : 'Close'}
                 onClick={() => setDeleteModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
 
+            {deleteError && (
+              <div role="alert" className="mb-4 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
+                <WarningCircle size={15} className="shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
             {account?.openMemberAccounts && account.openMemberAccounts.length > 0 ? (
               <div>
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-xs mb-4">
+                <div className="p-3 bg-amber-500/15 border border-amber-500/30 rounded-lg text-amber-700 dark:text-amber-300 text-xs mb-4">
                   {isVi ? (
                     <>Bạn đang có <strong>{account.openMemberAccounts.length}</strong> tài khoản thành viên hoạt động tại các studio.</>
                   ) : (
                     <>You have <strong>{account.openMemberAccounts.length}</strong> active member account(s) open with studio hosts.</>
                   )}
                 </div>
-                <p className="text-xs text-gray-600 leading-relaxed mb-6">
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-6">
                   {isVi
                     ? 'Vui lòng yêu cầu họ xóa tài khoản của bạn trước để xác nhận không còn nghĩa vụ tồn đọng (như thanh toán chưa hoàn tất). Sau khi hoàn tất, bạn sẽ có thể xóa hoàn toàn tài khoản.'
                     : 'Please ask them to delete your account first to confirm there are no pending obligations, e.g. unsettled payments. Once completed, you will be able to remove your account completely.'}
@@ -1122,7 +1147,7 @@ export default function CustomerAccountProfilePage() {
                   <button
                     type="button"
                     onClick={() => setDeleteModalOpen(false)}
-                    className="bg-[#5046E5] text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-[#4338CA]"
+                    className="bg-[#5046E5] text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-[#4338CA] cursor-pointer"
                   >
                     {isVi ? 'Đã hiểu' : 'Understood'}
                   </button>
@@ -1130,7 +1155,7 @@ export default function CustomerAccountProfilePage() {
               </div>
             ) : (
               <div>
-                <p className="text-xs text-gray-600 mb-6">
+                <p className="text-xs text-[var(--text-secondary)] mb-6">
                   {isVi
                     ? 'Bạn có chắc chắn muốn xóa vĩnh viễn tài khoản của mình? Hành động này không thể hoàn tác.'
                     : 'Are you sure you want to permanently delete your account? This action cannot be undone.'}
@@ -1139,23 +1164,24 @@ export default function CustomerAccountProfilePage() {
                   <button
                     type="button"
                     onClick={() => setDeleteModalOpen(false)}
-                    className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50"
+                    className="px-4 py-2 border border-[var(--border-default)] rounded-lg text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
                   >
                     {isVi ? 'Hủy' : 'Cancel'}
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
+                      setDeleteError(null)
                       try {
                         const resp = await fetch('/api/customer/account/delete', { method: 'POST' })
                         const json = await resp.json()
                         if (!resp.ok) throw new Error(json.error || (isVi ? 'Không thể xóa tài khoản' : 'Failed to delete account'))
                         window.location.href = '/login'
                       } catch (err: unknown) {
-                        alert(err instanceof Error ? err.message : (isVi ? 'Không thể xóa tài khoản' : 'Failed to delete account'))
+                        setDeleteError(err instanceof Error ? err.message : (isVi ? 'Không thể xóa tài khoản' : 'Failed to delete account'))
                       }
                     }}
-                    className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-lg text-sm font-medium"
+                    className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-lg text-sm font-medium cursor-pointer"
                   >
                     {isVi ? 'Xác nhận xóa' : 'Confirm Delete'}
                   </button>

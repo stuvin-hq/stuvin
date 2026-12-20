@@ -41,7 +41,7 @@ export class CalendarService {
     return [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//STUVIN Studio//Customer Mobile App//EN',
+      'PRODID:-//STUVIN//Customer Mobile App//EN',
       'CALSCALE:GREGORIAN',
       'BEGIN:VEVENT',
       `UID:${uid}`,
@@ -49,8 +49,8 @@ export class CalendarService {
       `DTSTART:${start}`,
       `DTEND:${end}`,
       `SUMMARY:${this.escapeIcsText(event.title)}`,
-      `DESCRIPTION:${this.escapeIcsText(event.description || 'Lớp tập tại STUVIN Studio')}`,
-      `LOCATION:${this.escapeIcsText(event.location || 'STUVIN Studio')}`,
+      `DESCRIPTION:${this.escapeIcsText(event.description || 'Lớp tập đã đặt qua STUVIN')}`,
+      `LOCATION:${this.escapeIcsText(event.location || 'Studio')}`,
       'STATUS:CONFIRMED',
       'END:VEVENT',
       'END:VCALENDAR',
@@ -75,8 +75,8 @@ export class CalendarService {
     const googleCalendarUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
       event.title,
     )}&dates=${start}/${end}&details=${encodeURIComponent(
-      event.description || 'Lớp tập tại STUVIN Studio',
-    )}&location=${encodeURIComponent(event.location || 'STUVIN Studio')}`
+      event.description || 'Lớp tập đã đặt qua STUVIN',
+    )}&location=${encodeURIComponent(event.location || 'Studio')}`
 
     try {
       const supported = await Linking.canOpenURL(googleCalendarUrl)

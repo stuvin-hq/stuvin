@@ -3,9 +3,27 @@
  */
 
 export { NotificationService } from './notification.service.ts'
-export { EmailJournal, EmailJournalMaintenance, EmailJournalError, ResendJournalTransport, emailPayloadKeys, emailDispatchReceipt, emailDispatchListItem } from './email-journal.ts'
+export {
+  EmailJournal,
+  EmailJournalMaintenance,
+  EmailJournalError,
+  ResendJournalTransport,
+  BrevoJournalTransport,
+  SmtpJournalTransport,
+  emailPayloadKeys,
+  emailDispatchReceipt,
+  emailDispatchListItem,
+} from './email-journal.ts'
 export { emailRecipientHash } from './email-protocol.ts'
-export type { EmailAuthority, EnqueueEmail, EmailPayloadKeys, JournalEmailPayload, JournalEmailTransport } from './email-journal.ts'
+export type {
+  EmailAuthority,
+  EmailJournalProvider,
+  EnqueueEmail,
+  EmailPayloadKeys,
+  JournalEmailPayload,
+  JournalEmailTransport,
+  SmtpTransportConfig,
+} from './email-journal.ts'
 export { EmailReceiptService, EmailReceiptError, verifyEmailReceiptSignature } from './email-receipts.ts'
 export { EmailHistoryRetention, EMAIL_HISTORY_RETENTION_DAYS } from './email-history-retention.ts'
 export { EmailProviderVerification, EmailVerificationError, ResendEmailLookup, emailVerificationSummary } from './email-provider-verification.ts'
@@ -42,7 +60,13 @@ export type {
 } from './templates/platform-templates.ts'
 export { registerNotificationSubscribers } from './notification.events.ts'
 
-export { ConsoleEmailAdapter, ResendEmailAdapter, createEmailAdapter } from './adapters/email.adapter.ts'
+export {
+  ConsoleEmailAdapter,
+  ResendEmailAdapter,
+  BrevoEmailAdapter,
+  SmtpEmailAdapter,
+  createEmailAdapter,
+} from './adapters/email.adapter.ts'
 export { InAppAdapter } from './adapters/in-app.adapter.ts'
 export { ZaloAdapter, ZaloZnsAdapter } from './adapters/zalo.adapter.ts'
 export {

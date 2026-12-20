@@ -11,6 +11,7 @@ export interface CmsVideoStory {
   id: string
   slug: string
   image: string
+  videoUrl: string | null
   youtubeId: string | null
   founderName: string
   role: string
@@ -79,6 +80,7 @@ interface StructuredStoryMeta {
   fullStory?: string
   metricValue?: string
   metricLabel?: string
+  videoUrl?: string
   youtubeId?: string
   highlights?: string[]
 }
@@ -149,6 +151,18 @@ function sanitizeYoutubeId(raw?: string | null): string | null {
   return /^[A-Za-z0-9_-]{6,20}$/.test(trimmed) ? trimmed : null
 }
 
+function sanitizeVideoUrl(raw?: string | null): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (/^\/(?!\/)[A-Za-z0-9/_\-.]+\.(mp4|webm|mov)$/i.test(trimmed)) {
+    return trimmed
+  }
+  if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) {
+    return trimmed
+  }
+  return null
+}
+
 export function mapCmsPostsToCustomerStories(
   posts: RawCmsBlogPost[],
   locale: 'vi' | 'en',
@@ -176,6 +190,7 @@ export function mapCmsPostsToCustomerStories(
 
     const isVideo =
       meta?.kind === 'video' ||
+      Boolean(meta?.videoUrl) ||
       Boolean(meta?.youtubeId) ||
       (tagSlugs.has('video-story') && Boolean(post.featuredImage))
 
@@ -190,7 +205,8 @@ export function mapCmsPostsToCustomerStories(
       videoStories.push({
         id: post.id,
         slug: post.slug,
-        image: post.featuredImage || '/images/4-reformer-coach.jpg',
+        image: post.featuredImage || '/images/customer-stories/mad-movement-thumb.jpg',
+        videoUrl: sanitizeVideoUrl(meta?.videoUrl),
         youtubeId: sanitizeYoutubeId(meta?.youtubeId),
         founderName,
         role: meta?.founderRole?.trim() || (locale === 'vi' ? 'Nhà sáng lập' : 'Founder'),

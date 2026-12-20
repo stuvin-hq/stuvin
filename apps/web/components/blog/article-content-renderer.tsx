@@ -18,8 +18,16 @@ export function injectHeadingIds(html: string): { htmlWithIds: string; headings:
     /<h([23])(\s+[^>]*)?>(.*?)<\/h\1>/gi,
     (match, levelStr, existingAttrs = '', innerContent) => {
       const level = parseInt(levelStr, 10)
-      // Strip HTML tags from inner content for clean text
-      const cleanText = innerContent.replace(/<[^>]*>/g, '').trim()
+      // Strip HTML tags and decode basic HTML entities for clean Table of Contents text
+      const cleanText = innerContent
+        .replace(/<[^>]*>/g, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&nbsp;/g, ' ')
+        .trim()
       if (!cleanText) return match
 
       // Create slug ID
@@ -32,6 +40,19 @@ export function injectHeadingIds(html: string): { htmlWithIds: string; headings:
         .replace(/^-+|-+$/g, '')
 
       if (!slug) slug = `section-${headings.length + 1}`
+
+      // Reuse existing id if already present so TOC anchor matches DOM id
+      const existingIdMatch = existingAttrs.match(/\bid=["']([^"']+)["']/i)
+      if (existingIdMatch && existingIdMatch[1]) {
+        const existingId = existingIdMatch[1]
+        usedSlugs.add(existingId)
+        headings.push({
+          id: existingId,
+          text: cleanText,
+          level,
+        })
+        return match
+      }
 
       // Deduplicate slug
       let uniqueSlug = slug
@@ -46,11 +67,6 @@ export function injectHeadingIds(html: string): { htmlWithIds: string; headings:
         text: cleanText,
         level,
       })
-
-      // Check if existingAttrs already has an id
-      if (/id=["'][^"']*["']/i.test(existingAttrs)) {
-        return match
-      }
 
       return `<h${level}${existingAttrs} id="${uniqueSlug}">${innerContent}</h${level}>`
     }
@@ -128,14 +144,12 @@ export function ArticleContentRenderer({ html }: { html: string }) {
           padding-left: 24px;
           margin-top: 18px;
           margin-bottom: 18px;
-          space-y: 8px;
         }
         .stuvin-article-body ol {
           list-style-type: decimal;
           padding-left: 24px;
           margin-top: 18px;
           margin-bottom: 18px;
-          space-y: 8px;
         }
         .stuvin-article-body li {
           margin-top: 6px;
@@ -163,6 +177,17 @@ export function ArticleContentRenderer({ html }: { html: string }) {
           margin-bottom: 32px;
           width: 100%;
           height: auto;
+        }
+        .stuvin-article-body video {
+          border-radius: 20px;
+          border: 1px solid #E2E8F0;
+          background-color: #0F172A;
+          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+          margin-top: 28px;
+          margin-bottom: 28px;
+          width: 100%;
+          height: auto;
+          display: block;
         }
         .stuvin-article-body table {
           width: 100%;

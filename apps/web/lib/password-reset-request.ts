@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { ResetIssuanceError } from "@/lib/password-reset-issuer";
+import { hasSameRequestOrigin } from "@/lib/request-origin";
 
 export function canonicalPasswordResetOrigin(
   env: NodeJS.ProcessEnv = process.env,
@@ -35,8 +36,9 @@ export function assertPasswordResetOrigin(req: NextRequest): void {
     throw new ResetIssuanceError("RESET_REQUEST_INVALID", 400);
   const origin = req.headers.get("origin"),
     site = req.headers.get("sec-fetch-site");
+  const isSameOrigin = origin ? (origin === req.nextUrl.origin || hasSameRequestOrigin(req)) : false;
   if (
-    (origin && origin !== req.nextUrl.origin && origin !== "stuvin://") ||
+    (origin && !isSameOrigin && origin !== "stuvin://") ||
     (!origin && (site === "cross-site" || site === "same-site"))
   ) {
     throw new ResetIssuanceError("RESET_ORIGIN_FORBIDDEN", 403);

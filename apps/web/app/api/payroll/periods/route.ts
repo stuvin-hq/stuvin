@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
+import { requirePlanCapability } from '@/lib/app-gate'
 import { handleApiError } from '@/lib/api-response'
 import { requirePermission, auth, getUserPermissions } from '@stuvin/auth'
 import { calculatePeriodSchema } from '@stuvin/payroll'
@@ -21,6 +22,7 @@ export async function GET(_req: NextRequest) {
     }
     
     await requirePermission(ctx.userId, ctx.organizationId, 'payroll.view')
+    await requirePlanCapability(ctx.organizationId, 'payroll', 'PRO')
     
     const service = createPayrollService(ctx.organizationId)
     const periods = await service.listPeriods(ctx, 20)
@@ -46,6 +48,7 @@ export async function POST(req: NextRequest) {
     }
     
     await requirePermission(ctx.userId, ctx.organizationId, 'payroll.process')
+    await requirePlanCapability(ctx.organizationId, 'payroll', 'PRO')
     
     const body = await req.json()
     const parsed = calculatePeriodSchema.parse(body)

@@ -10,20 +10,23 @@ describe("Studio access from observed permissions and application history", () =
     expect(resolveApplicationVisibility([])).toEqual({
       "app-classes": true,
       "app-appointments": true,
-      "app-pos": true,
+      "app-memberships": true,
       "app-self-checkin": true,
+      "app-pos": false,
       "app-tuitions": false,
     });
   });
   it("keeps every explicitly deactivated application disabled for an owner", () => {
     const apps = resolveApplicationVisibility([
       { appId: "app-classes", deactivatedAt: new Date() },
+      { appId: "app-memberships", deactivatedAt: new Date() },
       { appId: "app-pos", deactivatedAt: new Date() },
       { appId: "app-appointments", deactivatedAt: new Date() },
       { appId: "app-self-checkin", deactivatedAt: new Date() },
     ]);
     expect(apps).toEqual({
       "app-classes": false,
+      "app-memberships": false,
       "app-pos": false,
       "app-appointments": false,
       "app-self-checkin": false,
@@ -60,10 +63,11 @@ describe("Studio access from observed permissions and application history", () =
     expect(
       resolveApplicationVisibility([
         { appId: "app-classes", deactivatedAt: null },
-        { appId: "app-pos", deactivatedAt: "2026-10-20T00:00:00Z" },
+        { appId: "app-memberships", deactivatedAt: "2026-10-20T00:00:00Z" },
       ]),
     ).toEqual({
       "app-classes": true,
+      "app-memberships": false,
       "app-pos": false,
       "app-appointments": true,
       "app-self-checkin": true,

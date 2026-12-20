@@ -21,6 +21,17 @@ function ClassesContent() {
   const isCreateParam =
     searchParams.get("create") === "true" ||
     searchParams.get("action") === "create";
+  const rawTypeParam = (searchParams.get("type") || "").toLowerCase();
+  const initialCategory =
+    rawTypeParam === "private" || rawTypeParam === "private_class"
+      ? ("PRIVATE_CLASS" as const)
+      : rawTypeParam === "course"
+        ? ("COURSE" as const)
+        : rawTypeParam === "workshop"
+          ? ("WORKSHOP" as const)
+          : rawTypeParam === "semester"
+            ? ("SEMESTER" as const)
+            : undefined;
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(isCreateParam);
 
   const permissions = useStudioPermissions();
@@ -44,10 +55,11 @@ function ClassesContent() {
 
   const handleCloseCreateModal = () => {
     setIsCreateModalOpen(false);
-    if (searchParams.get("create") || searchParams.get("action")) {
+    if (searchParams.get("create") || searchParams.get("action") || searchParams.get("type")) {
       const params = new URLSearchParams(searchParams.toString());
       params.delete("create");
       params.delete("action");
+      params.delete("type");
       const newQuery = params.toString() ? `?${params.toString()}` : "";
       router.replace(`${pathname}${newQuery}`);
     }
@@ -75,6 +87,8 @@ function ClassesContent() {
   if (isCreateModalOpen) {
     return (
       <CreateClassView
+        key={initialCategory ?? "default"}
+        initialCategory={initialCategory}
         onBack={handleCloseCreateModal}
         onSuccess={() => {
           handleCloseCreateModal();

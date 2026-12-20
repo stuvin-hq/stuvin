@@ -33,7 +33,6 @@ import {
 } from 'react-native'
 import { authService } from '../services/auth'
 import { mobileApiClient } from '../services/api'
-import { locationService, type Coordinates } from '../services/location'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { useLanguage } from '../i18n'
 
@@ -82,7 +81,7 @@ interface HostItem {
 }
 
 export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignUpScreenProps) {
-  const { t, language } = useLanguage()
+  const { t, l, language } = useLanguage()
 
   // Multi-step: 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7
   const [step, setStep] = useState<number>(initialStep)
@@ -90,15 +89,6 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
   useEffect(() => {
     if (initialStep) {
       setStep(initialStep)
-      if (initialStep >= 2 && !email) setEmail('duongtm69@halleycrew.com')
-      if (initialStep >= 3 && !firstName) {
-        setFirstName('Duong')
-        setLastName('Trinh')
-      }
-      if (initialStep >= 4 && !phone) {
-        setPhone('')
-        setPassword('')
-      }
     }
   }, [initialStep])
 
@@ -151,31 +141,24 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
       try {
         const res = await mobileApiClient.portal.discoverStudios()
         if (mounted && res.success && Array.isArray(res.studios)) {
-          const defaultCoords: Coordinates = { latitude: 10.7769, longitude: 106.7009 }
-          const mapped: HostItem[] = res.studios.map((s, idx) => {
+          const mapped: HostItem[] = res.studios.map((s) => {
             const loc = s.locations?.[0]
-            const studioCoords: Coordinates = {
-              latitude: 10.7770 + idx * 0.012,
-              longitude: 106.6955 + idx * 0.015,
-            }
-            const dist = locationService.calculateDistanceKm(defaultCoords, studioCoords)
             return {
               id: s.id,
               name: s.name,
               slug: s.slug,
               logo: s.logo,
-              address: loc?.address || `${loc?.city || 'Hồ Chí Minh'}, Việt Nam`,
-              distanceKm: dist,
+              address: loc?.address || loc?.city || '',
+              distanceKm: typeof s.distanceKm === 'number' ? s.distanceKm : null,
             }
           })
           setHosts(mapped)
-          // Default select the first studio if available
           if (mapped.length > 0 && mapped[0]) {
             setSelectedHosts(new Set([mapped[0].id]))
           }
         }
       } catch {
-        // Fallback gracefully if offline
+        // Leave empty if offline or no studios available
       } finally {
         if (mounted) setLoadingHosts(false)
       }
@@ -238,6 +221,15 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
     setLoading(true)
     setError(null)
     try {
+      const alreadyExists = await authService.checkEmailExists(trimmed)
+      if (alreadyExists) {
+        setError(
+          language === 'vi'
+            ? 'Email này đã được đăng ký. Vui lòng quay lại và đăng nhập.'
+            : 'This email is already registered. Please go back and log in.'
+        )
+        return
+      }
       await authService.sendVerificationCode(trimmed, language)
       setCountdown(60)
       setStep(2)
@@ -308,7 +300,7 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
       setError(t('errorPhoneRequired'))
       return
     }
-    if (!password || password.length < 6) {
+    if (!password || password.length < 8) {
       setError(t('errorPasswordRequired'))
       return
     }
@@ -728,7 +720,7 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
                       </Text>
                       {item.distanceKm != null && (
                         <Text style={styles.hostDistance}>
-                          {item.distanceKm.toFixed(2)} km away
+                          {l(`Cách ${item.distanceKm.toFixed(2)} km`, `${item.distanceKm.toFixed(2)} km away`)}
                         </Text>
                       )}
                     </View>
@@ -920,7 +912,7 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
             <TextInput
               value={countrySearch}
               onChangeText={setCountrySearch}
-              placeholder="Enter country name"
+              placeholder={l('Tìm kiếm quốc gia', 'Search country')}
               placeholderTextColor="#94a3b8"
               style={styles.modalSearchInput}
               autoFocus

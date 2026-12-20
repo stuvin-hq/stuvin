@@ -9,8 +9,9 @@ import './polyfills'
  * - Zero mock data, zero 'Powered by' footer
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  BackHandler,
   View,
   Text,
   Pressable,
@@ -18,10 +19,13 @@ import {
   useColorScheme,
 } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
+import * as Network from 'expo-network'
 import { SafeAreaView } from './components/SafeAreaView'
 import { OfflineNotice } from './components/OfflineNotice'
 import { TabIcon } from './components/TabIcons'
+import { mobileApiClient } from './services/api'
 import { authService } from './services/auth'
+import { BrandingProvider, useStudioBranding } from './services/branding'
 import { useSessionNavigation } from './navigation/session-navigation'
 import {
   type AppScreen,
@@ -48,6 +52,7 @@ import { AppointmentBookingModal } from './screens/AppointmentBookingModal'
 import { AppointmentPaymentScreen } from './screens/AppointmentPaymentScreen'
 import { CustomerBookingsScreen } from './screens/CustomerBookingsScreen'
 import { MembershipsScreen } from './screens/MembershipsScreen'
+import { PaymentHistoryScreen } from './screens/PaymentHistoryScreen'
 import { PaymentCheckoutModal } from './screens/PaymentCheckoutModal'
 import { CustomerInboxScreen } from './screens/CustomerInboxScreen'
 import { ConversationDetailScreen } from './screens/ConversationDetailScreen'
@@ -64,26 +69,98 @@ import { CustomerProfileScreen } from './screens/CustomerProfileScreen'
 function AppContent() {
   const isDarkMode = useColorScheme() === 'dark'
   const { t } = useLanguage()
+  const branding = useStudioBranding()
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(authService.isAuthenticated())
   const [restoring, setRestoring] = useState(true)
+  const [inboxUnreadCount, setInboxUnreadCount] = useState(0)
+  const [isOffline, setIsOffline] = useState(false)
 
   const [currentTarget, updateCurrentTarget] = useState<NavigationTarget>({
     screen: authService.isAuthenticated() ? 'CustomerHome' : 'StartApp',
   })
   const setCurrentTarget = useSessionNavigation(restoring, updateCurrentTarget)
+  const wasAuthenticatedRef = useRef<boolean>(authService.isAuthenticated())
+  const currentTargetRef = useRef<NavigationTarget>(currentTarget)
+  const navHistoryRef = useRef<NavigationTarget[]>([])
+  currentTargetRef.current = currentTarget
+  const currentScreenRef = useRef<AppScreen>(currentTarget.screen)
+  currentScreenRef.current = currentTarget.screen
 
-  // Sync auth state changes
+  const refreshInboxUnreadCount = useCallback(async () => {
+    if (!authService.isAuthenticated()) {
+      setInboxUnreadCount(0)
+      return
+    }
+    try {
+      const res = await mobileApiClient.portal.customerInboxUnreadCount()
+      if (authService.isAuthenticated() && typeof res?.unreadCount === 'number') {
+        setInboxUnreadCount(Math.max(0, res.unreadCount))
+      }
+    } catch {
+      // Keep last known value without surfacing noisy background errors
+    }
+  }, [])
+
+  // Monitor network connectivity for OfflineNotice
+  useEffect(() => {
+    let active = true
+    void Network.getNetworkStateAsync()
+      .then((state) => {
+        if (active) {
+          setIsOffline(state.isConnected === false || state.isInternetReachable === false)
+        }
+      })
+      .catch(() => {})
+    const sub = Network.addNetworkStateListener((state) => {
+      if (active) {
+        setIsOffline(state.isConnected === false || state.isInternetReachable === false)
+      }
+    })
+    return () => {
+      active = false
+      sub.remove()
+    }
+  }, [])
+
+  // Sync auth state changes (preserve cross-tenant reset on auth=true, never bounce Login/SignUp mid-submit)
   useEffect(() => {
     const unsubscribe = authService.subscribe((auth) => {
       setIsAuthenticated(auth)
+      const wasAuth = wasAuthenticatedRef.current
+      wasAuthenticatedRef.current = auth
       if (!auth) {
-        setCurrentTarget({ screen: 'StartApp' })
+        setInboxUnreadCount(0)
+        navHistoryRef.current = []
+        if (
+          wasAuth ||
+          (currentScreenRef.current !== 'Login' &&
+            currentScreenRef.current !== 'SignUp' &&
+            currentScreenRef.current !== 'ForgotPassword')
+        ) {
+          setCurrentTarget({ screen: 'StartApp' })
+        }
       } else {
-        setCurrentTarget({ screen: 'CustomerHome' })
+        void refreshInboxUnreadCount()
+        if (currentScreenRef.current !== 'SignUp') {
+          navHistoryRef.current = []
+          setCurrentTarget({ screen: 'CustomerHome' })
+        }
       }
     })
     return unsubscribe
-  }, [setCurrentTarget])
+  }, [setCurrentTarget, refreshInboxUnreadCount])
+
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      (currentTarget.screen === 'CustomerHome' ||
+        currentTarget.screen === 'CustomerInbox' ||
+        currentTarget.screen === 'CustomerFeed' ||
+        currentTarget.screen === 'CustomerAccount')
+    ) {
+      void refreshInboxUnreadCount()
+    }
+  }, [isAuthenticated, currentTarget.screen, refreshInboxUnreadCount])
 
   useEffect(() => {
     let mounted = true
@@ -98,9 +175,66 @@ function AppContent() {
     }
   }, [])
 
+  const isTopLevelTab = (screen: AppScreen) =>
+    screen === 'CustomerHome' ||
+    screen === 'CustomerFeed' ||
+    screen === 'CustomerInbox' ||
+    screen === 'CustomerAccount'
+
   function navigateTo(screen: AppScreen, params?: RouteParams) {
+    const current = currentTargetRef.current
+    if (isTopLevelTab(screen)) {
+      navHistoryRef.current = []
+    } else if (current.screen !== screen) {
+      navHistoryRef.current = [...navHistoryRef.current.slice(-15), current]
+    }
     setCurrentTarget({ screen, params })
   }
+
+  const navigateBack = useCallback((fallback: AppScreen = 'CustomerHome') => {
+    const previous = navHistoryRef.current.pop()
+    if (previous) {
+      setCurrentTarget(previous)
+    } else {
+      setCurrentTarget({ screen: fallback })
+    }
+  }, [setCurrentTarget])
+
+  // Support Android gesture / hardware back button on all stack & modal screens
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const screen = currentScreenRef.current
+      if (
+        screen === 'StartApp' ||
+        screen === 'CustomerHome' ||
+        screen === 'CustomerFeed' ||
+        screen === 'CustomerInbox' ||
+        screen === 'CustomerAccount'
+      ) {
+        return false
+      }
+      if (screen === 'Login' || screen === 'SignUp') {
+        setCurrentTarget({ screen: 'StartApp' })
+        return true
+      }
+      if (screen === 'ForgotPassword') {
+        setCurrentTarget({ screen: 'Login' })
+        return true
+      }
+      if (screen === 'ConversationDetail') {
+        void refreshInboxUnreadCount()
+        navigateBack('CustomerInbox')
+        return true
+      }
+      if (screen === 'CustomerPostDetail') {
+        navigateBack('CustomerFeed')
+        return true
+      }
+      navigateBack('CustomerHome')
+      return true
+    })
+    return () => sub.remove()
+  }, [navigateBack, refreshInboxUnreadCount, setCurrentTarget])
 
   // 4 Bottom Tabs (STUVIN Standard Architecture) with localized labels
   const bottomTabs: Array<{ id: AppScreen; label: string; iconName: 'home' | 'feed' | 'inbox' | 'account' }> = [
@@ -185,7 +319,7 @@ function AppContent() {
       ]}
     >
       <StatusBar style={isDarkMode ? 'light' : 'dark'} />
-      <OfflineNotice />
+      <OfflineNotice isOffline={isOffline} />
 
       {/* Screen Router */}
       <View style={styles.screenContainer}>
@@ -196,6 +330,9 @@ function AppContent() {
             }}
             onCancel={() => {
               setCurrentTarget({ screen: 'CustomerHome' })
+            }}
+            onExploreStudios={() => {
+              setCurrentTarget({ screen: 'DiscoverStudios' })
             }}
           />
         )}
@@ -244,7 +381,7 @@ function AppContent() {
         {currentTarget.screen === 'DiscoverStudios' && (
           <DiscoverStudiosScreen
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('CustomerHome')}
+            onBack={() => navigateBack('CustomerHome')}
           />
         )}
 
@@ -252,7 +389,7 @@ function AppContent() {
           <StudioDetailScreen
             organizationId={currentTarget.params?.organizationId}
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('DiscoverStudios')}
+            onBack={() => navigateBack('DiscoverStudios')}
           />
         )}
 
@@ -260,7 +397,7 @@ function AppContent() {
           <ClassesScheduleScreen
             initialCategory={currentTarget.params?.classFilter}
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('CustomerHome')}
+            onBack={() => navigateBack('CustomerHome')}
           />
         )}
 
@@ -269,20 +406,21 @@ function AppContent() {
             classScheduleId={currentTarget.params?.classScheduleId}
             classSessionId={currentTarget.params?.sessionId}
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onClose={() => navigateTo('ClassesSchedule')}
+            onClose={() => navigateBack('ClassesSchedule')}
           />
         )}
 
         {currentTarget.screen === 'AppointmentBookingModal' && (
           <AppointmentBookingModal
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onClose={() => navigateTo('ClassesSchedule')}
+            onClose={() => navigateBack('CustomerHome')}
           />
         )}
 
         {currentTarget.screen === 'CustomerBookings' && (
           <CustomerBookingsScreen
             onNavigate={(screen, params) => navigateTo(screen, params)}
+            onBack={() => navigateBack('CustomerHome')}
           />
         )}
 
@@ -293,14 +431,21 @@ function AppContent() {
             viewerUserId={currentTarget.params?.viewerUserId}
             viewerSessionId={currentTarget.params?.viewerSessionId}
             viewerGeneration={currentTarget.params?.viewerGeneration}
-            onClose={() => navigateTo('CustomerBookings')}
+            onClose={() => navigateBack('CustomerBookings')}
           />
         )}
 
         {currentTarget.screen === 'Memberships' && (
           <MembershipsScreen
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('CustomerHome')}
+            onBack={() => navigateBack('CustomerHome')}
+          />
+        )}
+
+        {currentTarget.screen === 'PaymentHistory' && (
+          <PaymentHistoryScreen
+            onNavigate={(screen, params) => navigateTo(screen, params)}
+            onBack={() => navigateBack('CustomerAccount')}
           />
         )}
 
@@ -311,7 +456,7 @@ function AppContent() {
             purpose={currentTarget.params?.purpose}
             serviceName={currentTarget.params?.serviceName}
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onClose={() => navigateTo('Memberships')}
+            onClose={() => navigateBack('Memberships')}
           />
         )}
 
@@ -319,47 +464,51 @@ function AppContent() {
           <ConversationDetailScreen
             conversationId={currentTarget.params?.conversationId}
             organizationId={currentTarget.params?.organizationId}
-            onBack={() => navigateTo('CustomerInbox')}
+            onBack={() => {
+              void refreshInboxUnreadCount()
+              navigateBack('CustomerInbox')
+            }}
+            onNavigateToStudio={(orgId) => navigateTo('StudioDetail', { organizationId: orgId })}
           />
         )}
 
         {currentTarget.screen === 'CustomerPostDetail' && (
           <CustomerPostDetailScreen
             postId={currentTarget.params?.postId || ''}
-            onBack={() => navigateTo('CustomerFeed')}
+            onBack={() => navigateBack('CustomerFeed')}
           />
         )}
 
         {currentTarget.screen === 'Referral' && (
           <ReferralScreen
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('CustomerHome')}
+            onBack={() => navigateBack('CustomerHome')}
           />
         )}
 
         {currentTarget.screen === 'ProductsCatalog' && (
           <ProductsCatalogScreen
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('CustomerHome')}
+            onBack={() => navigateBack('CustomerHome')}
           />
         )}
 
         {currentTarget.screen === 'GiftCards' && (
           <GiftCardsScreen
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('CustomerHome')}
+            onBack={() => navigateBack('CustomerHome')}
           />
         )}
 
         {currentTarget.screen === 'QrCheckInModal' && (
           <QrCheckInModal
-            onClose={() => navigateTo('CustomerHome')}
+            onClose={() => navigateBack('CustomerHome')}
           />
         )}
 
         {currentTarget.screen === 'CustomerQrScanner' && (
           <CustomerQrScannerScreen
-            onBack={() => navigateTo('CustomerHome')}
+            onBack={() => navigateBack('CustomerHome')}
             onSuccess={() => navigateTo('CustomerBookings')}
           />
         )}
@@ -367,7 +516,7 @@ function AppContent() {
         {currentTarget.screen === 'NotificationsCenter' && (
           <NotificationsCenterScreen
             onNavigate={(screen, params) => navigateTo(screen, params)}
-            onBack={() => navigateTo('CustomerAccount')}
+            onBack={() => navigateBack('CustomerAccount')}
           />
         )}
       </View>
@@ -385,7 +534,7 @@ function AppContent() {
         >
           {bottomTabs.map((tab) => {
             const isActive = currentTarget.screen === tab.id
-            const activeColor = isDarkMode ? '#818cf8' : '#4f46e5'
+            const activeColor = branding.primaryColor || (isDarkMode ? '#818cf8' : '#4f46e5')
             const inactiveColor = isDarkMode ? '#64748b' : '#94a3b8'
             return (
               <Pressable
@@ -397,7 +546,7 @@ function AppContent() {
                   name={tab.iconName}
                   focused={isActive}
                   color={isActive ? activeColor : inactiveColor}
-                  showBadge={tab.id === 'CustomerInbox'}
+                  showBadge={tab.id === 'CustomerInbox' && inboxUnreadCount > 0}
                 />
                 <Text
                   style={[
@@ -422,7 +571,9 @@ function AppContent() {
 export default function App() {
   return (
     <LanguageProvider>
-      <AppContent />
+      <BrandingProvider>
+        <AppContent />
+      </BrandingProvider>
     </LanguageProvider>
   )
 }

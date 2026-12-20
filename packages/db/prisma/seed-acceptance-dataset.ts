@@ -187,6 +187,19 @@ async function main() {
     },
   })
 
+  const subPeriodStart = new Date()
+  const subPeriodEnd = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)
+  await prisma.platformSubscription.upsert({
+    where: { organizationId: primaryOrgId },
+    update: { planTier: 'SCALE', status: 'ACTIVE', currentPeriodStart: subPeriodStart, currentPeriodEnd: subPeriodEnd },
+    create: { organizationId: primaryOrgId, planTier: 'SCALE', status: 'ACTIVE', currentPeriodStart: subPeriodStart, currentPeriodEnd: subPeriodEnd },
+  })
+  await prisma.platformSubscription.upsert({
+    where: { organizationId: secondaryOrgId },
+    update: { planTier: 'PRO', status: 'ACTIVE', currentPeriodStart: subPeriodStart, currentPeriodEnd: subPeriodEnd },
+    create: { organizationId: secondaryOrgId, planTier: 'PRO', status: 'ACTIVE', currentPeriodStart: subPeriodStart, currentPeriodEnd: subPeriodEnd },
+  })
+
   // Legacy browser audits use the deterministic E2E admin session on pilot-studio.
   // Grant access only when both fixture sets are present in the E2E database.
   if (process.env.E2E_TEST === 'true') {

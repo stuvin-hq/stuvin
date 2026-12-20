@@ -811,17 +811,20 @@ function CustomersContent() {
                   if (!trimmed) return
                   setIsBulkOperating(true)
                   try {
-                    const res = await fetch('/api/crm/tags', {
+                    const res = await fetch('/api/marketing/segments', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
                         name: trimmed,
-                        color: '#5b52d6',
+                        targetEntity: 'CUSTOMER',
                         description: statusFilter
                           ? `${isEn ? 'Status' : 'Trạng thái'}: ${statusFilter}`
                           : isEn
                           ? 'Saved CRM Segment'
                           : 'Phân đoạn CRM đã lưu',
+                        filterDefinition: {
+                          ...(statusFilter && statusFilter !== 'ALL' ? { membershipStatus: [statusFilter] } : {}),
+                        },
                       }),
                     })
                     if (!res.ok) throw new Error(isEn ? 'Failed to save segment' : 'Không thể lưu phân đoạn')

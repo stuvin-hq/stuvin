@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/ui/shared'
 import { RetentionChurnRiskDashboard } from '../retention-client'
 
 export const metadata: Metadata = {
-  title: 'Retention & Churn Risk (AI) | Marketing & Growth | STUVIN Studio',
+  title: 'Retention & Churn Risk (AI) | Marketing & Growth',
   description: 'AI-driven customer retention analytics, churn risk warnings, and proactive reactivation sequences.',
 }
 

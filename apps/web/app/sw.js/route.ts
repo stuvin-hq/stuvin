@@ -7,7 +7,7 @@ import { isFeatureEnabled } from '@/lib/feature-flags'
 const ACTIVE_SW_SCRIPT = `
 /**
  * STUVIN Service Worker — Bounded PWA V1
- * Version: stuvin-pwa-v1.0.0
+ * Version: stuvin-pwa-v1.1.0
  *
  * Cache Security Rules:
  * 1. Default-Deny: Only explicitly approved immutable static assets and /offline are cached.
@@ -17,7 +17,7 @@ const ACTIVE_SW_SCRIPT = `
  * 5. Non-GET requests bypass the service worker completely without respondWith or replay.
  */
 
-const CACHE_VERSION = 'stuvin-pwa-v1.0.0-assets';
+const CACHE_VERSION = 'stuvin-pwa-v1.1.0-assets';
 const OFFLINE_FALLBACK_URL = '/offline';
 
 const PRECACHE_ASSETS = [
@@ -89,6 +89,8 @@ self.addEventListener('fetch', (event) => {
   // - Authentication / login / register
   if (
     pathname === '/manifest.webmanifest' ||
+    pathname === '/app' ||
+    pathname.startsWith('/workspace-selector') ||
     pathname.startsWith('/api/') ||
     pathname.startsWith('/login') ||
     pathname.startsWith('/register') ||

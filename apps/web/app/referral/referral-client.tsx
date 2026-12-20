@@ -22,6 +22,8 @@ export function ReferralClient() {
   const isVi = locale === 'vi'
   const searchParams = useSearchParams()
   const refParam = searchParams.get('ref') || searchParams.get('studio') || ''
+  const referrerNameParam = searchParams.get('referrerName') || ''
+  const referrerEmailParam = searchParams.get('referrerEmail') || ''
 
   // Form State
   const [formData, setFormData] = useState({
@@ -31,19 +33,21 @@ export function ReferralClient() {
     referralPhone: '',
     referralStudioName: '',
     referralLocation: '',
-    referrerName: '',
-    referrerEmail: '',
+    referrerName: referrerNameParam || '',
+    referrerEmail: referrerEmailParam || '',
     referrerStudioName: refParam || '',
   })
 
   useEffect(() => {
-    if (refParam) {
+    if (refParam || referrerNameParam || referrerEmailParam) {
       setFormData((prev) => ({
         ...prev,
+        referrerName: prev.referrerName || referrerNameParam,
+        referrerEmail: prev.referrerEmail || referrerEmailParam,
         referrerStudioName: prev.referrerStudioName || refParam,
       }))
     }
-  }, [refParam])
+  }, [refParam, referrerNameParam, referrerEmailParam])
 
   const [loading, setLoading] = useState(false)
   const [submitted, setSubmitted] = useState(false)
@@ -70,7 +74,9 @@ export function ReferralClient() {
       const data = await res.json()
 
       if (!res.ok) {
-        throw new Error(data.error || 'Có lỗi xảy ra khi gửi thông tin.')
+        throw new Error(
+          data.error || (isVi ? 'Có lỗi xảy ra khi gửi thông tin.' : 'An error occurred while submitting your referral.')
+        )
       }
 
       if (data.referralCode) {
@@ -78,7 +84,12 @@ export function ReferralClient() {
       }
       setSubmitted(true)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Có lỗi xảy ra, vui lòng thử lại sau.'
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Có lỗi xảy ra, vui lòng thử lại sau.'
+            : 'Something went wrong, please try again later.'
       setErrorMessage(msg)
     } finally {
       setLoading(false)
@@ -110,7 +121,7 @@ export function ReferralClient() {
         ? 'Điền thông tin chi tiết về studio bạn muốn giới thiệu và thông tin studio của bạn vào biểu mẫu bên dưới.'
         : 'Fill in the form with details about the studio you want to refer and your own studio info.',
       image: '/images/2-laptop-phone.jpg',
-      alt: 'Chủ studio điền biểu mẫu giới thiệu trên máy tính',
+      alt: isVi ? 'Chủ studio điền biểu mẫu giới thiệu trên máy tính' : 'Studio owner filling out the referral form on laptop',
     },
     {
       step: '02',
@@ -119,7 +130,7 @@ export function ReferralClient() {
         ? 'Đội ngũ chuyên gia STUVIN sẽ chủ động liên hệ, tổ chức buổi trải nghiệm trực tiếp và tư vấn giải pháp phù hợp nhất.'
         : 'Our solutions team reaches out to arrange a tailored demo and walk them through the STUVIN platform.',
       image: '/images/10-expert-advice.jpg',
-      alt: 'Chuyên gia STUVIN liên hệ và demo giải pháp cho studio',
+      alt: isVi ? 'Chuyên gia STUVIN liên hệ và demo giải pháp cho studio' : 'STUVIN specialist connecting and running a live studio demo',
     },
     {
       step: '03',
@@ -128,7 +139,7 @@ export function ReferralClient() {
         ? 'Khi studio được giới thiệu đăng ký kích hoạt gói thành công, bạn được tặng ngay 2 tháng sử dụng miễn phí và họ cũng nhận được 3 tháng ưu đãi!'
         : 'Once they sign up, 2 months free subscription are credited to your account, and your referral receives 3 months free as well!',
       image: '/images/8-stretch-connect.jpg',
-      alt: 'Hai bên studio cùng nhận tháng sử dụng miễn phí và phát triển',
+      alt: isVi ? 'Hai bên studio cùng nhận tháng sử dụng miễn phí và phát triển' : 'Both studios earn free subscription months and grow together',
     },
   ]
 
@@ -936,13 +947,14 @@ export function ReferralClient() {
                             htmlFor="referrerStudioName"
                             style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155' }}
                           >
-                            {isVi ? 'Tên Studio của bạn *' : 'Your Business / Studio Name *'}
+                            {isVi
+                              ? 'Tên Studio của bạn (không bắt buộc nếu là học viên)'
+                              : 'Your Business / Studio Name (optional for members)'}
                           </label>
                           <input
                             id="referrerStudioName"
                             name="referrerStudioName"
                             type="text"
-                            required
                             value={formData.referrerStudioName}
                             onChange={handleInputChange}
                             placeholder={isVi ? 'VD: Flow Yoga Space' : 'e.g. Flow Reformer Club'}

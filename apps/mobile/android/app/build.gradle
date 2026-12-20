@@ -101,15 +101,23 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            def uploadStoreFile = System.getenv('STUVIN_UPLOAD_STORE_FILE') ?: findProperty('STUVIN_UPLOAD_STORE_FILE')
+            if (uploadStoreFile && file(uploadStoreFile).exists()) {
+                storeFile file(uploadStoreFile)
+                storePassword (System.getenv('STUVIN_UPLOAD_STORE_PASSWORD') ?: findProperty('STUVIN_UPLOAD_STORE_PASSWORD') ?: '')
+                keyAlias (System.getenv('STUVIN_UPLOAD_KEY_ALIAS') ?: findProperty('STUVIN_UPLOAD_KEY_ALIAS') ?: 'stuvin-upload')
+                keyPassword (System.getenv('STUVIN_UPLOAD_KEY_PASSWORD') ?: findProperty('STUVIN_UPLOAD_KEY_PASSWORD') ?: '')
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            def uploadStoreFile = System.getenv('STUVIN_UPLOAD_STORE_FILE') ?: findProperty('STUVIN_UPLOAD_STORE_FILE')
+            signingConfig (uploadStoreFile && file(uploadStoreFile).exists() ? signingConfigs.release : signingConfigs.debug)
             shrinkResources (findProperty('android.enableShrinkResourcesInReleaseBuilds')?.toBoolean() ?: false)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
@@ -173,4 +181,8 @@ dependencies {
     } else {
         implementation jscFlavor
     }
+}
+
+if (file("google-services.json").exists()) {
+    apply plugin: "com.google.gms.google-services"
 }

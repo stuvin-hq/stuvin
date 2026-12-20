@@ -30,6 +30,7 @@ import { calendarService } from '../services/calendar'
 import { colors } from '../theme/tokens'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface CustomerHomeScreenProps {
   onNavigate: (screen: AppScreen, params?: RouteParams) => void
@@ -65,11 +66,13 @@ interface HomeBooking {
   startAt: string
   endAt: string
   status: string
+  isUpcoming?: boolean
 }
 
 export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
   const theme = isDarkMode ? colors.dark : colors.light
+  const { l, dateLocale } = useLanguage()
   const user = authService.getCurrentUser()
   const activeTenant = tenantService.getActiveTenant()
 
@@ -113,12 +116,14 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
         const allBookings = Array.isArray(bookRes?.bookings) ? (bookRes.bookings as HomeBooking[]) : []
 
         const upcoming = allBookings
-          .filter(
-            (item) =>
-              item.startAt &&
+          .filter((item) => {
+            if (typeof item.isUpcoming === 'boolean') return item.isUpcoming
+            return (
+              Boolean(item.startAt) &&
               new Date(item.startAt).getTime() > Date.now() &&
               !String(item.status).startsWith('CANCELLED')
-          )
+            )
+          })
           .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())
 
         const first = upcoming[0]
@@ -127,8 +132,8 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             ? {
                 id: first.id,
                 className: first.title,
-                teacherName: first.teacherName || 'Chưa phân công',
-                roomName: first.roomName || first.locationName || 'Chưa xếp phòng',
+                teacherName: first.teacherName || l('Chưa phân công', 'Unassigned'),
+                roomName: first.roomName || first.locationName || l('Chưa xếp phòng', 'Room TBD'),
                 startsAt: first.startAt,
                 endsAt: first.endAt,
                 status: first.status,
@@ -138,12 +143,14 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
         )
 
         const past = allBookings
-          .filter(
-            (item) =>
-              (item.startAt && new Date(item.startAt).getTime() <= Date.now()) ||
+          .filter((item) => {
+            if (typeof item.isUpcoming === 'boolean') return !item.isUpcoming
+            return (
+              (Boolean(item.startAt) && new Date(item.startAt).getTime() <= Date.now()) ||
               item.status === 'COMPLETED' ||
               item.status === 'ATTENDED'
-          )
+            )
+          })
           .sort((a, b) => new Date(b.startAt).getTime() - new Date(a.startAt).getTime())
         setPastBookings(past)
       } catch {
@@ -152,7 +159,7 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
       }
     } catch (err) {
       console.warn('loadHomeData error:', err)
-      setLoadError('Không thể tải thông tin. Vui lòng kéo xuống để thử lại.')
+      setLoadError(l('Không thể tải thông tin. Vui lòng kéo xuống để thử lại.', 'Unable to load information. Pull down to refresh.'))
     } finally {
       setLoading(false)
       setRefreshing(false)
@@ -180,9 +187,12 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
   function handleAddToCalendar() {
     if (!upcomingBooking) return
     void calendarService.openAddToCalendar({
-      title: `${upcomingBooking.className} - STUVIN`,
-      description: `Lớp tập cùng ${upcomingBooking.teacherName} tại ${upcomingBooking.roomName}`,
-      location: `${upcomingBooking.roomName} - ${activeTenant?.name || 'Studio'}`,
+      title: `${upcomingBooking.className}${activeTenant?.name ? ` - ${activeTenant.name}` : ''}`,
+      description: l(
+        `Lớp tập cùng ${upcomingBooking.teacherName} tại ${upcomingBooking.roomName}`,
+        `Class with ${upcomingBooking.teacherName} at ${upcomingBooking.roomName}`,
+      ),
+      location: `${upcomingBooking.roomName}${activeTenant?.name ? ` - ${activeTenant.name}` : ''}`,
       startDate: upcomingBooking.startsAt,
       endDate: upcomingBooking.endsAt,
     })
@@ -198,16 +208,16 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
       <View style={styles.topHeader}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.greetingText, { color: theme.textSecondary }]}>
-            Xin chào, {user?.name || 'Học viên'}
+            {l('Xin chào', 'Hello')}, {user?.name || l('Học viên', 'Member')}
           </Text>
           <Pressable
-            onPress={() => onNavigate('TenantSwitch')}
+            onPress={() => onNavigate(hosts.length > 0 ? 'TenantSwitch' : 'DiscoverStudios')}
             style={styles.studioSelector}
             accessibilityRole="button"
-            accessibilityLabel="Đổi studio"
+            accessibilityLabel={l('Đổi studio', 'Switch studio')}
           >
             <Text style={[styles.studioName, { color: theme.textPrimary }]} numberOfLines={1}>
-              {activeTenant?.name || 'STUVIN Studio'}
+              {activeTenant?.name || l('Chọn studio', 'Select a studio')}
             </Text>
             <Text style={[styles.studioChevron, { color: theme.textSecondary }]}>▼</Text>
           </Pressable>
@@ -223,7 +233,7 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Thông báo"
+          accessibilityLabel={l('Thông báo', 'Notifications')}
         >
           <StuvinIcon name="Bell" size={20} color={theme.textPrimary} />
         </Pressable>
@@ -232,9 +242,13 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
       {/* STUVIN Hosts Horizontal Scroll Bar */}
       <View style={styles.hostsSection}>
         <View style={styles.hostsHeaderRow}>
-          <Text style={[styles.sectionHeading, { color: theme.textPrimary }]}>Hosts</Text>
+          <Text style={[styles.sectionHeading, { color: theme.textPrimary }]}>
+            {l('Studio của bạn', 'Your Studios')}
+          </Text>
           <Pressable onPress={() => onNavigate('DiscoverStudios')}>
-            <Text style={[styles.seeAllText, { color: theme.primary }]}>Khám phá thêm ›</Text>
+            <Text style={[styles.seeAllText, { color: theme.primary }]}>
+              {l('Khám phá thêm ›', 'Explore more ›')}
+            </Text>
           </Pressable>
         </View>
 
@@ -248,7 +262,7 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             onPress={() => onNavigate('DiscoverStudios')}
             style={styles.hostItem}
             accessibilityRole="button"
-            accessibilityLabel="Khám phá studio mới"
+            accessibilityLabel={l('Khám phá studio mới', 'Discover new studios')}
           >
             <View
               style={[
@@ -266,7 +280,7 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
               style={[styles.hostNameLabel, { color: theme.textSecondary }]}
               numberOfLines={1}
             >
-              Khám phá
+              {l('Khám phá', 'Explore')}
             </Text>
           </Pressable>
 
@@ -343,22 +357,25 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
           </View>
           <View style={{ flex: 1, paddingHorizontal: 10 }}>
             <Text style={[styles.notifText, { color: theme.textPrimary }]}>
-              Không bỏ lỡ tin nhắn, thông báo lớp học và xác nhận đặt chỗ từ STUVIN
+              {l(
+                'Không bỏ lỡ tin nhắn, cập nhật lớp học và xác nhận đặt chỗ từ các studio của bạn',
+                "Don't miss messages, class updates, and booking confirmations from your studios",
+              )}
             </Text>
           </View>
           <Pressable
             onPress={() => onNavigate('NotificationsCenter')}
             style={[styles.notifEnableBtn, { backgroundColor: isDarkMode ? theme.primary : '#1e1b4b' }]}
             accessibilityRole="button"
-            accessibilityLabel="Bật thông báo"
+            accessibilityLabel={l('Bật thông báo', 'Enable notifications')}
           >
-            <Text style={styles.notifEnableText}>Bật ngay</Text>
+            <Text style={styles.notifEnableText}>{l('Bật ngay', 'Enable')}</Text>
           </Pressable>
           <Pressable
             onPress={() => setShowNotificationBanner(false)}
             style={styles.notifCloseBtn}
             accessibilityRole="button"
-            accessibilityLabel="Đóng thông báo"
+            accessibilityLabel={l('Đóng thông báo', 'Dismiss notification banner')}
           >
             <StuvinIcon name="X" size={14} color={theme.textMuted} />
           </Pressable>
@@ -382,7 +399,11 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             <View style={{ flex: 1 }}>
               <View style={styles.brandRow}>
                 <View style={styles.stuvinDot} />
-                <Text style={styles.memBadge}>HỘI VIÊN CHÍNH THỨC • STUVIN</Text>
+                <Text style={styles.memBadge}>
+                  {activeTenant?.name
+                    ? `${l('HỘI VIÊN', 'MEMBER')} • ${activeTenant.name.toUpperCase()}`
+                    : l('THẺ HỘI VIÊN STUDIO', 'STUDIO MEMBERSHIP')}
+                </Text>
               </View>
               <Text style={styles.memTitle} numberOfLines={1}>{membershipName}</Text>
             </View>
@@ -392,17 +413,21 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
                 {totalCredits == null ? '∞' : activeCredits ?? 0}
               </Text>
               <Text style={styles.creditsLabel}>
-                {totalCredits == null ? 'buổi' : `/ ${totalCredits} buổi`}
+                {totalCredits == null
+                  ? l('buổi', 'credits')
+                  : `/ ${totalCredits} ${l('buổi', 'credits')}`}
               </Text>
             </View>
           </View>
 
           <Text style={styles.memValidity}>
             {membershipEndDate
-              ? `Hạn dùng: ${new Date(membershipEndDate).toLocaleDateString('vi-VN')}`
-              : 'Không giới hạn thời hạn'}
+              ? `${l('Hạn dùng', 'Expires')}: ${new Date(membershipEndDate).toLocaleDateString(dateLocale)}`
+              : l('Không giới hạn thời hạn', 'No expiration')}
             {' • '}
-            {membershipAutoRenew ? 'Tự động gia hạn' : 'Không tự động gia hạn'}
+            {membershipAutoRenew
+              ? l('Tự động gia hạn', 'Auto-renew on')
+              : l('Không tự động gia hạn', 'Auto-renew off')}
           </Text>
 
           {/* 1-Touch QR Check-in Pass Button */}
@@ -413,15 +438,17 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
               { opacity: pressed ? 0.9 : 1 },
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Mở thẻ check-in QR"
+            accessibilityLabel={l('Mở thẻ check-in QR', 'Open QR check-in pass')}
           >
             <StuvinIcon name="QrCode" size={18} color="#0f172a" />
-            <Text style={styles.qrPassText}>Mở Thẻ Check-in QR Tức Thì</Text>
+            <Text style={styles.qrPassText}>
+              {l('Mở Thẻ Check-in QR Tức Thì', 'Open Instant QR Check-in Pass')}
+            </Text>
           </Pressable>
         </View>
       ) : !loading && !loadError ? (
         <Pressable
-          onPress={() => onNavigate('Memberships')}
+          onPress={() => onNavigate(activeTenant ? 'Memberships' : 'DiscoverStudios')}
           style={[
             styles.membershipCard,
             styles.membershipEmptyCard,
@@ -431,18 +458,32 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Đăng ký gói hội viên STUVIN"
+          accessibilityLabel={
+            activeTenant
+              ? l('Xem gói hội viên của studio', 'Explore studio memberships')
+              : l('Khám phá studio trên STUVIN', 'Discover studios on STUVIN')
+          }
         >
           <View style={styles.memEmptyContent}>
             <View style={{ marginRight: 12 }}>
-              <StuvinIcon name="CreditCard" size={24} color={theme.primary} />
+              <StuvinIcon name={activeTenant ? 'CreditCard' : 'MapPin'} size={24} color={theme.primary} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.memEmptyTitle, { color: theme.textPrimary }]}>
-                Đăng ký gói hội viên STUVIN
+                {activeTenant
+                  ? l('Gói hội viên của studio', 'Explore Studio Memberships')
+                  : l('Khám phá studio trên STUVIN', 'Discover Studios on STUVIN')}
               </Text>
               <Text style={[styles.memEmptySub, { color: theme.textSecondary }]}>
-                Nhận ưu đãi buổi tập không giới hạn & quyền lợi VIP
+                {activeTenant
+                  ? l(
+                      'Xem các gói buổi tập và quyền lợi hội viên tại studio của bạn',
+                      'Browse class packages & member perks from your studio',
+                    )
+                  : l(
+                      'Tìm và kết nối với studio phù hợp để đặt lớp và mua gói tập',
+                      'Find and connect with studios to book classes & memberships',
+                    )}
               </Text>
             </View>
             <Text style={[styles.memEmptyArrow, { color: theme.primary }]}>→</Text>
@@ -457,11 +498,13 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
       {/* STUVIN Section: "Upcoming for you" */}
       <View style={styles.sectionHeaderRow}>
         <Text style={[styles.sectionHeading, { color: theme.textPrimary }]}>
-          Upcoming for you
+          {l('Sắp diễn ra', 'Upcoming for you')}
         </Text>
         {upcomingBooking && (
           <Pressable onPress={() => onNavigate('CustomerBookings')}>
-            <Text style={[styles.seeAllText, { color: theme.primary }]}>Xem tất cả ›</Text>
+            <Text style={[styles.seeAllText, { color: theme.primary }]}>
+              {l('Xem tất cả ›', 'See all ›')}
+            </Text>
           </Pressable>
         )}
       </View>
@@ -484,7 +527,7 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
               </Text>
             </View>
             <View style={styles.confirmedPill}>
-              <Text style={styles.confirmedText}>✓ Đã Giữ Chỗ</Text>
+              <Text style={styles.confirmedText}>{l('✓ Đã Giữ Chỗ', '✓ Confirmed')}</Text>
             </View>
           </View>
 
@@ -493,23 +536,23 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
           </Text>
 
           <Text style={[styles.upcomingMeta, { color: theme.textSecondary }]}>
-            Huấn luyện viên: {upcomingBooking.teacherName} • {upcomingBooking.roomName}
+            {l('Huấn luyện viên', 'Instructor')}: {upcomingBooking.teacherName} • {upcomingBooking.roomName}
           </Text>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 4 }}>
             <StuvinIcon name="Clock" size={14} color={theme.primary} />
             <Text style={[styles.upcomingTime, { color: theme.textPrimary, marginVertical: 0 }]}>
-              {new Date(upcomingBooking.startsAt).toLocaleTimeString('vi-VN', {
+              {new Date(upcomingBooking.startsAt).toLocaleTimeString(dateLocale, {
                 hour: '2-digit',
                 minute: '2-digit',
               })}{' '}
               -{' '}
-              {new Date(upcomingBooking.endsAt).toLocaleTimeString('vi-VN', {
+              {new Date(upcomingBooking.endsAt).toLocaleTimeString(dateLocale, {
                 hour: '2-digit',
                 minute: '2-digit',
               })}
               ,{' '}
-              {new Date(upcomingBooking.startsAt).toLocaleDateString('vi-VN', {
+              {new Date(upcomingBooking.startsAt).toLocaleDateString(dateLocale, {
                 weekday: 'short',
                 day: '2-digit',
                 month: '2-digit',
@@ -525,11 +568,11 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
                 { borderColor: theme.borderStrong, backgroundColor: theme.bgSurfaceMuted, flexDirection: 'row', alignItems: 'center', gap: 6 },
               ]}
               accessibilityRole="button"
-              accessibilityLabel="Thêm vào lịch điện thoại"
+              accessibilityLabel={l('Thêm vào lịch điện thoại', 'Add to calendar')}
             >
               <StuvinIcon name="CalendarBlank" size={14} color={theme.textSecondary} />
               <Text style={[styles.calBtnText, { color: theme.textSecondary }]}>
-                Thêm vào lịch
+                {l('Thêm vào lịch', 'Add to calendar')}
               </Text>
             </Pressable>
 
@@ -537,9 +580,9 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
               onPress={() => onNavigate('CustomerBookings')}
               style={[styles.detailBtn, { backgroundColor: theme.primary }]}
               accessibilityRole="button"
-              accessibilityLabel="Xem chi tiết lịch học"
+              accessibilityLabel={l('Xem chi tiết lịch học', 'View booking details')}
             >
-              <Text style={styles.detailBtnText}>Chi tiết ❯</Text>
+              <Text style={styles.detailBtnText}>{l('Chi tiết ❯', 'Details ❯')}</Text>
             </Pressable>
           </View>
         </View>
@@ -558,18 +601,21 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             <StuvinIcon name="CalendarBlank" size={28} color={theme.primary} />
           </View>
           <Text style={[styles.emptyBookingTitle, { color: theme.textPrimary }]}>
-            Chưa có buổi học nào sắp tới
+            {l('Chưa có buổi học nào sắp tới', 'No upcoming bookings yet')}
           </Text>
           <Text style={[styles.emptyBookingSub, { color: theme.textSecondary }]}>
-            Tìm kiếm lớp học, lịch hẹn hoặc sự kiện tiếp theo của bạn
+            {l(
+              'Tìm kiếm lớp học, lịch hẹn hoặc sự kiện tiếp theo của bạn',
+              'Discover your next class, appointment, or studio event',
+            )}
           </Text>
           <Pressable
             onPress={() => onNavigate('ClassesSchedule')}
             style={[styles.emptyBookNowBtn, { backgroundColor: isDarkMode ? theme.primary : '#0f172a' }]}
             accessibilityRole="button"
-            accessibilityLabel="Đặt lớp ngay"
+            accessibilityLabel={l('Đặt lớp ngay', 'Book now')}
           >
-            <Text style={styles.emptyBookNowText}>Đặt lớp ngay →</Text>
+            <Text style={styles.emptyBookNowText}>{l('Đặt lớp ngay →', 'Book now →')}</Text>
           </Pressable>
         </View>
       )}
@@ -587,7 +633,7 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
           ]}
         >
           <Text style={[styles.pastRibbonText, { color: isDarkMode ? '#e0e7ff' : '#4338ca' }]}>
-            Buổi tập đã hoàn thành
+            {l('Buổi tập đã hoàn thành', 'Past bookings')}
           </Text>
           <View style={[styles.pastCountChip, { backgroundColor: isDarkMode ? '#4f46e5' : '#4338ca' }]}>
             <Text style={styles.pastCountText}>{pastBookings.length}</Text>
@@ -612,15 +658,17 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
                     {item.title}
                   </Text>
                   <Text style={[styles.pastItemMeta, { color: theme.textSecondary }]}>
-                    {item.teacherName || 'Huấn luyện viên'} •{' '}
-                    {new Date(item.startAt).toLocaleDateString('vi-VN')}
+                    {item.teacherName || l('Huấn luyện viên', 'Instructor')} •{' '}
+                    {new Date(item.startAt).toLocaleDateString(dateLocale)}
                   </Text>
                 </View>
                 <Pressable
                   onPress={() => onNavigate('ClassesSchedule')}
                   style={[styles.rebookBtn, { borderColor: theme.borderStrong }]}
                 >
-                  <Text style={[styles.rebookText, { color: theme.primary }]}>Đặt lại</Text>
+                  <Text style={[styles.rebookText, { color: theme.primary }]}>
+                    {l('Đặt lại', 'Book again')}
+                  </Text>
                 </Pressable>
               </View>
             ))}
@@ -640,10 +688,13 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
               <StuvinIcon name="Barbell" size={28} color={theme.textSecondary} />
             </View>
             <Text style={[styles.emptyBookingTitle, { fontSize: 15, color: theme.textPrimary }]}>
-              Chưa có buổi tập nào đã hoàn thành
+              {l('Chưa có buổi tập nào đã hoàn thành', 'No completed sessions yet')}
             </Text>
             <Text style={[styles.emptyBookingSub, { color: theme.textSecondary }]}>
-              Lịch sử tham gia các lớp tại studio sẽ hiển thị ở đây
+              {l(
+                'Lịch sử tham gia các lớp tại studio sẽ hiển thị ở đây',
+                'Your completed studio sessions will appear here',
+              )}
             </Text>
           </View>
         )}
@@ -651,7 +702,7 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
 
       {/* Services & Utilities Grid */}
       <Text style={[styles.sectionHeading, { color: theme.textPrimary, marginTop: 12 }]}>
-        Dịch Vụ & Tiện Ích
+        {l('Dịch Vụ & Tiện Ích', 'Services & Utilities')}
       </Text>
 
       <View style={styles.actionsGrid}>
@@ -665,21 +716,21 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Lịch lớp học"
+          accessibilityLabel={l('Lịch lớp học', 'Class schedule')}
         >
           <View style={{ marginBottom: 8 }}>
             <StuvinIcon name="CalendarBlank" size={26} color={theme.primary} />
           </View>
           <Text style={[styles.actionTitle, { color: theme.textPrimary }]}>
-            Đặt Lớp Ngay
+            {l('Đặt Lớp Ngay', 'Book a Class')}
           </Text>
           <Text style={[styles.actionSub, { color: theme.textSecondary }]}>
-            Thời khóa biểu lớp
+            {l('Thời khóa biểu lớp', 'Browse class schedule')}
           </Text>
         </Pressable>
 
         <Pressable
-          onPress={() => onNavigate('ClassesSchedule', { classFilter: 'PRIVATE_CLASS' })}
+          onPress={() => onNavigate('AppointmentBookingModal')}
           style={[
             styles.actionCard,
             {
@@ -688,16 +739,16 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Lớp riêng tư"
+          accessibilityLabel={l('Lịch hẹn cá nhân', 'Private appointments')}
         >
           <View style={{ marginBottom: 8 }}>
-            <StuvinIcon name="Barbell" size={26} color={theme.primary} />
+            <StuvinIcon name="Clock" size={26} color={theme.primary} />
           </View>
           <Text style={[styles.actionTitle, { color: theme.textPrimary }]}>
-            Lớp Riêng Tư
+            {l('Lịch Hẹn Riêng', 'Appointments')}
           </Text>
           <Text style={[styles.actionSub, { color: theme.textSecondary }]}>
-            1 kèm 1 cùng HLV
+            {l('Đặt lịch dịch vụ cá nhân', 'Book private services')}
           </Text>
         </Pressable>
 
@@ -711,16 +762,16 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Gói tập và thẻ"
+          accessibilityLabel={l('Gói tập và thẻ', 'Memberships & passes')}
         >
           <View style={{ marginBottom: 8 }}>
             <StuvinIcon name="CreditCard" size={26} color={theme.primary} />
           </View>
           <Text style={[styles.actionTitle, { color: theme.textPrimary }]}>
-            Gói Tập & Thẻ
+            {l('Gói Tập & Thẻ', 'Memberships')}
           </Text>
           <Text style={[styles.actionSub, { color: theme.textSecondary }]}>
-            Mua thêm & gia hạn
+            {l('Mua thêm & gia hạn', 'Buy & renew plans')}
           </Text>
         </Pressable>
 
@@ -734,16 +785,16 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Mời bạn bè"
+          accessibilityLabel={l('Mời bạn bè', 'Refer friends')}
         >
           <View style={{ marginBottom: 8 }}>
             <StuvinIcon name="Gift" size={26} color={theme.primary} />
           </View>
           <Text style={[styles.actionTitle, { color: theme.textPrimary }]}>
-            Mời Bạn Bè
+            {l('Mời Bạn Bè', 'Refer Friends')}
           </Text>
           <Text style={[styles.actionSub, { color: theme.textSecondary }]}>
-            Nhận 1 buổi miễn phí
+            {l('Chia sẻ với bạn bè', 'Share with friends')}
           </Text>
         </Pressable>
 
@@ -757,16 +808,16 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Tìm studio gần bạn"
+          accessibilityLabel={l('Tìm studio gần bạn', 'Find studios near you')}
         >
           <View style={{ marginBottom: 8 }}>
             <StuvinIcon name="MapPin" size={26} color={theme.primary} />
           </View>
           <Text style={[styles.actionTitle, { color: theme.textPrimary }]}>
-            Tìm Studio
+            {l('Tìm Studio', 'Find Studios')}
           </Text>
           <Text style={[styles.actionSub, { color: theme.textSecondary }]}>
-            Gần bạn nhất
+            {l('Gần bạn nhất', 'Nearest locations')}
           </Text>
         </Pressable>
 
@@ -780,16 +831,16 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Cửa hàng phụ kiện"
+          accessibilityLabel={l('Cửa hàng studio', 'Studio shop')}
         >
           <View style={{ marginBottom: 8 }}>
             <StuvinIcon name="ShoppingBag" size={26} color={theme.primary} />
           </View>
           <Text style={[styles.actionTitle, { color: theme.textPrimary }]}>
-            Phụ Kiện Tập
+            {l('Cửa Hàng Studio', 'Studio Shop')}
           </Text>
           <Text style={[styles.actionSub, { color: theme.textSecondary }]}>
-            Vớ bám sàn, thảm
+            {l('Sản phẩm & phụ kiện', 'Products & accessories')}
           </Text>
         </Pressable>
       </View>
@@ -803,9 +854,9 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
             { backgroundColor: isDarkMode ? theme.primary : '#0f172a' },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Đặt lớp ngay bây giờ"
+          accessibilityLabel={l('Đặt lớp ngay bây giờ', 'Book a class now')}
         >
-          <Text style={styles.bottomBookBtnText}>Book now →</Text>
+          <Text style={styles.bottomBookBtnText}>{l('Đặt lớp ngay →', 'Book now →')}</Text>
         </Pressable>
       </View>
     </ScrollView>

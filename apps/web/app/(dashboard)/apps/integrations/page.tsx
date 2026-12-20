@@ -6,7 +6,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale()
   const isVi = locale !== 'en'
   return {
-    title: isVi ? 'Tích hợp | STUVIN Studio' : 'Integrations | STUVIN Studio',
+    title: isVi ? 'Tích hợp' : 'Integrations',
     description: isVi
       ? 'Kết nối cổng thanh toán (Stripe, SePay / VietQR), kênh liên lạc và dịch vụ bên thứ ba.'
       : 'Connect payment gateways (Stripe, SePay / VietQR), messaging channels, and third-party services.',

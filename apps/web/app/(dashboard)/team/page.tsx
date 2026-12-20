@@ -28,7 +28,7 @@ import {
 } from '@phosphor-icons/react'
 import { PageHeader, AvatarInitials } from '@/components/ui/shared'
 import { Button } from '@/components/ui/button'
-import { DEFAULT_STAFF_ROLES, ROLE_DISPLAY, type StaffRoleKey } from '@/lib/config/roles'
+import { DEFAULT_STAFF_ROLES, ROLE_DISPLAY, getRoleDisplay, type StaffRoleKey } from '@/lib/config/roles'
 import Link from 'next/link'
 // ── Invite Staff Modal ─────────────────────────────────────────────────────
 
@@ -39,7 +39,16 @@ function InviteStaffModal({ onClose }: { onClose: () => void }) {
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<StaffRoleKey>('FRONT_DESK')
   const [copiedLink, setCopiedLink] = useState('')
+  const [linkCopiedToast, setLinkCopiedToast] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
 
   const inviteMutation = useMutation({
     mutationFn: async () => {
@@ -72,8 +81,16 @@ function InviteStaffModal({ onClose }: { onClose: () => void }) {
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in">
-      <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl p-6 shadow-2xl space-y-5">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl p-6 shadow-2xl space-y-5"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[var(--brand-surface)] text-[var(--brand-primary)] flex items-center justify-center border border-[var(--border-strong)]">
@@ -120,11 +137,12 @@ function InviteStaffModal({ onClose }: { onClose: () => void }) {
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(copiedLink)
-                    alert(isVi ? 'Đã sao chép liên kết lời mời!' : 'Copied invitation link to clipboard!')
+                    setLinkCopiedToast(true)
+                    setTimeout(() => setLinkCopiedToast(false), 2500)
                   }}
                   className="px-3.5 py-2 rounded-xl bg-[var(--brand-primary)] !text-white text-xs font-bold hover:bg-[var(--brand-primary-hover)] transition-colors cursor-pointer shrink-0"
                 >
-                  {isVi ? 'Sao chép' : 'Copy'}
+                  {linkCopiedToast ? (isVi ? 'Đã sao chép!' : 'Copied!') : (isVi ? 'Sao chép' : 'Copy')}
                 </button>
               </div>
             </div>
@@ -182,7 +200,9 @@ function InviteStaffModal({ onClose }: { onClose: () => void }) {
                       }`}
                     >
                       <div className="text-xs">{display.label}</div>
-                      <div className="text-[10px] text-[var(--text-muted)] mt-0.5 font-normal truncate">{display.description}</div>
+                      <div className="text-[10px] text-[var(--text-muted)] mt-0.5 font-normal line-clamp-2">
+                        {isVi ? display.description : display.descriptionEn}
+                      </div>
                     </button>
                   )
                 })}
@@ -229,7 +249,7 @@ function StaffTab({ onOpenInvite }: { onOpenInvite: () => void }) {
       name: string
       email: string
       role: string
-      roleDisplay: { label: string; color: string; requiresMFA: boolean }
+      roleDisplay: string | { label: string; color: string; requiresMFA: boolean }
       joinedAt: string
     }>
     totalStaff: number
@@ -349,8 +369,10 @@ function StaffTab({ onOpenInvite }: { onOpenInvite: () => void }) {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold border bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/30">
-                    {m.roleDisplay?.label || m.role}
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold border bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/30 whitespace-nowrap">
+                    {typeof m.roleDisplay === 'string'
+                      ? m.roleDisplay
+                      : (m.roleDisplay?.label || getRoleDisplay(m.role).label)}
                   </span>
                   <Link
                     href="/team/staff-accounts"

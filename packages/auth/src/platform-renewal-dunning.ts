@@ -9,7 +9,8 @@ import {
   PlanTier,
 } from '@stuvin/db'
 import { CommercialLifecycleService } from './platform-commercial-lifecycle'
-import { CANONICAL_PLAN_CATALOG, getPlanDefinition } from './platform-commercial-catalog'
+import { CANONICAL_PLAN_CATALOG, getPlanDefinition, normalizePlanTier } from './platform-commercial-catalog'
+import { isCommunityEdition } from './edition'
 
 export const PLAN_PRICING: Record<PlanTier, { MONTHLY: number; YEARLY: number }> = {
   FREE: {
@@ -200,15 +201,14 @@ export class RenewalDunningService {
       },
     })
 
-    // 3. Record Dunning Attempt
+    // 3. Record Dunning Attempt as PENDING until external email transport confirms dispatch
     await platformPrisma.platformDunningAttempt.create({
       data: {
         caseId: dunningCase.id,
         stage: dunningCase.currentStage,
         channel: 'EMAIL',
         scheduledAt: new Date(),
-        executedAt: new Date(),
-        status: 'DELIVERED',
+        status: 'PENDING',
         errorMsg: failureReason,
       },
     })
@@ -373,5 +373,387 @@ export class RenewalDunningService {
       actorId,
       correlationId,
     })
+  }
+
+  /**
+   * Daily automated sweep enforcing STUVIN's canonical 3-stage overdue lifecycle
+   * and executing scheduled voluntary end-of-period downgrades / cycle changes.
+   *
+   * Stage thresholds (paid plans only):
+   * - Days 1..3 overdue  -> PAST_DUE (creates renewal invoice + dunning case; full features retained)
+   * - Days 4..7 overdue  -> GRACE_PERIOD (full paid features retained; countdown warning)
+   * - Days 8..21 overdue -> RESTRICTED (soft-downgrade entitlements to FREE; 100% data preserved)
+   * - Days 22+ overdue   -> SUSPENDED (paywall redirect to /billing; data export allowed; instant restore on payment)
+   */
+  static async runSubscriptionLifecycleSweep(now = new Date()) {
+    if (isCommunityEdition()) {
+      return {
+        skipped: true,
+        reason: 'COMMUNITY_EDITION',
+        scheduledChangesExecuted: 0,
+        executedScheduledChanges: [] as Array<{
+          organizationId: string
+          slug: string
+          fromTier: string
+          toTier: string
+          effectiveDate: string
+        }>,
+        upcomingExpirations: [] as Array<{
+          organizationId: string
+          slug: string
+          planTier: string
+          billingCycle: string
+          currentPeriodEnd: string
+          daysBeforeExpiry: 7 | 3 | 1
+          amount: number
+          currency: string
+          preferredProvider: string | null
+          autoRenewActive: boolean
+        }>,
+        transitionsCount: 0,
+        transitions: [] as Array<{
+          organizationId: string
+          slug: string
+          planTier: string
+          from: string
+          to: 'PAST_DUE' | 'GRACE_PERIOD' | 'RESTRICTED' | 'SUSPENDED'
+          daysOverdue: number
+          invoiceId: string
+          dunningCaseId: string
+          currentPeriodEnd: string
+          amount: number
+          currency: string
+        }>,
+        changedSlugs: [] as string[],
+        errors: [] as Array<{ organizationId: string; error: string }>,
+      }
+    }
+
+    const changedSlugs = new Set<string>()
+    const executedScheduledChanges: Array<{
+      organizationId: string
+      slug: string
+      fromTier: string
+      toTier: string
+      effectiveDate: string
+    }> = []
+    const transitions: Array<{
+      organizationId: string
+      slug: string
+      planTier: string
+      from: string
+      to: 'PAST_DUE' | 'GRACE_PERIOD' | 'RESTRICTED' | 'SUSPENDED'
+      daysOverdue: number
+      invoiceId: string
+      dunningCaseId: string
+      currentPeriodEnd: string
+      amount: number
+      currency: string
+    }> = []
+    const errors: Array<{ organizationId: string; error: string }> = []
+    let scheduledChangesExecuted = 0
+
+    // 1. Execute due scheduled voluntary downgrades & cycle changes (no pending upgrade invoice)
+    const dueScheduledSubs = await platformPrisma.platformSubscription.findMany({
+      where: {
+        pendingPlanTier: { not: null },
+        pendingPlanInvoiceId: null,
+        pendingPlanEffectiveAt: { lte: now },
+        organization: { deletedAt: null },
+      },
+      include: {
+        organization: { select: { id: true, slug: true, settings: true } },
+      },
+    })
+
+    for (const sub of dueScheduledSubs) {
+      try {
+        const targetTier = normalizePlanTier(sub.pendingPlanTier || 'FREE')
+        const orgSettings = (
+          typeof sub.organization.settings === 'object' && sub.organization.settings !== null
+            ? sub.organization.settings
+            : {}
+        ) as Record<string, unknown>
+        const billingSettings = (
+          typeof orgSettings.billing === 'object' && orgSettings.billing !== null ? orgSettings.billing : {}
+        ) as Record<string, unknown>
+        const scheduledChange = (
+          typeof billingSettings.scheduledChange === 'object' && billingSettings.scheduledChange !== null
+            ? billingSettings.scheduledChange
+            : null
+        ) as { targetCycle?: string } | null
+        const nextCycle =
+          targetTier === 'FREE'
+            ? 'MONTHLY'
+            : scheduledChange?.targetCycle === 'YEARLY'
+              ? 'YEARLY'
+              : scheduledChange?.targetCycle === 'MONTHLY'
+                ? 'MONTHLY'
+                : sub.billingCycle
+
+        const nextPeriodEnd = new Date(now)
+        if (nextCycle === 'YEARLY') {
+          nextPeriodEnd.setFullYear(nextPeriodEnd.getFullYear() + 1)
+        } else {
+          nextPeriodEnd.setMonth(nextPeriodEnd.getMonth() + 1)
+        }
+
+        const cleanedBillingSettings = { ...billingSettings }
+        delete cleanedBillingSettings.scheduledChange
+
+        await platformPrisma.$transaction(async (tx) => {
+          await tx.platformSubscription.update({
+            where: { id: sub.id },
+            data: {
+              planTier: targetTier,
+              billingCycle: nextCycle,
+              status: targetTier === 'FREE' ? 'ACTIVE' : 'PAST_DUE',
+              pendingPlanTier: null,
+              pendingPlanInvoiceId: null,
+              pendingPlanEffectiveAt: null,
+              cancelAtPeriodEnd: false,
+              ...(targetTier === 'FREE'
+                ? {
+                    currentPeriodStart: now,
+                    currentPeriodEnd: nextPeriodEnd,
+                  }
+                : {}),
+            },
+          })
+
+          await tx.organization.update({
+            where: { id: sub.organizationId },
+            data: {
+              planTier: targetTier,
+              settings: { ...orgSettings, billing: cleanedBillingSettings } as never,
+            },
+          })
+
+          if (targetTier === 'FREE') {
+            await tx.platformInvoice.updateMany({
+              where: {
+                organizationId: sub.organizationId,
+                status: { in: ['PENDING', 'PAST_DUE'] },
+              },
+              data: { status: 'VOID' },
+            })
+            await tx.platformDunningCase.updateMany({
+              where: { organizationId: sub.organizationId, status: 'ACTIVE' },
+              data: { status: 'CANCELLED', resolvedAt: now },
+            })
+          }
+
+          await tx.auditLogBusiness.create({
+            data: {
+              organizationId: sub.organizationId,
+              actorId: 'system:lifecycle-sweep',
+              action: 'PLATFORM_SCHEDULED_PLAN_CHANGE_APPLIED',
+              entity: 'PlatformSubscription',
+              entityId: sub.id,
+              before: { planTier: sub.planTier, billingCycle: sub.billingCycle, status: sub.status },
+              after: { planTier: targetTier, billingCycle: nextCycle, status: targetTier === 'FREE' ? 'ACTIVE' : 'PAST_DUE' },
+            },
+          })
+        })
+
+        if (targetTier !== 'FREE') {
+          await RenewalDunningService.generateRenewalInvoice({
+            organizationId: sub.organizationId,
+            periodStart: now,
+            periodEnd: nextPeriodEnd,
+          })
+        }
+
+        scheduledChangesExecuted++
+        executedScheduledChanges.push({
+          organizationId: sub.organizationId,
+          slug: sub.organization.slug,
+          fromTier: normalizePlanTier(sub.planTier),
+          toTier: targetTier,
+          effectiveDate: now.toISOString(),
+        })
+        changedSlugs.add(sub.organization.slug)
+      } catch (err) {
+        errors.push({
+          organizationId: sub.organizationId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+
+    // 2. Progress overdue paid subscriptions through PAST_DUE (1-3d) -> GRACE_PERIOD (4-7d) -> RESTRICTED (8-21d) -> SUSPENDED (22d+)
+    const overdueSubs = await platformPrisma.platformSubscription.findMany({
+      where: {
+        planTier: { not: 'FREE' },
+        status: { in: ['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD', 'RESTRICTED'] },
+        currentPeriodEnd: { lt: now },
+        organization: { deletedAt: null },
+      },
+      include: {
+        organization: { select: { id: true, slug: true } },
+      },
+    })
+
+    for (const sub of overdueSubs) {
+      try {
+        const diffMs = now.getTime() - sub.currentPeriodEnd.getTime()
+        const daysOverdue = diffMs > 0 ? Math.floor(diffMs / 86_400_000) + 1 : 0
+        if (daysOverdue <= 0) continue
+
+        let targetStatus: 'PAST_DUE' | 'GRACE_PERIOD' | 'RESTRICTED' | 'SUSPENDED'
+        if (daysOverdue >= 22) {
+          targetStatus = 'SUSPENDED'
+        } else if (daysOverdue >= 8) {
+          targetStatus = 'RESTRICTED'
+        } else if (daysOverdue >= 4) {
+          targetStatus = 'GRACE_PERIOD'
+        } else {
+          targetStatus = 'PAST_DUE'
+        }
+
+        const stageOrder: Record<string, number> = {
+          ACTIVE: 0,
+          PAST_DUE: 1,
+          GRACE_PERIOD: 2,
+          RESTRICTED: 3,
+          SUSPENDED: 4,
+        }
+
+        if ((stageOrder[targetStatus] ?? 0) <= (stageOrder[sub.status] ?? 0)) {
+          continue
+        }
+
+        // Ensure an idempotent renewal invoice exists before entering PAST_DUE/dunning
+        const renewal = await RenewalDunningService.generateRenewalInvoice({
+          organizationId: sub.organizationId,
+        })
+
+        // Ensure an active dunning case exists for audit & admin visibility
+        const dunningCase = await platformPrisma.platformDunningCase.upsert({
+          where: { invoiceId: renewal.invoice.id },
+          create: {
+            organizationId: sub.organizationId,
+            subscriptionId: sub.id,
+            invoiceId: renewal.invoice.id,
+            status: 'ACTIVE',
+            currentStage: stageOrder[targetStatus] ?? 1,
+            nextAttemptAt: new Date(now.getTime() + 3 * 86_400_000),
+            suspensionEligibleAt: new Date(sub.currentPeriodEnd.getTime() + 22 * 86_400_000),
+            notes: `Tự động chuyển sang ${targetStatus} sau ${daysOverdue} ngày quá hạn chu kỳ.`,
+          },
+          update: {
+            status: 'ACTIVE',
+            currentStage: stageOrder[targetStatus] ?? 1,
+            notes: `Tự động chuyển sang ${targetStatus} sau ${daysOverdue} ngày quá hạn chu kỳ.`,
+          },
+        })
+
+        await CommercialLifecycleService.transitionStudioLifecycle({
+          organizationId: sub.organizationId,
+          toStatus: targetStatus,
+          source: 'DUNNING',
+          reason:
+            targetStatus === 'SUSPENDED'
+              ? `Tạm khóa vận hành tự động sau ${daysOverdue} ngày quá hạn gia hạn (ngưỡng 22 ngày). Dữ liệu được bảo toàn 100% và mở lại ngay khi thanh toán.`
+              : targetStatus === 'RESTRICTED'
+                ? `Hạ quyền mềm về mức Free sau ${daysOverdue} ngày quá hạn gia hạn (ngưỡng 8 ngày). Dữ liệu cũ được giữ nguyên 100%.`
+                : targetStatus === 'GRACE_PERIOD'
+                  ? `Đang trong giai đoạn ân hạn (${daysOverdue}/7 ngày quá hạn). Tính năng gói vẫn hoạt động bình thường.`
+                  : `Quá hạn thanh toán gia hạn chu kỳ (${daysOverdue} ngày).`,
+        })
+
+        transitions.push({
+          organizationId: sub.organizationId,
+          slug: sub.organization.slug,
+          planTier: normalizePlanTier(sub.planTier),
+          from: sub.status,
+          to: targetStatus,
+          daysOverdue,
+          invoiceId: renewal.invoice.id,
+          dunningCaseId: dunningCase.id,
+          currentPeriodEnd: sub.currentPeriodEnd.toISOString(),
+          amount: Number(renewal.invoice.amount),
+          currency: renewal.invoice.currency,
+        })
+        changedSlugs.add(sub.organization.slug)
+      } catch (err) {
+        errors.push({
+          organizationId: sub.organizationId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+
+    // 3. Identify upcoming paid subscriptions at pre-expiry reminder milestones (T-7, T-3, T-1 days)
+    const windowEnd = new Date(now.getTime() + 8 * 86_400_000)
+    const expiringSoonSubs = await platformPrisma.platformSubscription.findMany({
+      where: {
+        planTier: { not: 'FREE' },
+        status: 'ACTIVE',
+        cancelAtPeriodEnd: false,
+        currentPeriodEnd: { gt: now, lte: windowEnd },
+        organization: { deletedAt: null },
+      },
+      include: {
+        organization: { select: { id: true, slug: true, currency: true } },
+      },
+    })
+
+    const upcomingExpirations: Array<{
+      organizationId: string
+      slug: string
+      planTier: string
+      billingCycle: string
+      currentPeriodEnd: string
+      daysBeforeExpiry: 7 | 3 | 1
+      amount: number
+      currency: string
+      preferredProvider: string | null
+      autoRenewActive: boolean
+    }> = []
+
+    for (const sub of expiringSoonSubs) {
+      const daysUntil = Math.ceil((sub.currentPeriodEnd.getTime() - now.getTime()) / 86_400_000)
+      if (daysUntil !== 7 && daysUntil !== 3 && daysUntil !== 1) continue
+
+      const normalizedTier = normalizePlanTier(sub.planTier)
+      const def = getPlanDefinition(normalizedTier, sub.planCatalogVersion || 'v1.0')
+      const isUsd =
+        sub.preferredProvider === 'PAYPAL' ||
+        sub.preferredProvider === 'POLAR' ||
+        sub.organization.currency?.toUpperCase() === 'USD'
+      const isYearly = sub.billingCycle === 'YEARLY'
+      const amount = isUsd
+        ? isYearly
+          ? def.annualPriceUSD
+          : def.monthlyPriceUSD
+        : isYearly
+          ? def.annualPrice
+          : def.monthlyPrice
+
+      upcomingExpirations.push({
+        organizationId: sub.organizationId,
+        slug: sub.organization.slug,
+        planTier: normalizedTier,
+        billingCycle: sub.billingCycle,
+        currentPeriodEnd: sub.currentPeriodEnd.toISOString(),
+        daysBeforeExpiry: daysUntil,
+        amount,
+        currency: isUsd ? 'USD' : 'VND',
+        preferredProvider: sub.preferredProvider ?? null,
+        autoRenewActive: Boolean(sub.stripeSubscriptionId),
+      })
+    }
+
+    return {
+      skipped: false,
+      scheduledChangesExecuted,
+      executedScheduledChanges,
+      upcomingExpirations,
+      transitionsCount: transitions.length,
+      transitions,
+      changedSlugs: Array.from(changedSlugs),
+      errors,
+    }
   }
 }

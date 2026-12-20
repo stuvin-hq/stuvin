@@ -43,7 +43,7 @@ describe('Anonymous Blog rendering and legacy HTML security on PostgreSQL', () =
   for (const key of ['draft', 'archived', 'future', 'deleted']) it(`does not expose ${key} through the public page or its metadata`, async () => {
     await expect(BlogPostPage(props(key))).rejects.toMatchObject({ digest: 'NEXT_HTTP_ERROR_FALLBACK;404' })
     const metadata = await generateMetadata(props(key))
-    expect(metadata.title).toBe('Article Not Found | STUVIN Blog')
+    expect(metadata.title).toEqual({ absolute: 'Article Not Found | STUVIN Blog' })
     expect(metadata.robots).toEqual({ index: false, follow: false })
     expect(JSON.stringify(metadata)).not.toContain('private marker')
   })
@@ -58,7 +58,7 @@ describe('Anonymous Blog rendering and legacy HTML security on PostgreSQL', () =
     expect(JSON.parse(script!).headline).toBe(title)
   })
   it('preserves scheduled publication once its actual scheduled time has passed', async () => {
-    expect((await generateMetadata(props('due'))).title).toBe('STUVIN private marker due | STUVIN Blog')
+    expect((await generateMetadata(props('due'))).title).toEqual({ absolute: 'STUVIN private marker due | STUVIN Blog' })
     expect(elements(await BlogPostPage(props('due'))).some(el => el.type === ArticleContentRenderer)).toBe(true)
   })
   it('allows a correctly signed draft preview, sanitizes it, and rejects an expired link', async () => {

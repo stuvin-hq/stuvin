@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/ui/shared'
 import { LeadBoardClient } from './lead-board-client'
 
 export const metadata: Metadata = {
-  title: 'Leads & Pipeline | STUVIN',
+  title: 'Leads & Pipeline',
   description: 'Manage sales pipelines, nurture prospective students, and convert leads into members.',
 }
 

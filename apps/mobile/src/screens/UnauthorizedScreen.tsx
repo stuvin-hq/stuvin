@@ -6,6 +6,7 @@ import {
   useColorScheme,
 } from 'react-native'
 import { StuvinIcon } from '../components/StuvinIcon'
+import { useLanguage } from '../i18n'
 
 export interface UnauthorizedScreenProps {
   onGoHome?: (() => void) | undefined
@@ -13,6 +14,7 @@ export interface UnauthorizedScreenProps {
 
 export function UnauthorizedScreen({ onGoHome }: UnauthorizedScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l } = useLanguage()
 
   return (
     <View
@@ -30,7 +32,7 @@ export function UnauthorizedScreen({ onGoHome }: UnauthorizedScreenProps) {
           { color: isDarkMode ? '#f8fafc' : '#0f172a' },
         ]}
       >
-        Không có quyền truy cập
+        {l('Không có quyền truy cập', 'Access Denied')}
       </Text>
       <Text
         style={[
@@ -38,7 +40,10 @@ export function UnauthorizedScreen({ onGoHome }: UnauthorizedScreenProps) {
           { color: isDarkMode ? '#94a3b8' : '#64748b' },
         ]}
       >
-        Bạn không có thẩm quyền hoặc tính năng này hiện không được kích hoạt cho tài khoản của bạn.
+        {l(
+          'Bạn không có thẩm quyền hoặc tính năng này hiện không được kích hoạt cho tài khoản của bạn.',
+          'You do not have permission or this feature is not enabled for your account.',
+        )}
       </Text>
 
       {onGoHome && (
@@ -49,7 +54,7 @@ export function UnauthorizedScreen({ onGoHome }: UnauthorizedScreenProps) {
             { opacity: pressed ? 0.8 : 1 },
           ]}
         >
-          <Text style={styles.buttonText}>Quay về trang chủ</Text>
+          <Text style={styles.buttonText}>{l('Quay về trang chủ', 'Back to Home')}</Text>
         </Pressable>
       )}
     </View>

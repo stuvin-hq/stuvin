@@ -7,11 +7,26 @@ import { PublicPreFooterCTA } from '@/components/marketing/pre-footer-cta'
 import { listBlogPosts } from '@stuvin/blog'
 import { prisma } from '@stuvin/db'
 import { CaretRight, Tag as TagIcon } from '@phosphor-icons/react/dist/ssr'
-import { cookies } from 'next/headers'
-import { TAG_NAME_MAP, localizeTagName } from '@/lib/blog-localization'
+import { cookies, headers } from 'next/headers'
+import { detectLocaleFromHeaders } from '@/lib/locale-detect'
+import {
+  EXCLUDED_BLOG_CATEGORY_SLUGS,
+  TAG_NAME_MAP,
+  localizeTagName,
+} from '@/lib/blog-localization'
 import { BlogTagClient } from './blog-tag-client'
 
 export const dynamic = 'force-dynamic'
+
+async function resolveTagLocale(): Promise<'vi' | 'en'> {
+  const cookieStore = await cookies()
+  const rawLocale = cookieStore.get('stuvin_locale')?.value
+  if (rawLocale === 'en' || rawLocale === 'vi') {
+    return rawLocale
+  }
+  const reqHeaders = await headers()
+  return detectLocaleFromHeaders(reqHeaders)
+}
 
 interface TagPageProps {
   params: Promise<{ slug: string }>
@@ -20,8 +35,7 @@ interface TagPageProps {
 
 export async function generateMetadata(props: TagPageProps): Promise<Metadata> {
   const { slug } = await props.params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
+  const locale = await resolveTagLocale()
   const isVi = locale === 'vi'
 
   const tag = await prisma.blogTag.findUnique({
@@ -30,14 +44,14 @@ export async function generateMetadata(props: TagPageProps): Promise<Metadata> {
 
   if (!tag) {
     return {
-      title: isVi ? 'Thẻ không tồn tại | STUVIN Blog' : 'Tag Not Found | STUVIN Blog',
+      title: { absolute: isVi ? 'Thẻ không tồn tại | STUVIN Blog' : 'Tag Not Found | STUVIN Blog' },
     }
   }
 
   const tagName = localizeTagName(tag.slug, tag.name, isVi)
 
   return {
-    title: `#${tagName} | STUVIN Blog`,
+    title: { absolute: `#${tagName} | STUVIN Blog` },
     description: isVi
       ? `Các bài viết được gắn thẻ #${tagName} trên STUVIN Blog.`
       : `Articles tagged with #${tagName} on STUVIN Blog.`,
@@ -46,8 +60,7 @@ export async function generateMetadata(props: TagPageProps): Promise<Metadata> {
 
 export default async function BlogTagPage(props: TagPageProps) {
   const { slug } = await props.params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
+  const locale = await resolveTagLocale()
   const isVi = locale === 'vi'
 
   const dbTag = await prisma.blogTag.findUnique({
@@ -63,6 +76,7 @@ export default async function BlogTagPage(props: TagPageProps) {
 
   const { posts, pagination } = await listBlogPosts({
     tagSlug: slug,
+    excludeCategorySlugs: [...EXCLUDED_BLOG_CATEGORY_SLUGS],
     page: 1,
     limit: 9,
     status: 'PUBLISHED',

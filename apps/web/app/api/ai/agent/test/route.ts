@@ -28,9 +28,10 @@ const TestRequest = z.object({
 
 export async function POST(req: NextRequest): Promise<Response> {
   try {
-    const webCtx = await requireTenant()
     const session = await auth.api.getSession({ headers: await headers() })
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+    const webCtx = await requireTenant()
 
     const hasRead = await checkPermission(session.user.id, webCtx.organizationId, 'org.settings.read')
     if (!hasRead) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -83,6 +84,12 @@ export async function POST(req: NextRequest): Promise<Response> {
     })
   } catch (error: unknown) {
     if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid AI test request', issues: error.issues }, { status: 400 })
+    if (error instanceof Error && error.message.includes('Tenant context required')) {
+      return NextResponse.json(
+        { error: 'Studio subdomain context required', code: 'TENANT_REQUIRED' },
+        { status: 400 },
+      )
+    }
     console.error('[POST /api/ai/agent/test Error]:', error)
     return NextResponse.json({ error: (error as Error).message || 'Simulation test failed' }, { status: 500 })
   }

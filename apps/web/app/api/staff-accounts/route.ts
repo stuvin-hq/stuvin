@@ -14,7 +14,7 @@ import {
   auth,
   requirePermission,
 } from '@stuvin/auth'
-import { prisma, withTenantContext } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
 import { getRoleDisplay } from '@/lib/config/roles'
 import { z } from 'zod'
@@ -61,24 +61,13 @@ export async function GET(_req: NextRequest): Promise<Response> {
     // Require team management permission
     await requirePermission(session.user.id, organizationId, 'team.read')
 
-    // Load organization settings for custom role resolution and staff settings
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { settings: true },
-    })
-    const settings = asRecord(org?.settings)
-    const customRolesList = getCustomRoles(settings)
-    const customRoleMap = new Map<string, StaffCustomRole>()
-    for (const cr of customRolesList) {
-      if (cr.id) customRoleMap.set(cr.id, cr)
-      if (cr.key) customRoleMap.set(cr.key, cr)
-    }
-
-    const staffSettings = asRecord(settings.staffSettings)
-
-    // Load all active staff memberships
-    const { memberships, pendingInvitations } = await withTenantContext(organizationId, async (tx) => {
-      const [tenantMemberships, tenantInvitations] = await Promise.all([
+    // Load organization settings and all active staff memberships within tenant RLS context
+    const { org, memberships, pendingInvitations } = await withTenantContext(organizationId, async (tx) => {
+      const [tenantOrg, tenantMemberships, tenantInvitations] = await Promise.all([
+        tx.organization.findUnique({
+          where: { id: organizationId },
+          select: { settings: true },
+        }),
         tx.membership.findMany({
           where: {
             organizationId,
@@ -146,8 +135,18 @@ export async function GET(_req: NextRequest): Promise<Response> {
           orderBy: { createdAt: 'desc' },
         }),
       ])
-      return { memberships: tenantMemberships, pendingInvitations: tenantInvitations }
+      return { org: tenantOrg, memberships: tenantMemberships, pendingInvitations: tenantInvitations }
     })
+
+    const settings = asRecord(org?.settings)
+    const customRolesList = getCustomRoles(settings)
+    const customRoleMap = new Map<string, StaffCustomRole>()
+    for (const cr of customRolesList) {
+      if (cr.id) customRoleMap.set(cr.id, cr)
+      if (cr.key) customRoleMap.set(cr.key, cr)
+    }
+
+    const staffSettings = asRecord(settings.staffSettings)
 
     const staff = memberships.map((m) => {
       const cr = m.customRoleId ? customRoleMap.get(m.customRoleId) : null
@@ -204,7 +203,7 @@ export async function GET(_req: NextRequest): Promise<Response> {
       totalStaff: staff.length,
     })
   } catch (err) {
-    if (err instanceof Error && err.message.includes('Permission denied')) {
+    if (err instanceof Error && (err.name === 'ForbiddenError' || err.message.includes('Permission denied'))) {
       return Response.json({ error: 'Forbidden', code: 'FORBIDDEN' }, { status: 403 })
     }
     console.error('[API /api/staff-accounts GET] Error:', err)

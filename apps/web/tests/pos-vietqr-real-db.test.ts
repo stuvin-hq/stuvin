@@ -42,8 +42,8 @@ describe.skipIf(!isolatedDatabase)('POS VietQR from real invoice and bank accoun
   beforeAll(async () => {
     currentOrganizationId = organizationId
     await admin.organization.createMany({ data: [
-      { id: organizationId, slug: organizationId, name: 'QR Studio', settings: { finance: { bankCode: 'VCB', bankAccount: 'FAKE_ACCOUNT' } } },
-      { id: otherOrganizationId, slug: otherOrganizationId, name: 'Other QR Studio' },
+      { id: organizationId, slug: organizationId, name: 'QR Studio', planTier: 'STARTER', settings: { finance: { bankCode: 'VCB', bankAccount: 'FAKE_ACCOUNT' } } },
+      { id: otherOrganizationId, slug: otherOrganizationId, name: 'Other QR Studio', planTier: 'STARTER' },
     ] })
     const order = await admin.posOrder.create({ data: {
       organizationId, orderNumber: `POS-QR-${suffix}`, status: 'OPEN',

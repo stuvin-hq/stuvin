@@ -19,6 +19,8 @@ import {
   CurrencyDollar,
   Clock,
   SlidersHorizontal,
+  PencilSimple,
+  Trash,
 } from '@phosphor-icons/react'
 import { formatMoney } from '@/lib/money'
 
@@ -63,14 +65,22 @@ function PayRatesContent() {
   }, [toastMessage])
 
   // Query Teacher Pay Rates
-  const { data: payRatesData, isLoading: isLoadingPayRates } = useQuery<{
+  const {
+    data: payRatesData,
+    isLoading: isLoadingPayRates,
+    isError: isPayRatesError,
+    error: payRatesError,
+  } = useQuery<{
     data: TeacherPayRateConfig[]
     teachers: Array<{ id: string; fullName: string }>
   }>({
     queryKey: ['payroll-pay-rates'],
     queryFn: async () => {
       const res = await fetch('/api/payroll/pay-rates')
-      if (!res.ok) throw new Error(isEn ? 'Failed to fetch pay rates' : 'Không thể tải cấu hình thù lao')
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || (isEn ? 'Failed to fetch pay rates' : 'Không thể tải cấu hình thù lao'))
+      }
       return res.json()
     },
   })
@@ -78,7 +88,7 @@ function PayRatesContent() {
   const teacherRatesList = payRatesData?.data || []
   const activeTeachers = payRatesData?.teachers || []
 
-  // Create Teacher Rate
+  // Create / Update Teacher Rate
   const createTeacherRateMutation = useMutation({
     mutationFn: async (payload: {
       teacherId: string
@@ -100,11 +110,37 @@ function PayRatesContent() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['payroll-pay-rates'] })
+      queryClient.invalidateQueries({ queryKey: ['teachers'] })
       setShowAddTeacherRateModal(false)
       setRateNote('')
       setToastMessage({
         type: 'success',
         message: isEn ? 'Teacher pay rate saved!' : 'Đã lưu cấu hình thù lao giáo viên!',
+      })
+    },
+    onError: (err: Error) => {
+      setToastMessage({ type: 'error', message: err.message })
+    },
+  })
+
+  // Remove Teacher Rate
+  const deleteTeacherRateMutation = useMutation({
+    mutationFn: async (teacherId: string) => {
+      const res = await fetch(`/api/payroll/pay-rates?teacherId=${encodeURIComponent(teacherId)}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || (isEn ? 'Failed to remove rate' : 'Không thể gỡ cấu hình thù lao'))
+      }
+      return res.json()
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['payroll-pay-rates'] })
+      queryClient.invalidateQueries({ queryKey: ['teachers'] })
+      setToastMessage({
+        type: 'success',
+        message: isEn ? 'Pay rate configuration removed.' : 'Đã gỡ cấu hình thù lao giáo viên.',
       })
     },
     onError: (err: Error) => {
@@ -236,18 +272,29 @@ function PayRatesContent() {
                 <th className="p-3.5">{isEn ? 'Headcount Bonus' : 'Phụ cấp sĩ số / Học viên'}</th>
                 <th className="p-3.5">{isEn ? 'Monthly Min Guarantee' : 'Lương cứng tối thiểu'}</th>
                 <th className="p-3.5">{isEn ? 'Notes' : 'Ghi chú'}</th>
+                <th className="p-3.5 text-right">{isEn ? 'Actions' : 'Thao tác'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-default)]">
               {isLoadingPayRates ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
+                  <td colSpan={7} className="p-8 text-center text-[var(--text-muted)]">
                     {isEn ? 'Loading teacher pay rates...' : 'Đang tải cấu hình thù lao...'}
+                  </td>
+                </tr>
+              ) : isPayRatesError ? (
+                <tr>
+                  <td colSpan={7} className="p-8 text-center text-rose-500 font-medium">
+                    {payRatesError instanceof Error
+                      ? payRatesError.message
+                      : isEn
+                        ? 'Failed to load teacher pay rates.'
+                        : 'Không thể tải cấu hình thù lao giáo viên.'}
                   </td>
                 </tr>
               ) : teacherRatesList.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
+                  <td colSpan={7} className="p-8 text-center text-[var(--text-muted)]">
                     {isEn ? 'No teacher pay rate configurations found.' : 'Chưa có cấu hình thù lao nào.'}
                   </td>
                 </tr>
@@ -255,13 +302,51 @@ function PayRatesContent() {
                 teacherRatesList.map((tr) => (
                   <tr key={tr.id} className="hover:bg-[var(--bg-surface-muted)]/50">
                     <td className="p-3.5 font-bold text-[var(--text-primary)] font-manrope">{tr.teacherName}</td>
-                    <td className="p-3.5 text-[var(--brand-primary)] font-semibold">{tr.rateType}</td>
+                    <td className="p-3.5 text-[var(--brand-primary)] font-semibold">
+                      {tr.rateType === 'PER_SESSION'
+                        ? (isEn ? 'Per Session' : 'Theo buổi dạy')
+                        : tr.rateType === 'PERCENTAGE'
+                          ? (isEn ? 'Percentage' : 'Theo tỷ lệ %')
+                          : tr.rateType === 'TIERED'
+                            ? (isEn ? 'Tiered' : 'Theo bậc sĩ số')
+                            : tr.rateType}
+                    </td>
                     <td className="p-3.5 font-extrabold font-manrope">{formatMoney(tr.baseRatePerSession, 'VND')}</td>
                     <td className="p-3.5 font-semibold text-emerald-600">
                       +{formatMoney(tr.headcountBonusPerStudent, 'VND')}
                     </td>
                     <td className="p-3.5 font-mono">{formatMoney(tr.minGuaranteeMonthly, 'VND')}</td>
                     <td className="p-3.5 text-[var(--text-muted)]">{tr.note || '—'}</td>
+                    <td className="p-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRateTeacherId(tr.teacherId || '')
+                            setRateBasePerSession(String(tr.baseRatePerSession ?? 0))
+                            setRateHeadcountBonus(String(tr.headcountBonusPerStudent ?? 0))
+                            setRateMinGuarantee(String(tr.minGuaranteeMonthly ?? 0))
+                            setRateNote(tr.note || '')
+                            setShowAddTeacherRateModal(true)
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] text-[11px] font-semibold cursor-pointer"
+                        >
+                          <PencilSimple size={12} />
+                          <span>{isEn ? 'Edit' : 'Sửa'}</span>
+                        </button>
+                        {tr.teacherId && (
+                          <button
+                            type="button"
+                            disabled={deleteTeacherRateMutation.isPending}
+                            onClick={() => deleteTeacherRateMutation.mutate(tr.teacherId!)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash size={12} />
+                            <span>{isEn ? 'Delete' : 'Xóa'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
@@ -372,11 +457,17 @@ function PayRatesContent() {
                 type="button"
                 disabled={!rateTeacherId || createTeacherRateMutation.isPending}
                 onClick={() => {
+                  const parsedBase =
+                    rateBasePerSession.trim() === '' ? 0 : Math.max(0, Number(rateBasePerSession))
+                  const parsedHeadcount =
+                    rateHeadcountBonus.trim() === '' ? 0 : Math.max(0, Number(rateHeadcountBonus))
+                  const parsedMin =
+                    rateMinGuarantee.trim() === '' ? 0 : Math.max(0, Number(rateMinGuarantee))
                   createTeacherRateMutation.mutate({
                     teacherId: rateTeacherId,
-                    baseRatePerSession: Number(rateBasePerSession) || 200000,
-                    headcountBonusPerStudent: Number(rateHeadcountBonus) || 0,
-                    minGuaranteeMonthly: Number(rateMinGuarantee) || 0,
+                    baseRatePerSession: Number.isFinite(parsedBase) ? parsedBase : 0,
+                    headcountBonusPerStudent: Number.isFinite(parsedHeadcount) ? parsedHeadcount : 0,
+                    minGuaranteeMonthly: Number.isFinite(parsedMin) ? parsedMin : 0,
                     note: rateNote,
                   })
                 }}

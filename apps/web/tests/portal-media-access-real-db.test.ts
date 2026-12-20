@@ -15,7 +15,10 @@ const isolatedDatabase = (() => {
 
 let currentOrganizationId = ''
 let currentUserId = ''
-vi.mock('@/lib/tenant', () => ({ requireTenant: vi.fn(async () => ({ organizationId: currentOrganizationId })) }))
+vi.mock('@/lib/tenant', () => ({
+  requireTenant: vi.fn(async () => ({ organizationId: currentOrganizationId })),
+  getTenantContext: vi.fn(async () => (currentOrganizationId ? { organizationId: currentOrganizationId } : null)),
+}))
 vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }))
 vi.mock('@stuvin/auth', async (importOriginal) => {
   const original = await importOriginal<typeof import('@stuvin/auth')>()

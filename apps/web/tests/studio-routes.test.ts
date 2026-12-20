@@ -53,8 +53,9 @@ describe('STUVIN Studio Route & UI Smoke Tests (STUVIN-UX-002)', () => {
     it('/apps page exists and is not calling notFound()', () => {
       const appsPagePath = path.join(appDir, 'apps/page.tsx')
       const content = fs.readFileSync(appsPagePath, 'utf-8')
+      const clientContent = fs.readFileSync(path.join(appDir, 'apps/apps-client.tsx'), 'utf-8')
       expect(content).not.toContain('notFound()')
-      expect(content).toContain('Apps & Integrations')
+      expect(content + '\n' + clientContent).toContain('App Store & Integrations')
     })
 
     it('/team page exists and provides tabs (Instructors, Staff, Tasks)', () => {

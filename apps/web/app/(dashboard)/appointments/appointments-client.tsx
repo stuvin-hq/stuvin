@@ -131,6 +131,15 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
   // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [selectedAppointmentForDetail, setSelectedAppointmentForDetail] = useState<AppointmentItem | null>(null)
+
+  useEffect(() => {
+    if (!selectedAppointmentForDetail) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedAppointmentForDetail(null)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [selectedAppointmentForDetail])
   const [approvingAppointment, setApprovingAppointment] = useState<AppointmentItem | null>(null)
   const [decliningAppointment, setDecliningAppointment] = useState<AppointmentItem | null>(null)
   const [declineReason, setDeclineReason] = useState('')
@@ -218,7 +227,9 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
 
   // ── KPI Summary ──
   const kpis = useMemo(() => {
-    const todayStr = new Date().toISOString().split('T')[0]
+    const todayStr = new Date().toISOString().split('T')[0] ?? ''
+    const isTerminalStatus = (s: AppointmentItem['status']) =>
+      s === 'COMPLETED' || s === 'CANCELLED' || s === 'DECLINED' || s === 'NO_SHOW' || s === 'EXPIRED'
     return {
       total: appointments.length,
       requested: appointments.filter((a) => a.status === 'REQUESTED').length,
@@ -226,6 +237,8 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
       confirmed: appointments.filter((a) => a.status === 'CONFIRMED').length,
       completedToday: appointments.filter((a) => a.status === 'COMPLETED' && a.date === todayStr).length,
       allCompleted: appointments.filter((a) => a.status === 'COMPLETED').length,
+      upcoming: appointments.filter((a) => a.date >= todayStr && !isTerminalStatus(a.status)).length,
+      past: appointments.filter((a) => a.date < todayStr || isTerminalStatus(a.status)).length,
     }
   }, [appointments])
 
@@ -252,7 +265,7 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
         delete next[variables.id]
         return next
       })
-      alert(`Không thể cập nhật trạng thái: ${err.message}`)
+      console.error(isEn ? `Status update failed: ${err.message}` : `Không thể cập nhật trạng thái: ${err.message}`)
     },
   })
 
@@ -294,10 +307,16 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
       // Reservations Scope
       if (activeTab === 'reservations') {
         const todayStr = new Date().toISOString().split('T')[0] ?? ''
-        if (reservationsScope === 'UPCOMING' && (a.date < todayStr || a.status === 'COMPLETED' || a.status === 'CANCELLED')) {
+        const isTerminal =
+          a.status === 'COMPLETED' ||
+          a.status === 'CANCELLED' ||
+          a.status === 'DECLINED' ||
+          a.status === 'NO_SHOW' ||
+          a.status === 'EXPIRED'
+        if (reservationsScope === 'UPCOMING' && (a.date < todayStr || isTerminal)) {
           return false
         }
-        if (reservationsScope === 'PAST' && a.date >= todayStr && a.status !== 'COMPLETED') {
+        if (reservationsScope === 'PAST' && a.date >= todayStr && !isTerminal) {
           return false
         }
       }
@@ -1055,7 +1074,6 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                     value={appointmentVenueValue(venueFilter)}
                     onChange={(e) => setVenueSelection({scopeKey:bookingScopeKey,id:readAppointmentVenueValue(e.target.value)})}
                     style={{
-                      minHeight: 44,
                       minWidth: 0,
                       maxWidth: '100%',
                       padding: '6px 12px',
@@ -1098,7 +1116,11 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                   </button>
                   <span style={{ fontSize: '13px', fontWeight: 700, padding: '0 8px', minWidth: '150px', textAlign: 'center', color: 'var(--text-primary)' }}>
                     {scheduleView === 'WEEK'
-                      ? `${weekDays[0]?.dayNum ?? ''} - ${weekDays[6]?.dayNum ?? ''} Tháng ${(weekDays[0]?.dateObj ? weekDays[0].dateObj.getMonth() + 1 : 1)}, ${weekDays[0]?.dateObj ? weekDays[0].dateObj.getFullYear() : ''}`
+                      ? isEn
+                        ? `${weekDays[0]?.dateObj ? weekDays[0].dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''} – ${weekDays[6]?.dateObj ? weekDays[6].dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}`
+                        : `${weekDays[0]?.dayNum ?? ''} - ${weekDays[6]?.dayNum ?? ''} Tháng ${weekDays[0]?.dateObj ? weekDays[0].dateObj.getMonth() + 1 : 1}, ${weekDays[0]?.dateObj ? weekDays[0].dateObj.getFullYear() : ''}`
+                      : isEn
+                      ? currentDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                       : `${currentDate.getDate()} Tháng ${currentDate.getMonth() + 1}, ${currentDate.getFullYear()}`}
                   </span>
                   <button
@@ -1583,8 +1605,8 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {[
               { key: 'ALL', label: isEn ? `All (${appointments.length})` : `Tất cả (${appointments.length})` },
-              { key: 'UPCOMING', label: isEn ? `Upcoming (${kpis.confirmed + kpis.held})` : `Sắp tới (${kpis.confirmed + kpis.held})` },
-              { key: 'PAST', label: isEn ? `Past (${kpis.allCompleted})` : `Đã hoàn thành (${kpis.allCompleted})` },
+              { key: 'UPCOMING', label: isEn ? `Upcoming (${kpis.upcoming})` : `Sắp tới (${kpis.upcoming})` },
+              { key: 'PAST', label: isEn ? `Past (${kpis.past})` : `Đã qua (${kpis.past})` },
             ].map((pill) => (
               <button
                 key={pill.key}
@@ -1738,15 +1760,15 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
               <thead>
                 <tr style={{ backgroundColor: 'var(--color-bg)', borderBottom: '1px solid var(--color-border)' }}>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Appointment' : 'Dịch vụ hẹn'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Scheduled at' : 'Thời gian'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Board' : 'Bảng'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Venue' : 'Địa điểm / Phòng'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Staff' : 'HLV phụ trách'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)', textAlign: 'right' }}>{isEn ? 'Price' : 'Giá'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Attendees' : 'Học viên'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)', textAlign: 'center' }}>{isEn ? 'Status' : 'Trạng thái'}</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--color-text-secondary)', textAlign: 'right' }}>{isEn ? 'Actions' : 'Thao tác'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Appointment' : 'Dịch vụ hẹn'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Scheduled at' : 'Thời gian'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Board' : 'Bảng'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Venue' : 'Địa điểm / Phòng'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Staff' : 'HLV phụ trách'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)', textAlign: 'right' }}>{isEn ? 'Price' : 'Giá'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>{isEn ? 'Attendees' : 'Học viên'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)', textAlign: 'center' }}>{isEn ? 'Status' : 'Trạng thái'}</th>
+                  <th style={{ padding: '10px 10px', fontWeight: 600, color: 'var(--color-text-secondary)', textAlign: 'right' }}>{isEn ? 'Actions' : 'Thao tác'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1865,14 +1887,14 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                         </td>
 
                         {/* Status */}
-                        <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                        <td style={{ padding: '10px 10px', textAlign: 'center' }}>
                           <StatusBadge
                             status={
                               apt.status === 'CONFIRMED' || apt.status === 'COMPLETED'
                                 ? 'active'
-                                : apt.status === 'HELD'
+                                : apt.status === 'HELD' || apt.status === 'NO_SHOW'
                                 ? 'paused'
-                                : apt.status === 'DECLINED' || apt.status === 'CANCELLED'
+                                : apt.status === 'DECLINED' || apt.status === 'CANCELLED' || apt.status === 'EXPIRED'
                                 ? 'failed'
                                 : 'draft'
                             }
@@ -1887,13 +1909,17 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                                 ? (isEn ? 'Completed' : 'Hoàn thành')
                                 : apt.status === 'DECLINED'
                                 ? (isEn ? 'Declined' : 'Đã từ chối')
+                                : apt.status === 'NO_SHOW'
+                                ? (isEn ? 'No-Show' : 'Vắng mặt')
+                                : apt.status === 'EXPIRED'
+                                ? (isEn ? 'Expired' : 'Hết hạn')
                                 : (isEn ? 'Cancelled' : 'Đã hủy')
                             }
                           />
                         </td>
 
                         {/* Actions */}
-                        <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                        <td style={{ padding: '10px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           <div style={{ display: 'inline-flex', gap: '4px' }}>
                             <Button
                               variant="secondary"
@@ -2094,8 +2120,19 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setSelectedAppointmentForDetail(null)
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
             style={{
               width: '480px',
+              maxWidth: 'calc(100vw - 32px)',
               backgroundColor: 'var(--color-surface)',
               borderRadius: '16px',
               border: '1px solid var(--color-border)',
@@ -2170,11 +2207,29 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                     status={
                       selectedAppointmentForDetail.status === 'CONFIRMED' || selectedAppointmentForDetail.status === 'COMPLETED'
                         ? 'active'
-                        : selectedAppointmentForDetail.status === 'HELD'
+                        : selectedAppointmentForDetail.status === 'HELD' || selectedAppointmentForDetail.status === 'NO_SHOW'
                         ? 'paused'
+                        : selectedAppointmentForDetail.status === 'DECLINED' || selectedAppointmentForDetail.status === 'CANCELLED' || selectedAppointmentForDetail.status === 'EXPIRED'
+                        ? 'failed'
                         : 'draft'
                     }
-                    label={selectedAppointmentForDetail.status}
+                    label={
+                      selectedAppointmentForDetail.status === 'CONFIRMED'
+                        ? (isEn ? 'Confirmed' : 'Đã xác nhận')
+                        : selectedAppointmentForDetail.status === 'HELD'
+                        ? (isEn ? 'Temp Lock' : 'Đang giữ chỗ')
+                        : selectedAppointmentForDetail.status === 'REQUESTED'
+                        ? (isEn ? 'Requested' : 'Đã yêu cầu')
+                        : selectedAppointmentForDetail.status === 'COMPLETED'
+                        ? (isEn ? 'Completed' : 'Hoàn thành')
+                        : selectedAppointmentForDetail.status === 'DECLINED'
+                        ? (isEn ? 'Declined' : 'Đã từ chối')
+                        : selectedAppointmentForDetail.status === 'NO_SHOW'
+                        ? (isEn ? 'No-Show' : 'Vắng mặt')
+                        : selectedAppointmentForDetail.status === 'EXPIRED'
+                        ? (isEn ? 'Expired' : 'Hết hạn')
+                        : (isEn ? 'Cancelled' : 'Đã hủy')
+                    }
                   />
                 </div>
               </div>
@@ -2198,7 +2253,9 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                   {isEn ? 'Check-in & Complete' : 'Điểm danh hoàn thành'}
                 </Button>
               )}
-              {selectedAppointmentForDetail.status !== 'CANCELLED' && selectedAppointmentForDetail.status !== 'COMPLETED' && (
+              {(selectedAppointmentForDetail.status === 'REQUESTED' ||
+                selectedAppointmentForDetail.status === 'HELD' ||
+                selectedAppointmentForDetail.status === 'CONFIRMED') && (
                 <Button
                   variant="danger-outlined"
                   onClick={() => {
@@ -2556,8 +2613,19 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setSelectedAppointmentForDetail(null)
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
             style={{
               width: '480px',
+              maxWidth: 'calc(100vw - 32px)',
               backgroundColor: 'var(--color-surface)',
               borderRadius: '16px',
               border: '1px solid var(--color-border)',

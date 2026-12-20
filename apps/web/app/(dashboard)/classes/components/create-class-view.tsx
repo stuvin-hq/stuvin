@@ -25,14 +25,15 @@ import {
 import { DateTimePickerPopover } from './date-time-picker-popover'
 import { StaffCombobox, PayRateCombobox } from './staff-combobox'
 
+type ClassTypeCategory = 'CLASS' | 'WORKSHOP' | 'PRIVATE_CLASS' | 'COURSE' | 'SEMESTER'
+type RecurrenceType = 'ONE_OFF' | 'RECURRING'
+
 interface CreateClassViewProps {
   onBack: () => void
   onSuccess: () => void
   isEn?: boolean
+  initialCategory?: ClassTypeCategory | undefined
 }
-
-type ClassTypeCategory = 'CLASS' | 'WORKSHOP' | 'PRIVATE_CLASS' | 'COURSE' | 'SEMESTER'
-type RecurrenceType = 'ONE_OFF' | 'RECURRING'
 
 interface LocationItem {
   id: string
@@ -41,18 +42,23 @@ interface LocationItem {
   rooms?: Array<{ id: string; name: string }>
 }
 
-export function CreateClassView({ onBack, onSuccess, isEn = true }: CreateClassViewProps) {
+export function CreateClassView({
+  onBack,
+  onSuccess,
+  isEn = true,
+  initialCategory,
+}: CreateClassViewProps) {
   const router = useRouter()
   const queryClient = useQueryClient()
   const fileInputBannerRef = useRef<HTMLInputElement>(null)
   const fileInputHostRef = useRef<HTMLInputElement>(null)
 
   // ── STEP STATE: 0 (Type/Kind Selection), 1 (Basic info), 2 (Payment settings), 3 (Additional settings) ──
-  const [currentStep, setCurrentStep] = useState<number>(0)
+  const [currentStep, setCurrentStep] = useState<number>(initialCategory ? 1 : 0)
 
   // ── STEP 0 STATE: TYPE & KIND ──
   const [scheduleType, setScheduleType] = useState<RecurrenceType>('ONE_OFF')
-  const [classCategory, setClassCategory] = useState<ClassTypeCategory>('CLASS')
+  const [classCategory, setClassCategory] = useState<ClassTypeCategory>(initialCategory ?? 'CLASS')
 
   // ── STEP 1: BASIC INFORMATION ──
   const [name, setName] = useState('')
@@ -64,7 +70,9 @@ export function CreateClassView({ onBack, onSuccess, isEn = true }: CreateClassV
     return d
   })
   const [durationMinutes, setDurationMinutes] = useState<number>(60)
-  const [maxParticipants, setMaxParticipants] = useState<string>('12')
+  const [maxParticipants, setMaxParticipants] = useState<string>(
+    initialCategory === 'PRIVATE_CLASS' ? '1' : '12',
+  )
   const [enableWaitlist, setEnableWaitlist] = useState<boolean>(false)
 
   // Recurring settings (if scheduleType === 'RECURRING')

@@ -130,24 +130,79 @@ export class SpotfillerService {
           return { triggered: false, classSessionId, className, occupancyPercent, availableSlots, reason: 'DISCOUNT_NOT_ELIGIBLE' }
         }
 
-        const waitlist = await tx.enrollment.findMany({
-          where: { organizationId, classScheduleId: session.classScheduleId, status: 'WAITLISTED', deletedAt: null },
-          select: { customerProfileId: true },
-          orderBy: { enrolledAt: 'asc' },
-          take: 50,
-        })
-        const waitlistedIds = Array.from(new Set(waitlist.map((item) => item.customerProfileId)))
+        const [waitlist, alreadyBooked] = await Promise.all([
+          tx.enrollment.findMany({
+            where: { organizationId, classScheduleId: session.classScheduleId, status: 'WAITLISTED', deletedAt: null },
+            select: { customerProfileId: true },
+            orderBy: { enrolledAt: 'asc' },
+            take: 50,
+          }),
+          tx.enrollment.findMany({
+            where: {
+              organizationId,
+              classScheduleId: session.classScheduleId,
+              classSessionId: classSessionId,
+              status: { in: ['ACTIVE', 'BOOKED', 'ATTENDED'] },
+              deletedAt: null,
+            },
+            select: { customerProfileId: true },
+          }),
+        ])
+        const alreadyBookedSet = new Set(alreadyBooked.map((e) => e.customerProfileId))
+        let candidateIds = Array.from(new Set(waitlist.map((item) => item.customerProfileId))).filter(
+          (id) => !alreadyBookedSet.has(id),
+        )
+
+        // Under-occupied classes rarely have a waitlist; expand to eligible active studio members
+        // who previously attended or hold active credits and are not already enrolled in this session.
+        if (candidateIds.length < availableSlots) {
+          const pastAttendees = await tx.enrollment.findMany({
+            where: {
+              organizationId,
+              status: { in: ['ATTENDED', 'ACTIVE', 'BOOKED'] },
+              deletedAt: null,
+              customerProfileId: { notIn: [...alreadyBookedSet, ...candidateIds] },
+              ...(schedule.offeringId ? { classSchedule: { offeringId: schedule.offeringId } } : {}),
+            },
+            select: { customerProfileId: true },
+            orderBy: { enrolledAt: 'desc' },
+            take: 50,
+          })
+          for (const row of pastAttendees) {
+            if (!candidateIds.includes(row.customerProfileId)) {
+              candidateIds.push(row.customerProfileId)
+            }
+          }
+        }
+        if (candidateIds.length < availableSlots) {
+          const activeMembers = await tx.customerProfile.findMany({
+            where: {
+              organizationId,
+              status: 'ACTIVE',
+              deletedAt: null,
+              userId: { not: null },
+              id: { notIn: [...alreadyBookedSet, ...candidateIds] },
+            },
+            select: { id: true },
+            orderBy: { updatedAt: 'desc' },
+            take: 50,
+          })
+          for (const m of activeMembers) {
+            candidateIds.push(m.id)
+          }
+        }
+
         const reachableProfiles = await tx.customerProfile.findMany({ where: {
           organizationId,
-          id: { in: waitlistedIds },
+          id: { in: candidateIds },
           userId: { not: null },
           status: 'ACTIVE',
           deletedAt: null,
         }, select: { id: true } })
         const reachableIds = new Set(reachableProfiles.map((profile) => profile.id))
         const eligibleIds = discount.eligibleCustomerIds.length
-          ? waitlistedIds.filter((id) => reachableIds.has(id) && discount.eligibleCustomerIds.includes(id))
-          : waitlistedIds.filter((id) => reachableIds.has(id))
+          ? candidateIds.filter((id) => reachableIds.has(id) && discount.eligibleCustomerIds.includes(id))
+          : candidateIds.filter((id) => reachableIds.has(id))
         const cooldownHours = config.cooldownHours ?? 24
         if (!Number.isFinite(cooldownHours) || cooldownHours < 0) {
           return { triggered: false, classSessionId, className, occupancyPercent, availableSlots, reason: 'INVALID_COOLDOWN' }

@@ -606,8 +606,20 @@ export function TasksClient({ hideHeader = false }: TasksClientProps = {}) {
 
       {/* ── Create Task Modal — STUVIN Layout ── */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={() => setShowCreateModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setShowCreateModal(false)
+            }}
+            className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
+          >
             {/* Modal Header */}
             <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-[var(--border-subtle)]">
               <h3 className="text-base font-bold text-[var(--text-primary)] font-manrope">
@@ -726,28 +738,13 @@ export function TasksClient({ hideHeader = false }: TasksClientProps = {}) {
                   {isEn ? 'Task is for class (optional)' : 'Gắn với lớp học (tùy chọn)'}
                 </label>
                 <div className="relative">
-                  <input
-                    type="text"
-                    value={
-                      newClassId
-                        ? classes.find((c) => c.id === newClassId)?.name || ''
-                        : ''
-                    }
-                    readOnly
-                    placeholder={isEn ? 'Select a class...' : 'Chọn lớp học...'}
-                    className="w-full px-3 pr-10 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-default)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none cursor-pointer"
-                    onClick={(e) => {
-                      const select = e.currentTarget.nextElementSibling as HTMLSelectElement | null
-                      if (select) select.focus()
-                    }}
-                  />
                   <select
                     value={newClassId}
                     onChange={(e) => setNewClassId(e.target.value)}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                    aria-label="Select class"
+                    aria-label={isEn ? 'Select class' : 'Chọn lớp học'}
+                    className="w-full appearance-none px-3 pr-10 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-default)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)] focus:ring-2 focus:ring-[var(--brand-surface)] transition-all cursor-pointer"
                   >
-                    <option value="">{isEn ? '-- No class --' : '-- Không gắn lớp --'}</option>
+                    <option value="">{isEn ? 'Select a class...' : 'Chọn lớp học...'}</option>
                     {classes.map((cls) => (
                       <option key={cls.id} value={cls.id}>
                         {cls.name}

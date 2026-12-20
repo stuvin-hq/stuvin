@@ -35,14 +35,14 @@ export async function GET(req: NextRequest): Promise<Response> {
         where: {
           organizationId: webCtx.organizationId,
           deletedAt: null,
+          OR: [{ staffProfileId: null }, { staffProfile: { deletedAt: null } }],
         },
         include: {
           staffProfile: true,
           user: true,
           payRates: {
-            where: { deletedAt: null },
+            where: { deletedAt: null, effectiveTo: null },
             orderBy: { createdAt: 'desc' },
-            take: 1,
           },
           _count: {
             select: {
@@ -55,9 +55,16 @@ export async function GET(req: NextRequest): Promise<Response> {
       })
 
     let items = instructors.map((i) => {
-      const latestPayRate = i.payRates?.[0]
-      const payRateFormatted = latestPayRate
-        ? `${latestPayRate.amount.toLocaleString('vi-VN')} ₫/${latestPayRate.type === 'PER_CLASS' ? 'class' : 'hour'}`
+      const primaryPayRate =
+        i.payRates?.find((r) => r.type === 'PER_CLASS' || r.type === 'HOURLY') ?? i.payRates?.[0]
+      const unitLabel =
+        primaryPayRate?.type === 'PER_CLASS'
+          ? 'class'
+          : primaryPayRate?.type === 'HOURLY'
+            ? 'hour'
+            : 'student'
+      const payRateFormatted = primaryPayRate
+        ? `${primaryPayRate.amount.toLocaleString('vi-VN')} ₫/${unitLabel}`
         : '-'
 
       return {
@@ -72,8 +79,8 @@ export async function GET(req: NextRequest): Promise<Response> {
         notes: i.staffProfile?.notes ?? null,
         staffProfileId: i.staffProfileId,
         defaultPayRate: payRateFormatted,
-        payRateAmount: latestPayRate?.amount ?? null,
-        payRateType: latestPayRate?.type ?? null,
+        payRateAmount: primaryPayRate?.amount ?? null,
+        payRateType: primaryPayRate?.type ?? null,
         appointmentPriceLevel: '-',
         classCount: i._count?.classSchedules ?? 0,
         appointmentCount: i._count?.appointments ?? 0,

@@ -25,7 +25,10 @@ export async function POST(req: NextRequest) {
     let payload: Record<string, unknown>
     try {
       const outer = JSON.parse(rawBody) as {
-        data?: { payload?: Record<string, unknown> }
+        data?: { event_type?: string; payload?: Record<string, unknown> }
+      }
+      if (outer.data?.event_type && outer.data.event_type !== 'message.received') {
+        return NextResponse.json({ received: true, ignoredEvent: outer.data.event_type })
       }
       payload = outer.data?.payload ?? {}
     } catch {

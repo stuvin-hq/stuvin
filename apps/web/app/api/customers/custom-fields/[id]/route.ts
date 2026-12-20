@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { auth, checkPermission } from '@stuvin/auth'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 
 export async function DELETE(
   _req: NextRequest,
@@ -18,17 +18,20 @@ export async function DELETE(
 
     const { id } = await params
 
-    const existing = await prisma.customerCustomFieldDefinition.findFirst({
-      where: { id, organizationId: webCtx.organizationId },
+    const deleted = await withTenantContext(webCtx.organizationId, async (tx) => {
+      const existing = await tx.customerCustomFieldDefinition.findFirst({
+        where: { id, organizationId: webCtx.organizationId },
+      })
+      if (!existing) return false
+      await tx.customerCustomFieldDefinition.delete({
+        where: { id: existing.id },
+      })
+      return true
     })
 
-    if (!existing) {
+    if (!deleted) {
       return NextResponse.json({ error: 'Không tìm thấy trường tùy biến' }, { status: 404 })
     }
-
-    await prisma.customerCustomFieldDefinition.delete({
-      where: { id: existing.id },
-    })
 
     return NextResponse.json({ success: true, message: 'Đã xóa trường tùy biến thành công' })
   } catch (error: any) {

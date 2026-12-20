@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { AdsClient } from './ads-client'
 
 export const metadata: Metadata = {
-  title: 'Ads & UTM Tracking | Marketing & Growth | STUVIN Studio',
+  title: 'Ads & UTM Tracking | Marketing & Growth',
   description: 'Meta Pixel, TikTok Pixel setup, and campaign UTM parameter builder for multi-channel attribution.',
 }
 

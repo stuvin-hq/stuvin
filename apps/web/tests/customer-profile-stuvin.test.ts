@@ -150,7 +150,7 @@ describe('STUVIN Parity: Customer Account Profile Test Suite', () => {
               relatedCustomer: {
                 id: 'cp_parent_1',
                 fullName: 'Duong trinh',
-                email: 'duongtm69@hotmail.com',
+                email: 'parent@example.com',
                 avatarUrl: null,
                 user: null,
               },
@@ -191,7 +191,7 @@ describe('STUVIN Parity: Customer Account Profile Test Suite', () => {
       // Parent accounts
       expect(json.data.parentAccounts).toHaveLength(1)
       expect(json.data.parentAccounts[0].name).toBe('Duong trinh')
-      expect(json.data.parentAccounts[0].email).toBe('duongtm69@hotmail.com')
+      expect(json.data.parentAccounts[0].email).toBe('parent@example.com')
 
       // Host settings & notification
       expect(json.data.feedNotification).toBe(true)

@@ -23,7 +23,7 @@ export async function generateMetadata({
   const canonical = getDocsCanonicalUrl(doc.slug)
 
   return {
-    title: `${content.title} | STUVIN Docs`,
+    title: { absolute: `${content.title} | STUVIN Docs` },
     description: content.description,
     alternates: { canonical },
     openGraph: {

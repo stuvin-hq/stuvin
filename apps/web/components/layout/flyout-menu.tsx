@@ -20,7 +20,14 @@ function safeTranslate(
 ): string {
   try {
     const res = tNav(key);
-    if (res && res !== key) return res;
+    if (
+      res &&
+      res !== key &&
+      !res.startsWith("navigation.") &&
+      res !== `navigation.${key}`
+    ) {
+      return res;
+    }
     return fallback || key;
   } catch {
     return fallback || key;

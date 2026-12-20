@@ -18,6 +18,7 @@ import {
 import { mobileApiClient } from '../services/api'
 import { tenantService } from '../services/tenant'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface GiftCardsScreenProps {
   onNavigate: (screen: AppScreen, params?: RouteParams) => void
@@ -42,6 +43,7 @@ interface GiftCardTier {
 
 export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l, t, dateLocale } = useLanguage()
   const activeTenant = tenantService.getActiveTenant()
 
   const [inputCode, setInputCode] = useState<string>('')
@@ -56,14 +58,14 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
     void mobileApiClient.portal.getGiftCards().then((res) => {
       if (mounted) setGiftCardTiers(Array.isArray(res.giftCardTiers) ? res.giftCardTiers : [])
     }).catch(() => {
-      if (mounted) setCatalogError('Không thể tải thẻ quà tặng. Vui lòng thử lại sau.')
+      if (mounted) setCatalogError(l('Không thể tải thẻ quà tặng. Vui lòng thử lại sau.', 'Unable to load gift cards. Please try again later.'))
     })
     return () => { mounted = false }
   }, [])
 
   async function handleCheckBalance() {
     if (!inputCode.trim()) {
-      setCheckError('Vui lòng nhập mã thẻ quà tặng')
+      setCheckError(l('Vui lòng nhập mã thẻ quà tặng', 'Please enter a gift card code'))
       return
     }
 
@@ -82,17 +84,21 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
           expiresAt: res.giftCard.expiresAt,
         })
       } else {
-        setCheckError('Mã thẻ quà tặng không tồn tại hoặc đã hết hạn sử dụng.')
+        setCheckError(l('Mã thẻ quà tặng không tồn tại hoặc đã hết hạn sử dụng.', 'Gift card code not found or expired.'))
       }
     } catch {
-      setCheckError('Không thể kiểm tra số dư lúc này. Vui lòng thử lại.')
+      setCheckError(l('Không thể kiểm tra số dư lúc này. Vui lòng thử lại.', 'Unable to check balance right now. Please try again.'))
     } finally {
       setChecking(false)
     }
   }
 
   function handleBuyGiftCard(_tier: GiftCardTier) {
-    onNavigate('CustomerInbox')
+    if (activeTenant?.id) {
+      onNavigate('ConversationDetail', { organizationId: activeTenant.id })
+    } else {
+      onNavigate('CustomerInbox')
+    }
   }
 
   return (
@@ -106,14 +112,20 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
       {/* Header */}
       <View style={styles.header}>
         {onBack && (
-          <Pressable onPress={onBack} style={styles.backBtn}>
+          <Pressable
+            onPress={onBack}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={t('back')}
+            style={[styles.backBtn, { minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' }]}
+          >
             <Text style={[styles.backText, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-              ❮ Quay lại
+              ❮ {t('back')}
             </Text>
           </Pressable>
         )}
         <Text style={[styles.headerTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-          Thẻ Quà Tặng (Gift Cards)
+          {l('Thẻ Quà Tặng', 'Gift Cards')}
         </Text>
       </View>
 
@@ -128,10 +140,13 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
         ]}
       >
         <Text style={[styles.checkTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-          Tra Cứu Số Dư Thẻ Quà Tặng
+          {l('Tra Cứu Số Dư Thẻ Quà Tặng', 'Check Gift Card Balance')}
         </Text>
         <Text style={[styles.checkSub, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-          Nhập mã quà tặng gồm 12 ký tự in trên voucher hoặc email của bạn
+          {l(
+            'Nhập mã quà tặng gồm 12 ký tự in trên voucher hoặc email của bạn',
+            'Enter the 12-character gift card code from your voucher or email',
+          )}
         </Text>
 
         <View style={styles.inputRow}>
@@ -141,7 +156,7 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
               setInputCode(text)
               setCheckError(null)
             }}
-            placeholder="Nhập mã thẻ (VD: GIFT-XXXX)"
+            placeholder={l('Nhập mã thẻ (VD: GIFT-XXXX)', 'Enter code (e.g., GIFT-XXXX)')}
             placeholderTextColor="#94a3b8"
             autoCapitalize="characters"
             style={[
@@ -161,7 +176,7 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
             {checking ? (
               <ActivityIndicator color="#ffffff" size="small" />
             ) : (
-              <Text style={styles.checkBtnText}>Kiểm tra</Text>
+              <Text style={styles.checkBtnText}>{l('Kiểm tra', 'Check')}</Text>
             )}
           </Pressable>
         </View>
@@ -183,16 +198,20 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
                 {cardResult.code}
               </Text>
               <View style={styles.activePill}>
-                <Text style={styles.activePillText}>{cardResult.status === 'ACTIVE' ? '✓ Khả dụng' : cardResult.status}</Text>
+                <Text style={styles.activePillText}>
+                  {cardResult.status === 'ACTIVE' ? l('✓ Khả dụng', '✓ Active') : cardResult.status}
+                </Text>
               </View>
             </View>
 
             <Text style={styles.resultBalance}>
-              {cardResult.balance.toLocaleString('vi-VN')} {cardResult.currency}
+              {cardResult.balance.toLocaleString(dateLocale)} {cardResult.currency}
             </Text>
 
             <Text style={[styles.resultExpiry, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-              Hạn dùng: {cardResult.expiresAt ? new Date(cardResult.expiresAt).toLocaleDateString('vi-VN') : 'Không giới hạn'} tại {activeTenant?.name || 'Studio'}
+              {l('Hạn dùng', 'Expires')}:{' '}
+              {cardResult.expiresAt ? new Date(cardResult.expiresAt).toLocaleDateString(dateLocale) : l('Không giới hạn', 'No expiration')}{' '}
+              {l('tại', 'at')} {activeTenant?.name || 'Studio'}
             </Text>
           </View>
         )}
@@ -200,12 +219,26 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
 
       {/* Buy Gift Cards Section */}
       <Text style={[styles.sectionTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-        Mua Thẻ Quà Tặng Mới
+        {l('Mua Thẻ Quà Tặng Mới', 'Buy a New Gift Card')}
       </Text>
 
       {catalogError && <Text style={styles.errorText}>{catalogError}</Text>}
       {!catalogError && giftCardTiers.length === 0 && (
-        <Text style={styles.emptyText}>Studio hiện chưa bán thẻ quà tặng.</Text>
+        <View style={{ paddingVertical: 12 }}>
+          <Text style={styles.emptyText}>
+            {activeTenant
+              ? l('Studio hiện chưa bán thẻ quà tặng.', 'This studio does not offer gift cards yet.')
+              : l('Tham gia một studio trên STUVIN để xem các thẻ quà tặng khả dụng.', 'Join a studio on STUVIN to browse available gift cards.')}
+          </Text>
+          {!activeTenant && (
+            <Pressable
+              onPress={() => onNavigate('DiscoverStudios')}
+              style={[styles.buyBtn, { alignSelf: 'flex-start', paddingHorizontal: 18, marginTop: 4 }]}
+            >
+              <Text style={styles.buyBtnText}>{l('Khám phá studio', 'Discover studios')}</Text>
+            </Pressable>
+          )}
+        </View>
       )}
 
       {giftCardTiers.map((tier) => (
@@ -229,7 +262,7 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
               </Text>
             </View>
             <Text style={styles.tierPrice}>
-              {tier.amount.toLocaleString('vi-VN')} {tier.currency}
+              {tier.amount.toLocaleString(dateLocale)} {tier.currency}
             </Text>
           </View>
 
@@ -237,7 +270,9 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
             onPress={() => handleBuyGiftCard(tier)}
             style={styles.buyBtn}
           >
-            <Text style={styles.buyBtnText}>Liên hệ studio để mua ❯</Text>
+            <Text style={styles.buyBtnText}>
+              {l('Liên hệ studio để mua ❯', 'Contact studio to purchase ❯')}
+            </Text>
           </Pressable>
         </View>
       ))}

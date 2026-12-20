@@ -78,7 +78,9 @@ describe('Mục 19: Mobile Experience & Branded App PWA (Real Database & UI Layo
 
   it('19.3: customer layout hides aside on mobile and renders Mobile Bottom Navigation Bar', () => {
     const layoutPath = path.resolve(__dirname, '../app/customer/layout.tsx')
-    const layoutContent = fs.readFileSync(layoutPath, 'utf8')
+    const shellPath = path.resolve(__dirname, '../app/customer/customer-shell-client.tsx')
+    const layoutContent =
+      fs.readFileSync(layoutPath, 'utf8') + '\n' + fs.readFileSync(shellPath, 'utf8')
 
     // Sidebar aside hidden on mobile (< 768px)
     expect(layoutContent).toContain('className="hidden md:flex flex-col"')
@@ -106,7 +108,9 @@ describe('Mục 19: Mobile Experience & Branded App PWA (Real Database & UI Layo
 
   it('19.4: enforces strict STUVIN brand capitalization rule across layout and manifests', () => {
     const layoutPath = path.resolve(__dirname, '../app/customer/layout.tsx')
-    const layoutContent = fs.readFileSync(layoutPath, 'utf8')
+    const shellPath = path.resolve(__dirname, '../app/customer/customer-shell-client.tsx')
+    const layoutContent =
+      fs.readFileSync(layoutPath, 'utf8') + '\n' + fs.readFileSync(shellPath, 'utf8')
 
     // Forbidden lower/title case brand names
     const forbiddenMatches = layoutContent.match(/["'>\s]Stuvin["'<\s]/g)

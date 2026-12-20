@@ -1,13 +1,15 @@
+import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { z } from 'zod'
 import { platformPrisma } from '@stuvin/db'
+import { checkRateLimit } from '@stuvin/redis'
 import { auth } from '@stuvin/auth'
 import { getTenantContext } from '@/lib/tenant'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_req: NextRequest) {
+export async function GET() {
   try {
     const headersList = await headers()
     const session = await auth.api.getSession({ headers: headersList })
@@ -87,12 +89,29 @@ const referralSubmissionSchema = z.object({
   referralLocation: z.string().trim().min(1, 'Vui lòng nhập vị trí/thành phố của studio'),
   referrerName: z.string().trim().min(1, 'Vui lòng nhập tên của bạn'),
   referrerEmail: z.string().trim().email('Email của bạn không hợp lệ'),
-  referrerStudioName: z.string().trim().min(1, 'Vui lòng nhập tên studio của bạn'),
+  referrerStudioName: z.string().trim().optional().default(''),
   referrerOrgId: z.string().trim().optional(),
 })
 
 export async function POST(req: NextRequest) {
   try {
+    const ip =
+      req.headers.get('x-real-ip') ||
+      req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      '127.0.0.1'
+    const allowed = await checkRateLimit({
+      ip,
+      endpoint: '/api/referral',
+      limit: 10,
+      windowMs: 60_000,
+    })
+    if (!allowed) {
+      return NextResponse.json(
+        { error: 'Quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.' },
+        { status: 429, headers: { 'Retry-After': '60' } },
+      )
+    }
+
     const body = await req.json()
     const parsed = referralSubmissionSchema.safeParse(body)
 
@@ -110,26 +129,34 @@ export async function POST(req: NextRequest) {
     const normalizedReferralEmail = data.referralEmail.toLowerCase().trim()
     const normalizedReferrerEmail = data.referrerEmail.toLowerCase().trim()
 
-    // 1. Kiểm tra xem studio này đã được ai giới thiệu trước đó chưa
+    // 1. Kiểm tra xem studio này đã được ai giới thiệu trước đó chưa (không tiết lộ mã của người khác)
     const existing = await platformPrisma.platformStudioReferral.findFirst({
       where: {
         referralEmail: normalizedReferralEmail,
       },
+      select: { id: true },
     })
 
     if (existing) {
       return NextResponse.json({
         success: true,
         message: 'Studio này đã nằm trong danh sách tiếp nhận của STUVIN. Đội ngũ chuyên gia sẽ sớm liên hệ trực tiếp.',
-        referralCode: existing.referralCode,
       })
     }
 
-    // 2. Tạo mã tra cứu duy nhất: REF-2026-XXXX
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000)
-    const referralCode = `REF-${new Date().getFullYear()}-${randomSuffix}`
+    // 2. Tạo mã tra cứu duy nhất bằng crypto (tránh collision P2002)
+    let referralCode = `REF-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const collision = await platformPrisma.platformStudioReferral.findUnique({
+        where: { referralCode },
+        select: { id: true },
+      })
+      if (!collision) break
+      referralCode = `REF-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+    }
 
     // 3. Tra cứu xem studio người giới thiệu đã có trên hệ thống STUVIN chưa
+    const cleanReferrerStudioName = data.referrerStudioName?.trim() || ''
     let matchedOrg = data.referrerOrgId
       ? await platformPrisma.organization.findUnique({
           where: { id: data.referrerOrgId, deletedAt: null },
@@ -137,12 +164,12 @@ export async function POST(req: NextRequest) {
         })
       : null
 
-    if (!matchedOrg) {
+    if (!matchedOrg && cleanReferrerStudioName) {
       matchedOrg = await platformPrisma.organization.findFirst({
         where: {
           OR: [
-            { name: { equals: data.referrerStudioName.trim(), mode: 'insensitive' } },
-            { slug: { equals: data.referrerStudioName.trim(), mode: 'insensitive' } },
+            { name: { equals: cleanReferrerStudioName, mode: 'insensitive' } },
+            { slug: { equals: cleanReferrerStudioName, mode: 'insensitive' } },
           ],
           deletedAt: null,
         },
@@ -151,6 +178,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Lưu trực tiếp vào cơ sở dữ liệu PostgreSQL chuẩn production 100%
+    const storedReferrerStudioName = cleanReferrerStudioName || 'Học viên STUVIN'
     const record = await platformPrisma.platformStudioReferral.create({
       data: {
         referralCode,
@@ -162,7 +190,7 @@ export async function POST(req: NextRequest) {
         referralLocation: data.referralLocation.trim(),
         referrerName: data.referrerName.trim(),
         referrerEmail: normalizedReferrerEmail,
-        referrerStudioName: data.referrerStudioName.trim(),
+        referrerStudioName: storedReferrerStudioName,
         referrerOrgId: matchedOrg?.id ?? null,
         status: 'PENDING',
         referrerRewardMonths: 2,

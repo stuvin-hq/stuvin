@@ -229,6 +229,9 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isVi ? 'Góp ý về trang này' : 'Feedback on this page'}
         style={{
           width: '100%',
           maxWidth: '560px',
@@ -377,8 +380,12 @@ export function FeedbackModal({ open, onClose }: FeedbackModalProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    openTawkChat()
                     onClose()
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('stuvin:open-support'))
+                    } else {
+                      openTawkChat()
+                    }
                   }}
                   style={{
                     color: '#4F46E5',

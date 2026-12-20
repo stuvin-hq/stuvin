@@ -13,9 +13,12 @@ import { Check } from '@phosphor-icons/react/dist/csr/Check'
 import { WarningCircle } from '@phosphor-icons/react/dist/csr/WarningCircle'
 import { Copy } from '@phosphor-icons/react/dist/csr/Copy'
 import { Tag } from '@phosphor-icons/react/dist/csr/Tag'
+import { QrCode } from '@phosphor-icons/react/dist/csr/QrCode'
+import { CreditCard } from '@phosphor-icons/react/dist/csr/CreditCard'
 import { formatCurrencyAmount } from '@stuvin/organization/org-preferences'
 import { useRouter } from 'next/navigation'
 import { checkoutStatusCopy, parsePublicCheckoutReceipt, parsePublicCheckoutStatus, type PublicCheckoutReceipt } from '@/lib/public-checkout-receipt'
+import { switchLocale } from '@/lib/locale-client'
 import styles from './public-checkout-view.module.css'
 
 export interface CheckoutData {
@@ -53,6 +56,8 @@ export interface CheckoutData {
     logo?: string | null
     timezone: string
     currency: string
+    hideBranding?: boolean
+    stripeEnabled?: boolean
   }
 }
 
@@ -86,6 +91,9 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
   const [showPromoInput, setShowPromoInput] = useState(false)
   const [promoLoading, setPromoLoading] = useState(false)
   const [appliedDiscount, setAppliedDiscount] = useState<AppliedDiscount | null>(null)
+  const [paymentMethod, setPaymentMethod] = useState<'VIETQR' | 'STRIPE'>('VIETQR')
+  const [stripeConfirming, setStripeConfirming] = useState(false)
+  const [stripePaidBanner, setStripePaidBanner] = useState<string | null>(null)
 
   const [loading, setLoading] = useState(false)
   const submitting = useRef(false)
@@ -102,17 +110,12 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   const setLocaleCookie = (newLocale: 'vi' | 'en') => {
-    const hostname = typeof window !== 'undefined' ? window.location.hostname : ''
-    const isStuvinDomain = hostname === 'stuvin.com' || hostname.endsWith('.stuvin.com')
-    const domainPart = isStuvinDomain ? '; domain=.stuvin.com' : ''
-    document.cookie = `stuvin_locale=${newLocale}; path=/; max-age=31536000; SameSite=Lax${domainPart}`
-    try { localStorage.setItem('stuvin_locale', newLocale) } catch {}
     setLangOpen(false)
-    window.location.reload()
+    switchLocale(newLocale)
   }
 
   const copyToClipboard = (text: string, key: string) => {
-    navigator.clipboard.writeText(text)
+    navigator.clipboard?.writeText(text).catch(() => {})
     setCopiedKey(key)
     setTimeout(() => setCopiedKey(null), 2500)
   }
@@ -137,6 +140,64 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
     } catch { /* A blocked storage area must not prevent server-authoritative checkout. */ }
     setReceiptReadyFor(receiptKey)
   }, [receiptKey, organization.id, session.id])
+
+  // Auto-confirm Stripe Checkout when redirected back with ?stripe_status=success&stripe_session_id=cs_...
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const stripeStatus = params.get('stripe_status')
+    const stripeSessionId = params.get('stripe_session_id')
+    if (stripeStatus === 'cancelled') {
+      setErrorMessage(
+        isVi
+          ? 'Bạn đã hủy phiên thanh toán Stripe. Bạn có thể chọn thanh toán lại bằng Stripe hoặc VietQR.'
+          : 'Stripe payment was cancelled. You can retry with Stripe or switch to VietQR.',
+      )
+      window.history.replaceState({}, '', window.location.pathname)
+      return
+    }
+    if (stripeStatus === 'success' && stripeSessionId) {
+      let active = true
+      setStripeConfirming(true)
+      fetch('/api/public/stripe/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: stripeSessionId,
+          organizationId: organization.id,
+          slug: organization.slug,
+        }),
+      })
+        .then(async (res) => {
+          const json = await res.json().catch(() => null)
+          if (!active) return
+          if (res.ok && json?.paid) {
+            setStripePaidBanner(
+              isVi
+                ? `Thanh toán Stripe thành công! Mã đơn: ${json.data?.paymentCode || json.data?.invoiceId}`
+                : `Stripe payment confirmed! Reference: ${json.data?.paymentCode || json.data?.invoiceId}`,
+            )
+            setStatusRefresh((n) => n + 1)
+            router.refresh()
+          } else {
+            setErrorMessage(json?.error || (isVi ? 'Chưa thể xác nhận thanh toán Stripe.' : 'Unable to confirm Stripe payment.'))
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setErrorMessage(isVi ? 'Lỗi kết nối khi xác nhận thanh toán Stripe.' : 'Connection error confirming Stripe payment.')
+          }
+        })
+        .finally(() => {
+          if (active) setStripeConfirming(false)
+          window.history.replaceState({}, '', window.location.pathname)
+        })
+      return () => {
+        active = false
+      }
+    }
+    return undefined
+  }, [isVi, router, organization.id, organization.slug])
 
   useEffect(() => {
     if (!bookingSuccess) return
@@ -284,6 +345,7 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
         sessionId: session.id, orgId: organization.id, firstName: firstName.trim(), lastName: lastName.trim(),
         email: email.trim().toLowerCase(), phone: phone.trim() || undefined, spotsCount,
         promoCode: appliedDiscount ? appliedDiscount.code : undefined,
+        paymentMethod: totalPrice > 0 ? paymentMethod : 'VIETQR',
       }
       const signature = JSON.stringify(payload)
       const attempt = checkoutAttempt.current?.signature === signature ? checkoutAttempt.current : { signature, key: crypto.randomUUID() }
@@ -305,6 +367,15 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
 
       setBookingSuccess({ ...receipt, organizationId: organization.id, classSessionId: session.id })
       setVerifiedToken(receipt.statusToken); setStatusError(null)
+      try {
+        sessionStorage.setItem(receiptKey, JSON.stringify({ ...receipt, organizationId: organization.id, classSessionId: session.id }))
+      } catch {
+        // Ignore storage write failures
+      }
+      if (paymentMethod === 'STRIPE' && typeof resData.stripeCheckoutUrl === 'string' && resData.stripeCheckoutUrl.startsWith('http')) {
+        window.location.href = resData.stripeCheckoutUrl
+        return
+      }
       router.refresh()
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : (isVi ? 'Có lỗi xảy ra khi tạo đặt chỗ.' : 'An error occurred.'))
@@ -675,6 +746,16 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
                 <p style={{ fontSize: '13.5px', color: '#64748B', margin: '0 0 20px 0', lineHeight: 1.5 }}>
                   {statusCopy.description}
                 </p>
+                {stripeConfirming ? (
+                  <p role="status" style={{ color: '#4F46E5', fontSize: '13px', fontWeight: 600, marginBottom: '12px' }}>
+                    {isVi ? 'Đang xác nhận giao dịch Stripe...' : 'Confirming Stripe payment...'}
+                  </p>
+                ) : null}
+                {stripePaidBanner ? (
+                  <div style={{ backgroundColor: '#DCFCE7', border: '1px solid #86EFAC', color: '#166534', borderRadius: '10px', padding: '10px 14px', fontSize: '13px', fontWeight: 600, marginBottom: '16px' }}>
+                    {stripePaidBanner}
+                  </div>
+                ) : null}
                 {statusError ? <p role="alert" style={{ color: '#92400E', fontSize: '13px' }}>{statusError}</p> : null}
                 {canShowPayment && !bookingSuccess.qrUrl ? <p style={{ color: '#64748B', fontSize: '13px' }}>{isVi ? 'Studio chưa cung cấp hướng dẫn thanh toán trực tuyến. Vui lòng liên hệ studio.' : 'Online payment instructions are unavailable. Please contact the studio.'}</p> : null}
 
@@ -690,7 +771,7 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
                     }}
                   >
                     <div style={{ fontSize: '12px', fontWeight: 700, color: '#4F46E5', marginBottom: '12px', letterSpacing: '0.04em' }}>
-                      QUÉT MÃ VIETQR QUA APP NGÂN HÀNG (NAPAS 247)
+                      {isVi ? 'QUÉT MÃ VIETQR QUA APP NGÂN HÀNG (NAPAS 247)' : 'SCAN VIETQR VIA BANKING APP (NAPAS 247)'}
                     </div>
                     <Image width={240} height={240} unoptimized
                       src={bookingSuccess.qrUrl}
@@ -1058,6 +1139,59 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
                   )}
                 </div>
 
+                {/* Payment Method Selector (VietQR / SePay vs Stripe) */}
+                {!priceUnavailable && totalPrice > 0 && organization.stripeEnabled && (
+                  <div style={{ marginBottom: '18px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                      {isVi ? 'Phương thức thanh toán' : 'Payment Method'}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('VIETQR')}
+                        style={{
+                          padding: '10px 10px',
+                          borderRadius: '10px',
+                          border: paymentMethod === 'VIETQR' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                          backgroundColor: paymentMethod === 'VIETQR' ? '#EEF2FF' : '#FFFFFF',
+                          color: paymentMethod === 'VIETQR' ? '#4338CA' : '#0F172A',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        <QrCode size={16} weight="bold" />
+                        <span>{isVi ? 'VietQR (SePay)' : 'VietQR (SePay)'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('STRIPE')}
+                        style={{
+                          padding: '10px 10px',
+                          borderRadius: '10px',
+                          border: paymentMethod === 'STRIPE' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                          backgroundColor: paymentMethod === 'STRIPE' ? '#EEF2FF' : '#FFFFFF',
+                          color: paymentMethod === 'STRIPE' ? '#4338CA' : '#0F172A',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        <CreditCard size={16} weight="bold" />
+                        <span>{isVi ? 'Thẻ quốc tế (Stripe)' : 'Card (Stripe)'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Submit Booking Button */}
                 <button
                   type="submit"
@@ -1084,6 +1218,8 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
                     ? (isVi ? 'Studio chưa mở bán buổi học' : 'Booking price unavailable')
                     : capacityFull
                     ? (isVi ? 'Lớp học đã hết chỗ' : 'Class is Full')
+                    : paymentMethod === 'STRIPE' && totalPrice > 0 && organization.stripeEnabled
+                    ? (isVi ? 'Thanh toán qua Stripe' : 'Pay with Stripe')
                     : (isVi ? 'Xác nhận & Đặt chỗ' : 'Complete Booking')}
                 </button>
               </form>
@@ -1092,29 +1228,31 @@ export function PublicCheckoutView({ data, locale = 'vi' }: PublicCheckoutViewPr
         </div>
 
         {/* Footer: Exact match with http://pusw.localhost:4000/ */}
-        <footer
-          style={{
-            paddingTop: '48px',
-            paddingBottom: '32px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px',
-            fontSize: '12px',
-            color: '#94A3B8',
-            fontFamily: 'var(--font-inter, inherit)',
-          }}
-        >
-          <span>{isVi ? 'Vận hành bởi' : 'Powered by'}</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <div style={{ width: '20px', height: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Image src="/logo-icon.png" width={20} height={20} alt="STUVIN Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+        {!organization.hideBranding && (
+          <footer
+            style={{
+              paddingTop: '48px',
+              paddingBottom: '32px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              fontSize: '12px',
+              color: '#94A3B8',
+              fontFamily: 'var(--font-inter, inherit)',
+            }}
+          >
+            <span>{isVi ? 'Vận hành bởi' : 'Powered by'}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ width: '20px', height: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Image src="/logo-icon.png" width={20} height={20} alt="STUVIN Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              </div>
+              <span style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontWeight: 800, color: '#111827', letterSpacing: '0.02em', fontSize: '12px' }}>
+                STUVIN
+              </span>
             </div>
-            <span style={{ fontFamily: 'var(--font-manrope, sans-serif)', fontWeight: 800, color: '#111827', letterSpacing: '0.02em', fontSize: '12px' }}>
-              STUVIN
-            </span>
-          </div>
-        </footer>
+          </footer>
+        )}
       </div>
     </div>
   )

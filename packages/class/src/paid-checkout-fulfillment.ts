@@ -88,7 +88,7 @@ async function fulfillSettledClassInvoiceCore(
   if (payments.some(payment => payment.refunds.length > 0)) return review('PAYMENT_REFUND_PENDING_OR_COMPLETED')
   const total = payments.reduce((sum, payment) => sum.plus(payment.amount), new Prisma.Decimal(0))
   if (payments.length === 0 || payments.some(p => p.status !== 'COMPLETED' || !p.amount.gt(0)) || !total.equals(invoice.amount)) return review('SETTLEMENT_EVIDENCE_CONFLICT')
-  if (payments.some(p => !['SEPAY', 'MANUAL'].includes(p.provider))) return review('UNSUPPORTED_SETTLEMENT_PROVIDER')
+  if (payments.some(p => !['SEPAY', 'MANUAL', 'STRIPE'].includes(p.provider))) return review('UNSUPPORTED_SETTLEMENT_PROVIDER')
   const bankPayments = payments.filter(p => p.provider === 'SEPAY')
   if (bankPayments.length) {
     const applied = bankPayments.filter(isBankApplicationPayment)

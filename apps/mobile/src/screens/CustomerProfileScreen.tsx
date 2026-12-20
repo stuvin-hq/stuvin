@@ -50,7 +50,7 @@ export function CustomerProfileScreen({
 }: CustomerProfileScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
   const theme = isDarkMode ? colors.dark : colors.light
-  const { language, setLanguage, t } = useLanguage()
+  const { language, dateLocale, setLanguage, t, l } = useLanguage()
   const user = authService.getCurrentUser()
   const activeTenant = tenantService.getActiveTenant()
 
@@ -82,7 +82,7 @@ export function CustomerProfileScreen({
       }
     } catch {
       if (mounted.current && sequence === loadSequence.current && bound === context()) {
-        setError('Không thể tải hồ sơ. Vui lòng thử lại.')
+        setError(l('Không thể tải hồ sơ. Vui lòng thử lại.', 'Unable to load profile. Please try again.'))
       }
     } finally {
       if (mounted.current && sequence === loadSequence.current && bound === context()) {
@@ -120,18 +120,21 @@ export function CustomerProfileScreen({
       setDeleteOpen(false)
       setPassword('')
       Alert.alert(
-        'Đã tiếp nhận yêu cầu',
-        `Mã yêu cầu: ${receipt.id}\nTrạng thái: ${deletionStatusLabels[receipt.status]}`
+        l('Đã tiếp nhận yêu cầu', 'Request received'),
+        `${l('Mã yêu cầu', 'Request ID')}: ${receipt.id}\n${l('Trạng thái', 'Status')}: ${deletionStatusLabels[receipt.status]}`
       )
     } catch (failure) {
       if (mounted.current && bound === context()) {
         setPassword('')
         setDeleteError(
           failure instanceof ApiError && failure.rawCode === 'INVALID_PASSWORD'
-            ? 'Mật khẩu không hợp lệ. Vui lòng nhập lại.'
+            ? l('Mật khẩu không hợp lệ. Vui lòng nhập lại.', 'Invalid password. Please try again.')
             : failure instanceof ApiError && failure.status === 429
-            ? 'Bạn đã thử quá nhiều lần. Vui lòng chờ một phút.'
-            : 'Chưa xác nhận được yêu cầu. Bạn có thể tải lại hồ sơ để kiểm tra hoặc thử lại.'
+            ? l('Bạn đã thử quá nhiều lần. Vui lòng chờ một phút.', 'Too many attempts. Please wait a minute.')
+            : l(
+                'Chưa xác nhận được yêu cầu. Bạn có thể tải lại hồ sơ để kiểm tra hoặc thử lại.',
+                'Could not confirm the request. Reload your profile to check status or try again.',
+              )
         )
       }
     } finally {
@@ -140,7 +143,7 @@ export function CustomerProfileScreen({
     }
   }
 
-  const displayName = profile?.user.name ?? user?.name ?? 'Tài khoản'
+  const displayName = profile?.user.name ?? user?.name ?? t('profileAccount')
   const displayEmail = profile?.user.email ?? user?.email ?? ''
   const nameInitials = displayName
     .split(' ')
@@ -155,7 +158,7 @@ export function CustomerProfileScreen({
       style={[styles.container, { backgroundColor: theme.bgApp }]}
       contentContainerStyle={styles.content}
     >
-      {loading ? <ActivityIndicator accessibilityLabel="Đang tải hồ sơ" color={theme.primary} style={{ marginVertical: 8 }} /> : null}
+      {loading ? <ActivityIndicator accessibilityLabel={l('Đang tải hồ sơ', 'Loading profile')} color={theme.primary} style={{ marginVertical: 8 }} /> : null}
       {error ? (
         <Text accessibilityRole="alert" style={styles.errorText}>
           {error}
@@ -188,12 +191,23 @@ export function CustomerProfileScreen({
             </Text>
 
             <Pressable
-              onPress={() => (onSwitchTenant ? onSwitchTenant() : onNavigate?.('TenantSwitch'))}
+              onPress={() => {
+                if (profile?.studio || activeTenant) {
+                  if (onSwitchTenant) onSwitchTenant()
+                  else onNavigate?.('TenantSwitch')
+                } else {
+                  onNavigate?.('DiscoverStudios')
+                }
+              }}
               style={[styles.studioTag, { backgroundColor: theme.bgSurfaceMuted, flexDirection: 'row', alignItems: 'center', gap: 5 }]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                profile?.studio?.name ?? activeTenant?.name ?? l('Khám phá studio', 'Discover studios')
+              }
             >
               <StuvinIcon name="House" size={13} color={theme.textSecondary} />
               <Text style={[styles.studioTagText, { color: theme.textSecondary }]} numberOfLines={1}>
-                {profile?.studio?.name ?? activeTenant?.name ?? 'STUVIN Studio'} ›
+                {profile?.studio?.name ?? activeTenant?.name ?? l('Chưa kết nối studio', 'No studio connected')} ›
               </Text>
             </Pressable>
           </View>
@@ -205,7 +219,9 @@ export function CustomerProfileScreen({
             <Text style={[styles.statValue, { color: theme.textPrimary }]}>
               {stats?.visitsCount ?? 0}
             </Text>
-            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Visits</Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              {l('Lượt tập', 'Visits')}
+            </Text>
           </View>
 
           <View style={[styles.statDivider, { backgroundColor: theme.borderDefault }]} />
@@ -214,7 +230,9 @@ export function CustomerProfileScreen({
             <Text style={[styles.statValue, { color: theme.textPrimary }]}>
               {stats?.loyaltyPoints ?? 0}
             </Text>
-            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>$ Credits</Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              {l('Điểm tích lũy', 'Points')}
+            </Text>
           </View>
 
           <View style={[styles.statDivider, { backgroundColor: theme.borderDefault }]} />
@@ -223,27 +241,33 @@ export function CustomerProfileScreen({
             <Text style={[styles.statValue, { color: theme.primary }]}>
               {stats?.unlimitedCredits ? '∞' : stats?.availableCredits ?? 0}
             </Text>
-            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>Class Credits</Text>
+            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>
+              {l('Buổi tập', 'Class Credits')}
+            </Text>
           </View>
         </View>
       </View>
 
       {/* Group 1: Account */}
       <View style={styles.groupSection}>
-        <Text style={[styles.groupTitle, { color: theme.textSecondary }]}>Account</Text>
+        <Text style={[styles.groupTitle, { color: theme.textSecondary }]}>
+          {t('profileAccount')}
+        </Text>
 
         <View style={[styles.menuContainer, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
           <Pressable
             onPress={() => onNavigate?.('Memberships')}
             style={[styles.menuItem, { borderBottomColor: theme.borderSubtle }]}
             accessibilityRole="button"
-            accessibilityLabel="Gói tập của tôi"
+            accessibilityLabel={t('profileMyMemberships')}
           >
             <View style={styles.menuLeft}>
               <View style={styles.iconBox}>
                 <StuvinIcon name="CreditCard" size={20} color={theme.primary} />
               </View>
-              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>My memberships</Text>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {t('profileMyMemberships')}
+              </Text>
             </View>
             <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
           </Pressable>
@@ -252,28 +276,32 @@ export function CustomerProfileScreen({
             onPress={() => onNavigate?.('CustomerBookings')}
             style={[styles.menuItem, { borderBottomColor: theme.borderSubtle }]}
             accessibilityRole="button"
-            accessibilityLabel="Lịch sử buổi tập"
+            accessibilityLabel={t('profileMyBookings')}
           >
             <View style={styles.menuLeft}>
               <View style={styles.iconBox}>
                 <StuvinIcon name="CalendarBlank" size={20} color={theme.primary} />
               </View>
-              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>My bookings</Text>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {t('profileMyBookings')}
+              </Text>
             </View>
             <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
           </Pressable>
 
           <Pressable
-            onPress={() => onNavigate?.('ProductsCatalog')}
+            onPress={() => onNavigate?.('PaymentHistory')}
             style={[styles.menuItem, { borderBottomWidth: 0 }]}
             accessibilityRole="button"
-            accessibilityLabel="Phương thức thanh toán & đơn hàng"
+            accessibilityLabel={t('profilePurchasesOrders')}
           >
             <View style={styles.menuLeft}>
               <View style={styles.iconBox}>
-                <StuvinIcon name="ShoppingBag" size={20} color={theme.primary} />
+                <StuvinIcon name="CreditCard" size={20} color={theme.primary} />
               </View>
-              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>Purchases & Orders</Text>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {t('profilePurchasesOrders')}
+              </Text>
             </View>
             <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
           </Pressable>
@@ -282,72 +310,86 @@ export function CustomerProfileScreen({
 
       {/* Group 2: Refer & Earn */}
       <View style={styles.groupSection}>
-        <Text style={[styles.groupTitle, { color: theme.textSecondary }]}>Refer & Earn</Text>
+        <Text style={[styles.groupTitle, { color: theme.textSecondary }]}>
+          {t('profileReferEarn')}
+        </Text>
 
         <View style={[styles.menuContainer, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
           <Pressable
             onPress={() => onNavigate?.('Referral')}
             style={[styles.menuItem, { borderBottomWidth: 0 }]}
             accessibilityRole="button"
-            accessibilityLabel="Giới thiệu bạn bè"
+            accessibilityLabel={t('profileFriendsReferred')}
           >
             <View style={styles.menuLeft}>
               <View style={styles.iconBox}>
                 <StuvinIcon name="Gift" size={20} color={theme.primary} />
               </View>
               <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
-                Friends you&apos;ve referred
+                {t('profileFriendsReferred')}
               </Text>
             </View>
-            <View style={styles.menuRightPill}>
-              <View style={[styles.rewardBadge, { backgroundColor: theme.primaryLight }]}>
-                <Text style={[styles.rewardBadgeText, { color: theme.primary }]}>+1 Buổi</Text>
-              </View>
-              <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
-            </View>
+            <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
           </Pressable>
         </View>
       </View>
 
       {/* Group 3: Settings */}
       <View style={styles.groupSection}>
-        <Text style={[styles.groupTitle, { color: theme.textSecondary }]}>Settings</Text>
+        <Text style={[styles.groupTitle, { color: theme.textSecondary }]}>
+          {t('profileSettings')}
+        </Text>
 
         <View style={[styles.menuContainer, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
           <Pressable
             onPress={() => onNavigate?.('NotificationsCenter')}
             style={[styles.menuItem, { borderBottomColor: theme.borderSubtle }]}
             accessibilityRole="button"
-            accessibilityLabel="Cài đặt thông báo"
+            accessibilityLabel={t('profileNotifications')}
           >
             <View style={styles.menuLeft}>
               <View style={styles.iconBox}>
                 <StuvinIcon name="Bell" size={20} color={theme.primary} />
               </View>
-              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>Notifications</Text>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {t('profileNotifications')}
+              </Text>
             </View>
             <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
           </Pressable>
 
           <Pressable
-            onPress={() =>
-              Alert.alert(
-                'Hỗ Trợ Studio STUVIN',
-                !profile
-                  ? 'Chưa tải được thông tin liên hệ. Vui lòng tải lại hồ sơ.'
-                  : [profile.contact?.phone, profile.contact?.email].filter(Boolean).join('\n') ||
-                      'Studio STUVIN luôn sẵn sàng hỗ trợ bạn qua kênh chat hoặc hotline.'
-              )
-            }
+            onPress={() => {
+              const studioContact = [profile?.contact?.phone, profile?.contact?.email].filter(Boolean).join('\n')
+              const studioTitle = profile?.studio?.name ?? activeTenant?.name
+              if (studioContact && studioTitle) {
+                Alert.alert(
+                  l(`Hỗ trợ ${studioTitle}`, `${studioTitle} Support`),
+                  studioContact,
+                  [{ text: t('ok') }],
+                )
+              } else {
+                Alert.alert(
+                  l('Hỗ trợ STUVIN', 'STUVIN Support'),
+                  l(
+                    'Liên hệ hỗ trợ nền tảng STUVIN:\nsupport@stuvin.com\n\nNếu bạn cần hỗ trợ về lớp học hoặc gói tập, hãy nhắn tin trực tiếp cho studio của bạn tại mục Hộp thư.',
+                    'Contact STUVIN platform support:\nsupport@stuvin.com\n\nFor class or membership questions, message your studio directly in Inbox.',
+                  ),
+                  [{ text: t('ok') }],
+                )
+              }
+            }}
             style={[styles.menuItem, { borderBottomColor: theme.borderSubtle }]}
             accessibilityRole="button"
-            accessibilityLabel="Hỗ trợ"
+            accessibilityLabel={t('profileSupport')}
           >
             <View style={styles.menuLeft}>
               <View style={styles.iconBox}>
                 <StuvinIcon name="ChatCircleDots" size={20} color={theme.primary} />
               </View>
-              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>Support</Text>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {t('profileSupport')}
+              </Text>
             </View>
             <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
           </Pressable>
@@ -355,22 +397,27 @@ export function CustomerProfileScreen({
           <Pressable
             onPress={() =>
               Alert.alert(
-                'Thông Tin Ứng Dụng STUVIN',
-                `STUVIN Mobile Customer App\nPhiên bản: ${version ?? '0.1.0'}\nNền tảng vận hành thể thao & làm đẹp thông minh.`,
-                [{ text: 'Đóng', style: 'default' }]
+                l('Thông Tin Ứng Dụng STUVIN', 'About STUVIN App'),
+                l(
+                  `Ứng dụng STUVIN\nPhiên bản: ${version ?? '1.0.0'}\nNền tảng kết nối học viên và quản lý studio.`,
+                  `STUVIN App\nVersion: ${version ?? '1.0.0'}\nPlatform connecting members and studios.`,
+                ),
+                [{ text: t('close'), style: 'default' }]
               )
             }
             style={[styles.menuItem, { borderBottomColor: theme.borderSubtle }]}
             accessibilityRole="button"
-            accessibilityLabel="Cài đặt ứng dụng"
+            accessibilityLabel={t('profileAppSettings')}
           >
             <View style={styles.menuLeft}>
               <View style={styles.iconBox}>
                 <StuvinIcon name="Gear" size={20} color={theme.primary} />
               </View>
-              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>App settings</Text>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {t('profileAppSettings')}
+              </Text>
             </View>
-            <Text style={[styles.menuVersion, { color: theme.textMuted }]}>{version ?? '0.1.0'}</Text>
+            <Text style={[styles.menuVersion, { color: theme.textMuted }]}>{version ?? '1.0.0'}</Text>
           </Pressable>
 
           {/* Language Selector */}
@@ -420,7 +467,9 @@ export function CustomerProfileScreen({
               <View style={styles.iconBox}>
                 <StuvinIcon name="Trash" size={20} color="#ef4444" />
               </View>
-              <Text style={[styles.menuLabel, { color: '#ef4444' }]}>Request account deletion</Text>
+              <Text style={[styles.menuLabel, { color: '#ef4444' }]}>
+                {t('profileRequestDelete')}
+              </Text>
             </View>
             <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
           </Pressable>
@@ -431,13 +480,13 @@ export function CustomerProfileScreen({
       {profile?.deletionRequest ? (
         <View style={[styles.receiptCard, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
           <Text style={[styles.receiptTitle, { color: theme.textPrimary }]}>
-            Yêu cầu xóa tài khoản: {deletionStatusLabels[profile.deletionRequest.status]}
+            {t('profileRequestDelete')}: {deletionStatusLabels[profile.deletionRequest.status]}
           </Text>
           <Text selectable style={[styles.receiptMeta, { color: theme.textSecondary }]}>
-            Mã yêu cầu: {profile.deletionRequest.id}
+            {l('Mã yêu cầu', 'Request ID')}: {profile.deletionRequest.id}
           </Text>
           <Text style={[styles.receiptMeta, { color: theme.textSecondary }]}>
-            Cập nhật: {new Date(profile.deletionRequest.updatedAt).toLocaleString('vi-VN')}
+            {l('Cập nhật', 'Updated')}: {new Date(profile.deletionRequest.updatedAt).toLocaleString(dateLocale)}
           </Text>
         </View>
       ) : null}
@@ -450,14 +499,17 @@ export function CustomerProfileScreen({
             style={[styles.modalContent, { backgroundColor: theme.bgSurfaceElevated }]}
           >
             <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>
-              Yêu cầu xóa tài khoản
+              {t('profileRequestDelete')}
             </Text>
             <Text style={[styles.modalDesc, { color: theme.textSecondary }]}>
-              Nhập mật khẩu để gửi yêu cầu đến quản trị STUVIN. Việc gửi yêu cầu chưa xóa dữ liệu hay hủy gói tập ngay lập tức.
+              {l(
+                'Nhập mật khẩu để gửi yêu cầu đến quản trị STUVIN. Việc gửi yêu cầu chưa xóa dữ liệu hay hủy gói tập ngay lập tức.',
+                'Enter your password to submit a request to STUVIN support. Submitting does not immediately erase data or cancel memberships.',
+              )}
             </Text>
             <TextInput
-              accessibilityLabel="Mật khẩu xác nhận yêu cầu xóa tài khoản"
-              placeholder="Mật khẩu tài khoản"
+              accessibilityLabel={l('Mật khẩu xác nhận yêu cầu xóa tài khoản', 'Password to confirm account deletion')}
+              placeholder={l('Mật khẩu tài khoản', 'Account password')}
               placeholderTextColor="#64748b"
               secureTextEntry
               autoCapitalize="none"
@@ -474,14 +526,16 @@ export function CustomerProfileScreen({
                 {deleteError}
               </Text>
             ) : null}
-            {submitting ? <ActivityIndicator accessibilityLabel="Đang gửi yêu cầu" color={theme.primary} /> : null}
+            {submitting ? <ActivityIndicator accessibilityLabel={l('Đang gửi yêu cầu', 'Submitting request')} color={theme.primary} /> : null}
             <Pressable
               accessibilityRole="button"
               disabled={submitting || !password}
               onPress={() => void submitDeletion()}
               style={[styles.deleteConfirmBtn, { opacity: !password || submitting ? 0.6 : 1 }]}
             >
-              <Text style={styles.deleteConfirmBtnText}>Gửi yêu cầu xóa</Text>
+              <Text style={styles.deleteConfirmBtnText}>
+                {l('Gửi yêu cầu xóa', 'Submit deletion request')}
+              </Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -489,7 +543,7 @@ export function CustomerProfileScreen({
               onPress={closeDeletion}
               style={styles.cancelBtn}
             >
-              <Text style={[styles.cancelBtnText, { color: theme.textSecondary }]}>Hủy</Text>
+              <Text style={[styles.cancelBtnText, { color: theme.textSecondary }]}>{t('cancel')}</Text>
             </Pressable>
           </View>
         </View>
@@ -498,20 +552,27 @@ export function CustomerProfileScreen({
       {/* STUVIN Bottom Log Out Button */}
       <Pressable
         onPress={() => {
-          Alert.alert('Xác nhận đăng xuất', 'Bạn có chắc chắn muốn đăng xuất khỏi STUVIN?', [
-            { text: 'Hủy', style: 'cancel' },
-            {
-              text: 'Đăng Xuất',
-              style: 'destructive',
-              onPress: async () => {
-                try {
-                  await (onLogout ? onLogout() : authService.logout())
-                } catch {
-                  Alert.alert('Chưa thể hoàn tất đăng xuất', 'Vui lòng thử lại để xóa phiên đăng nhập.')
-                }
+          Alert.alert(
+            l('Xác nhận đăng xuất', 'Confirm log out'),
+            l('Bạn có chắc chắn muốn đăng xuất khỏi STUVIN?', 'Are you sure you want to log out of STUVIN?'),
+            [
+              { text: t('cancel'), style: 'cancel' },
+              {
+                text: t('profileLogout'),
+                style: 'destructive',
+                onPress: async () => {
+                  try {
+                    await (onLogout ? onLogout() : authService.logout())
+                  } catch {
+                    Alert.alert(
+                      l('Chưa thể hoàn tất đăng xuất', 'Could not complete log out'),
+                      l('Vui lòng thử lại để xóa phiên đăng nhập.', 'Please try again to clear your session.'),
+                    )
+                  }
+                },
               },
-            },
-          ])
+            ]
+          )
         }}
         style={[
           styles.logoutBtn,
@@ -521,13 +582,13 @@ export function CustomerProfileScreen({
           },
         ]}
         accessibilityRole="button"
-        accessibilityLabel="Đăng xuất"
+        accessibilityLabel={t('profileLogout')}
       >
-        <Text style={[styles.logoutBtnText, { color: '#ef4444' }]}>Log out</Text>
+        <Text style={[styles.logoutBtnText, { color: '#ef4444' }]}>{t('profileLogout')}</Text>
       </Pressable>
 
       <Text style={[styles.versionFooter, { color: theme.textMuted }]}>
-        STUVIN {version ? `v${version}` : 'v0.1.0'}
+        STUVIN {version ? `v${version}` : 'v1.0.0'}
       </Text>
     </ScrollView>
   )

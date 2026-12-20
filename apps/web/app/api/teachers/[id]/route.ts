@@ -40,7 +40,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<Respons
       include: {
         staffProfile: true,
         user: true,
-        payRates: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' } },
+        payRates: { where: { deletedAt: null, effectiveTo: null }, orderBy: { createdAt: 'desc' } },
       },
     })
 
@@ -63,8 +63,13 @@ export async function GET(req: NextRequest, { params }: Params): Promise<Respons
       if(denial.status!==403||!['APPOINTMENT_CATALOG_PERMISSION_REQUIRED','APPOINTMENT_CATALOG_FEATURE_DISABLED','FEATURE_DISABLED'].includes(body.code??''))throw error
     }
 
-    const defaultRate = instructor.payRates[0]?.amount ?? null
-    const defaultRateType = instructor.payRates[0]?.type ?? null
+    const primaryRate =
+      instructor.payRates.find((r) => r.type === 'PER_CLASS' || r.type === 'HOURLY') ??
+      instructor.payRates[0]
+    const defaultRate = primaryRate?.amount ?? null
+    const defaultRateType = primaryRate?.type ?? null
+    const defaultRateUnit =
+      defaultRateType === 'PER_CLASS' ? 'class' : defaultRateType === 'HOURLY' ? 'hour' : 'student'
 
     // Schedules where this instructor is host
     const schedules = await tx.classSchedule.findMany({
@@ -81,7 +86,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<Respons
       payRate: s.payRateAmount !== null
         ? `${Number(s.payRateAmount).toLocaleString('vi-VN')} ₫`
         : defaultRate !== null
-          ? `${Number(defaultRate).toLocaleString('vi-VN')} ₫/${defaultRateType === 'PER_CLASS' ? 'class' : 'hour'}`
+          ? `${Number(defaultRate).toLocaleString('vi-VN')} ₫/${defaultRateUnit}`
           : '—',
       maxCapacity: s.maxCapacity,
       locationName: s.location?.name ?? null,
@@ -258,7 +263,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<Respons
         notes: instructor.staffProfile?.notes ?? null,
         staffProfileId: instructor.staffProfileId,
         defaultPayRate: defaultRate !== null
-          ? `${Number(defaultRate).toLocaleString('vi-VN')} ₫/${defaultRateType === 'PER_CLASS' ? 'class' : 'hour'}`
+          ? `${Number(defaultRate).toLocaleString('vi-VN')} ₫/${defaultRateUnit}`
           : '—',
         payRates: instructor.payRates,
         createdAt: instructor.createdAt,
@@ -341,14 +346,51 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<Respo
         staffUpdate.status = body.status
       }
 
-      if (body.payRateAmount !== undefined && Number(body.payRateAmount) >= 0) {
+      if (body.payRateAmount !== undefined) {
+        const parsedAmount = Number(body.payRateAmount)
+        if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+          throw new Error('INVALID_REQUEST: Mức thù lao phải là số không âm')
+        }
+        const targetType = (body.payRateType || 'PER_CLASS') as 'PER_CLASS' | 'HOURLY' | 'PER_HEAD'
+        if (!['PER_CLASS', 'HOURLY', 'PER_HEAD'].includes(targetType)) {
+          throw new Error('INVALID_REQUEST: Loại định mức lương không hợp lệ')
+        }
+        const now = new Date()
+        const typesToClose =
+          targetType === 'PER_CLASS' || targetType === 'HOURLY'
+            ? (['PER_CLASS', 'HOURLY'] as const)
+            : ([targetType] as const)
+        await tx.payRate.updateMany({
+          where: {
+            organizationId: webCtx.organizationId,
+            instructorProfileId: id,
+            type: { in: [...typesToClose] },
+            effectiveTo: null,
+            deletedAt: null,
+          },
+          data: { effectiveTo: now },
+        })
         await tx.payRate.create({
           data: {
             organizationId: webCtx.organizationId,
             instructorProfileId: id,
-            amount: Math.round(Number(body.payRateAmount)),
-            type: body.payRateType || 'PER_CLASS',
-            effectiveFrom: new Date(),
+            amount: Math.round(parsedAmount),
+            type: targetType,
+            effectiveFrom: now,
+          },
+        })
+        await tx.auditLogBusiness.create({
+          data: {
+            organizationId: webCtx.organizationId,
+            actorId: session.user.id,
+            entity: 'PayRate',
+            entityId: id,
+            action: 'INSTRUCTOR_PAY_RATE_UPDATED',
+            metadata: {
+              instructorProfileId: id,
+              type: targetType,
+              amount: Math.round(parsedAmount),
+            },
           },
         })
       }
@@ -404,15 +446,25 @@ export async function DELETE(_req: NextRequest, { params }: Params): Promise<Res
         throw new Error(`Instructor not found: ${id}`)
       }
 
+      const deletedNow = new Date()
+      await tx.payRate.updateMany({
+        where: {
+          organizationId: webCtx.organizationId,
+          instructorProfileId: id,
+          deletedAt: null,
+        },
+        data: { deletedAt: deletedNow, effectiveTo: deletedNow },
+      })
+
       await tx.instructorProfile.update({
         where: { id },
-        data: { deletedAt: new Date(), deletedBy: session.user.id },
+        data: { deletedAt: deletedNow, deletedBy: session.user.id },
       })
 
       if (existing.staffProfileId) {
         await tx.staffProfile.update({
           where: { id: existing.staffProfileId },
-          data: { deletedAt: new Date(), deletedBy: session.user.id },
+          data: { deletedAt: deletedNow, deletedBy: session.user.id },
         })
       }
     })

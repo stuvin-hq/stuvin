@@ -204,6 +204,16 @@ const TENANT_MODELS = new Set([
   'usageCounter',
   'userNotificationPreference',
   'workspace',
+  'progressionTrack',
+  'beltLevel',
+  'customerLevelProgress',
+  'promotionEvent',
+  'studioExpense',
+  'posShift',
+  'cashDrawerMovement',
+  'studioApiKey',
+  'webhookEndpoint',
+  'webhookDelivery',
 ])
 
 // Models có soft delete (deletedAt)
@@ -246,6 +256,10 @@ const SOFT_DELETE_MODELS = new Set([
   'payRate',
   'paymentPlan',
   'posOrder',
+  'progressionTrack',
+  'beltLevel',
+  'studioExpense',
+  'webhookEndpoint',
   'referralCode',
   'resource',
   'room',

@@ -32,6 +32,7 @@ export function PayrollDrawer({ periodId, onClose }: PayrollDrawerProps) {
   const isEn = locale === 'en'
 
   const [showAddAllowance, setShowAddAllowance] = useState(false)
+  const [confirmingApprove, setConfirmingApprove] = useState(false)
   const queryClient = useQueryClient()
 
   const { data: periodData, isLoading } = useQuery({
@@ -54,9 +55,17 @@ export function PayrollDrawer({ periodId, onClose }: PayrollDrawerProps) {
   if (!periodId) return null
 
   const handleApprove = () => {
-    if (confirm(isEn ? 'Approve and lock this payroll period? It cannot be modified afterwards.' : 'Xác nhận duyệt và khóa kỳ lương này? Sau khi khóa sẽ không thể sửa đổi.')) {
-      approveMutation.mutate()
+    if (!confirmingApprove) {
+      setConfirmingApprove(true)
+      return
     }
+    setConfirmingApprove(false)
+    approveMutation.mutate()
+  }
+
+  const handleExportCsv = () => {
+    if (!periodId) return
+    window.location.href = `/api/payroll/periods/${encodeURIComponent(periodId)}/bank-export`
   }
 
   const formatPayrollMoney = (amount: number) => {
@@ -168,14 +177,28 @@ export function PayrollDrawer({ periodId, onClose }: PayrollDrawerProps) {
 
         {/* Footer actions */}
         <div style={{
-          padding: '16px 20px', borderTop: '1px solid var(--color-border)', display: 'flex', gap: '10px', flexShrink: 0, justifyContent: 'flex-end'
+          padding: '16px 20px', borderTop: '1px solid var(--color-border)', display: 'flex', gap: '10px', flexShrink: 0, justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center'
         }}>
-          <Button variant="outlined" onClick={() => setShowAddAllowance(true)} disabled={period?.status === 'LOCKED'}>
-            {isEn ? '+ Add Allowance' : '+ Thêm phụ cấp'}
+          <Button variant="secondary" onClick={handleExportCsv} disabled={!period?.lines?.length}>
+            {isEn ? 'Export CSV / Bank Sheet' : 'Xuất CSV / Bảng chuyển lương'}
           </Button>
-          <Button variant="primary" onClick={handleApprove} disabled={period?.status === 'LOCKED' || period?.status === 'DRAFT' || approveMutation.isPending}>
-            {approveMutation.isPending ? (isEn ? 'Processing...' : 'Đang xử lý...') : (isEn ? 'Approve & Lock' : 'Duyệt & Khóa kỳ lương')}
-          </Button>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <Button variant="outlined" onClick={() => setShowAddAllowance(true)} disabled={period?.status === 'LOCKED'}>
+              {isEn ? '+ Add Allowance' : '+ Thêm phụ cấp'}
+            </Button>
+            {confirmingApprove && (
+              <Button variant="outlined" onClick={() => setConfirmingApprove(false)}>
+                {isEn ? 'Cancel' : 'Hủy'}
+              </Button>
+            )}
+            <Button variant="primary" onClick={handleApprove} disabled={period?.status === 'LOCKED' || period?.status === 'DRAFT' || approveMutation.isPending}>
+              {approveMutation.isPending
+                ? (isEn ? 'Processing...' : 'Đang xử lý...')
+                : confirmingApprove
+                ? (isEn ? 'Confirm Lock Period' : 'Xác nhận khóa kỳ lương')
+                : (isEn ? 'Approve & Lock' : 'Duyệt & Khóa kỳ lương')}
+            </Button>
+          </div>
         </div>
       </aside>
 

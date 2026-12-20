@@ -99,12 +99,12 @@ interface UpcomingClassItem {
   classScheduleId?: string
   className: string
   teacherId?: string | null
-  teacherName: string
+  teacherName?: string | null
   startsAt: string
   endsAt: string
-  roomName?: string
+  roomName?: string | null
   locationId?: string | null
-  locationName?: string
+  locationName?: string | null
   enrolledCount: number
   maxCapacity?: number
   capacity?: number
@@ -118,7 +118,7 @@ interface UpcomingAppointmentItem {
   studentId?: string | null
   studentName: string
   teacherId?: string | null
-  teacherName: string
+  teacherName?: string | null
   startAt: string
   status: string
 }
@@ -126,10 +126,14 @@ interface UpcomingAppointmentItem {
 interface ActivityItem {
   id: string
   actorName?: string
+  actorNameEn?: string
+  actorNameVi?: string
   actorHref?: string | null
   actionText?: string
   actionTextVi?: string
   targetName?: string | null
+  targetNameEn?: string | null
+  targetNameVi?: string | null
   targetHref?: string | null
   title: string
   titleEn?: string
@@ -293,11 +297,22 @@ function IntervalPopover({
   onClose,
   isEn,
 }: IntervalPopoverProps) {
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
+
   return (
     <div className="relative">
       <button
         type="button"
         onClick={onToggle}
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
         className="w-7 h-7 rounded-full border border-[var(--border-default)] hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center justify-center bg-[var(--bg-surface)] shadow-xs"
         title={isEn ? 'Change interval' : 'Chọn khoảng thời gian'}
       >
@@ -376,11 +391,16 @@ export function DashboardOverviewClient() {
   const [taskLoading, setTaskLoading] = useState(false)
   const [taskError, setTaskError] = useState<string | null>(null)
 
+  const formatLocalDateTimeInput = (d: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
+
   const openAddTaskModal = () => {
     const d = new Date()
     d.setDate(d.getDate() + 1)
-    d.setHours(17, 38, 0, 0)
-    setNewTaskDueDate(d.toISOString().slice(0, 16))
+    d.setHours(17, 0, 0, 0)
+    setNewTaskDueDate(formatLocalDateTimeInput(d))
     setNewTaskSendReminder(true)
     setTaskError(null)
     setShowAddTaskModal(true)
@@ -398,8 +418,23 @@ export function DashboardOverviewClient() {
     setNewTaskStudentId('')
   }
 
+  // Close Add Task modal on Escape
+  useEffect(() => {
+    if (!showAddTaskModal) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAddTaskModal()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showAddTaskModal])
+
   // Fetch complete Dashboard data dynamically from single route
-  const { data: dashboardData } = useQuery<DashboardApiResponse>({
+  const {
+    data: dashboardData,
+    isLoading: isDashboardLoading,
+    isError: isDashboardError,
+    refetch: refetchDashboard,
+  } = useQuery<DashboardApiResponse>({
     queryKey: ['admin-dashboard-data', overviewInterval, salesInterval],
     queryFn: async () => {
       const res = await fetch(`/api/dashboard?overviewInterval=${overviewInterval}&salesInterval=${salesInterval}`)
@@ -439,16 +474,23 @@ export function DashboardOverviewClient() {
   // Selected task for Task Detail Modal
   const [selectedTask, setSelectedTask] = useState<StaffTaskItem | null>(null)
   const [localTasks, setLocalTasks] = useState<StaffTaskItem[] | null>(null)
+  const [taskActionError, setTaskActionError] = useState<string | null>(null)
+  const [sessionCompletedTasks, setSessionCompletedTasks] = useState<Record<string, StaffTaskItem>>({})
 
   useEffect(() => {
-    if (dashboardData?.tasks && localTasks === null) {
-      setLocalTasks(dashboardData.tasks)
+    if (dashboardData?.tasks) {
+      setLocalTasks(() => {
+        const serverTasks = dashboardData.tasks
+        const serverIds = new Set(serverTasks.map((t) => t.id))
+        const retainedDone = Object.values(sessionCompletedTasks).filter((t) => !serverIds.has(t.id))
+        return [...serverTasks, ...retainedDone]
+      })
     }
-  }, [dashboardData?.tasks, localTasks])
+  }, [dashboardData?.tasks, sessionCompletedTasks])
 
   const displayTasks = localTasks !== null ? localTasks : (dashboardData?.tasks || [])
 
-  // Toggle Task mutation with Optimistic Update (retains task in list with strikethrough & completed badge until page refresh)
+  // Toggle Task mutation with Optimistic Update & Rollback on Error
   const toggleTaskMutation = useMutation({
     mutationFn: async ({ taskId, currentStatus }: { taskId: string; currentStatus: string }) => {
       const nextStatus = currentStatus === 'DONE' ? 'TODO' : 'DONE'
@@ -457,25 +499,57 @@ export function DashboardOverviewClient() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus }),
       })
-      if (!res.ok) throw new Error('Failed to update task')
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null)
+        throw new Error(errBody?.error || (isEn ? 'Failed to update task' : 'Không thể cập nhật công việc'))
+      }
       return res.json()
     },
     onMutate: async ({ taskId, currentStatus }) => {
+      setTaskActionError(null)
+      const previousTasks = localTasks
       const nextStatus = currentStatus === 'DONE' ? 'TODO' : 'DONE'
+      const targetTask = displayTasks.find((t) => t.id === taskId)
+      if (targetTask) {
+        if (nextStatus === 'DONE') {
+          setSessionCompletedTasks((prev) => ({ ...prev, [taskId]: { ...targetTask, status: 'DONE' } }))
+        } else {
+          setSessionCompletedTasks((prev) => {
+            const copy = { ...prev }
+            delete copy[taskId]
+            return copy
+          })
+        }
+      }
       setLocalTasks((prev) =>
-        prev ? prev.map((t) => (t.id === taskId ? { ...t, status: nextStatus } : t)) : null
+        (prev ?? displayTasks).map((t) => (t.id === taskId ? { ...t, status: nextStatus } : t))
       )
       if (selectedTask && selectedTask.id === taskId) {
         setSelectedTask((prev) => (prev ? { ...prev, status: nextStatus } : null))
       }
+      return { previousTasks, taskId, previousStatus: currentStatus }
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previousTasks) {
+        setLocalTasks(ctx.previousTasks)
+      }
+      if (ctx?.taskId) {
+        setSessionCompletedTasks((prev) => {
+          const copy = { ...prev }
+          delete copy[ctx.taskId]
+          return copy
+        })
+      }
+      setTaskActionError(err instanceof Error ? err.message : (isEn ? 'Failed to update task' : 'Không thể cập nhật công việc'))
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['studio-tasks'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-kpis'] })
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
     },
   })
 
-  // Explicit Task Status mutation (supports TODO, IN_PROGRESS, DONE)
+  // Explicit Task Status mutation (supports TODO, IN_PROGRESS, DONE) with Rollback on Error
   const updateTaskStatusMutation = useMutation({
     mutationFn: async ({ taskId, status }: { taskId: string; status: string }) => {
       const res = await fetch(`/api/tasks/${taskId}`, {
@@ -483,20 +557,45 @@ export function DashboardOverviewClient() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       })
-      if (!res.ok) throw new Error('Failed to update task status')
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null)
+        throw new Error(errBody?.error || (isEn ? 'Failed to update task status' : 'Không thể cập nhật trạng thái công việc'))
+      }
       return res.json()
     },
     onMutate: async ({ taskId, status }) => {
+      setTaskActionError(null)
+      const previousTasks = localTasks
+      const targetTask = displayTasks.find((t) => t.id === taskId)
+      if (targetTask) {
+        if (status === 'DONE') {
+          setSessionCompletedTasks((prev) => ({ ...prev, [taskId]: { ...targetTask, status: 'DONE' } }))
+        } else {
+          setSessionCompletedTasks((prev) => {
+            const copy = { ...prev }
+            delete copy[taskId]
+            return copy
+          })
+        }
+      }
       setLocalTasks((prev) =>
-        prev ? prev.map((t) => (t.id === taskId ? { ...t, status } : t)) : null
+        (prev ?? displayTasks).map((t) => (t.id === taskId ? { ...t, status } : t))
       )
       if (selectedTask && selectedTask.id === taskId) {
         setSelectedTask((prev) => (prev ? { ...prev, status } : null))
       }
+      return { previousTasks, taskId }
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previousTasks) {
+        setLocalTasks(ctx.previousTasks)
+      }
+      setTaskActionError(err instanceof Error ? err.message : (isEn ? 'Failed to update task status' : 'Không thể cập nhật trạng thái công việc'))
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['studio-tasks'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-kpis'] })
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
     },
   })
 
@@ -507,13 +606,14 @@ export function DashboardOverviewClient() {
     setTaskLoading(true)
     setTaskError(null)
     try {
+      const dueDateIso = newTaskDueDate ? new Date(newTaskDueDate).toISOString() : undefined
       const res = await fetch('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: newTaskTitle.trim(),
           description: newTaskDesc.trim() || undefined,
-          dueDate: newTaskDueDate || undefined,
+          dueDate: dueDateIso,
           assigneeId: newTaskAssigneeId || undefined,
           classId: newTaskClassId || undefined,
           studentId: newTaskStudentId || undefined,
@@ -528,8 +628,8 @@ export function DashboardOverviewClient() {
           title: newTaskTitle.trim(),
           description: newTaskDesc.trim() || null,
           status: 'TODO',
-          dueDate: newTaskDueDate ? new Date(newTaskDueDate).toISOString() : null,
-          createdAt: new Date().toISOString(),
+          dueDate: dueDateIso || null,
+          createdAt: createdTaskObj?.createdAt || new Date().toISOString(),
           assigneeId: newTaskAssigneeId || null,
           assigneeName: taskFormStaff.find((s) => s.id === newTaskAssigneeId)?.fullName || null,
           classId: newTaskClassId || null,
@@ -541,6 +641,7 @@ export function DashboardOverviewClient() {
         setLocalTasks((prev) => (prev ? [newTaskItem, ...prev] : [newTaskItem]))
         closeAddTaskModal()
         queryClient.invalidateQueries({ queryKey: ['studio-tasks'] })
+        queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
       } else {
         const errData = await res.json().catch(() => null)
         setTaskError(errData?.error || (isEn ? 'Failed to create task' : 'Không thể tạo công việc'))
@@ -558,12 +659,19 @@ export function DashboardOverviewClient() {
     )
     setSelectedTask(updated)
     queryClient.invalidateQueries({ queryKey: ['studio-tasks'] })
+    queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
   }
 
   const handleTaskDeletedInModal = (deletedId: string) => {
+    setSessionCompletedTasks((prev) => {
+      const copy = { ...prev }
+      delete copy[deletedId]
+      return copy
+    })
     setLocalTasks((prev) => (prev ? prev.filter((t) => t.id !== deletedId) : null))
     setSelectedTask(null)
     queryClient.invalidateQueries({ queryKey: ['studio-tasks'] })
+    queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
   }
 
   // Safe accessors with zero fallback
@@ -596,25 +704,40 @@ export function DashboardOverviewClient() {
 
   // Compute SVG coordinates for the Sales Trend Line Chart
   const days = sales7Days.days || []
-  const maxSales = Math.max(...days.map((d) => d.amount), 4)
+  const actualMaxSales = Math.max(...days.map((d) => d.amount), 0)
+  const maxSales = actualMaxSales > 0 ? actualMaxSales : 1
   const chartHeight = 180
   const chartWidth = 540
   const paddingX = 40
   const paddingY = 20
 
   const points = days.map((day, idx) => {
-    const x = paddingX + (idx / Math.max(days.length - 1, 1)) * (chartWidth - paddingX * 2)
-    const y = chartHeight - paddingY - (day.amount / maxSales) * (chartHeight - paddingY * 2)
+    const x =
+      days.length === 1
+        ? chartWidth / 2
+        : paddingX + (idx / Math.max(days.length - 1, 1)) * (chartWidth - paddingX * 2)
+    const y =
+      actualMaxSales > 0
+        ? chartHeight - paddingY - (day.amount / maxSales) * (chartHeight - paddingY * 2)
+        : chartHeight - paddingY
     return { x, y, day }
   })
 
-  const linePath = points.length > 0
-    ? points.reduce((acc, curr, idx) => (idx === 0 ? `M ${curr.x} ${curr.y}` : `${acc} L ${curr.x} ${curr.y}`), '')
-    : ''
+  const linePath =
+    points.length > 1
+      ? points.reduce((acc, curr, idx) => (idx === 0 ? `M ${curr.x} ${curr.y}` : `${acc} L ${curr.x} ${curr.y}`), '')
+      : ''
 
-  const areaPath = points.length > 0
-    ? `${linePath} L ${points[points.length - 1]!.x} ${chartHeight - paddingY} L ${points[0]!.x} ${chartHeight - paddingY} Z`
-    : ''
+  const areaPath =
+    points.length > 1
+      ? `${linePath} L ${points[points.length - 1]!.x} ${chartHeight - paddingY} L ${points[0]!.x} ${chartHeight - paddingY} Z`
+      : ''
+
+  const shouldShowXAxisLabel = (idx: number, total: number) => {
+    if (total <= 10) return true
+    const step = Math.ceil(total / 6)
+    return idx === 0 || idx === total - 1 || idx % step === 0
+  }
 
   const todoListCard = (
     <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] overflow-hidden shadow-[var(--shadow-card)]">
@@ -640,6 +763,19 @@ export function DashboardOverviewClient() {
           </button>
         </div>
       </div>
+
+      {taskActionError && (
+        <div className="mx-5 mt-3 p-2.5 rounded-xl bg-[var(--state-danger-bg)] text-[var(--state-danger-text)] text-xs font-medium flex items-center justify-between gap-2">
+          <span>{taskActionError}</span>
+          <button
+            type="button"
+            onClick={() => setTaskActionError(null)}
+            className="text-current opacity-70 hover:opacity-100 cursor-pointer border-none bg-transparent p-0"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       {displayTasks.length === 0 ? (
         <div className="px-5 py-6 text-xs text-[var(--text-muted)]">
@@ -757,7 +893,7 @@ export function DashboardOverviewClient() {
     </div>
   )
 
-  if (!mounted) {
+  if (!mounted || (isDashboardLoading && !dashboardData)) {
     return (
       <div className="space-y-6 max-w-7xl mx-auto pb-16 animate-pulse font-inter">
         <div className="h-8 bg-[var(--bg-surface-muted)] rounded-xl w-40" />
@@ -775,12 +911,37 @@ export function DashboardOverviewClient() {
     )
   }
 
+  if (isDashboardError && !dashboardData) {
+    return (
+      <div className="space-y-6 max-w-7xl mx-auto pb-16 font-inter">
+        <h1 className="text-2xl font-extrabold text-[var(--text-primary)] tracking-tight font-manrope">
+          {isEn ? 'Dashboard' : 'Tổng quan'}
+        </h1>
+        <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-8 text-center space-y-3 shadow-[var(--shadow-card)]">
+          <p className="text-sm font-semibold text-[var(--text-primary)]">
+            {isEn ? 'Unable to load dashboard data.' : 'Không thể tải dữ liệu tổng quan.'}
+          </p>
+          <p className="text-xs text-[var(--text-muted)]">
+            {isEn ? 'Please check your connection and try again.' : 'Vui lòng kiểm tra kết nối và thử lại.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void refetchDashboard()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer border-none"
+          >
+            {isEn ? 'Retry' : 'Thử lại'}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6 font-inter max-w-7xl mx-auto pb-16">
       {/* ── 1. TOP HEADER (CLEAN, NO REFRESH/ACTIONS BUTTONS) ── */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-extrabold text-[var(--text-primary)] tracking-tight font-manrope">
-          Dashboard
+          {isEn ? 'Dashboard' : 'Tổng quan'}
         </h1>
       </div>
 
@@ -964,27 +1125,27 @@ export function DashboardOverviewClient() {
                     </div>
 
                     {/* Class name (link) + teacher (link) + location (link) */}
-                    <div className="text-xs text-[var(--text-secondary)]">
+                    <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
                       <Link
                         href={`/classes/${cls.classScheduleId || cls.id}`}
-                        className="font-semibold !text-[var(--brand-primary)] hover:underline no-underline"
+                        className="inline-block font-semibold !text-[var(--brand-primary)] hover:underline no-underline"
                       >
-                        {cls.className}
+                        {cls.className || (isEn ? 'Class' : 'Lớp học')}
                       </Link>
                       {' '}
                       {isEn ? 'with' : 'cùng'}{' '}
                       <Link
-                        href={cls.teacherId ? `/teachers/${cls.teacherId}` : '/team'}
-                        className="font-medium text-[var(--text-secondary)] hover:!text-[var(--brand-primary)] hover:underline no-underline"
+                        href={cls.teacherId ? `/teachers/${cls.teacherId}` : '/teachers'}
+                        className="inline-block font-medium text-[var(--text-secondary)] hover:!text-[var(--brand-primary)] hover:underline no-underline"
                       >
-                        {cls.teacherName}
+                        {cls.teacherName || (isEn ? 'Instructor' : 'Huấn luyện viên')}
                       </Link>
                       {cls.locationName && (
                         <>
                           {' '}{isEn ? 'at' : 'tại'}{' '}
                           <Link
                             href="/settings?tab=locations"
-                            className="font-medium text-[var(--text-secondary)] hover:!text-[var(--brand-primary)] hover:underline no-underline"
+                            className="inline-block font-medium text-[var(--text-secondary)] hover:!text-[var(--brand-primary)] hover:underline no-underline"
                           >
                             {cls.locationName}
                           </Link>
@@ -1056,14 +1217,14 @@ export function DashboardOverviewClient() {
                         href="/appointments"
                         className="font-semibold !text-[var(--brand-primary)] hover:underline no-underline"
                       >
-                        {apt.serviceName}
+                        {apt.serviceName || (isEn ? 'Private Appointment' : 'Kèm riêng 1-1')}
                       </Link>
                       {' '}{isEn ? 'with' : 'cùng'}{' '}
                       <Link
-                        href={apt.teacherId ? `/teachers/${apt.teacherId}` : '/team'}
+                        href={apt.teacherId ? `/teachers/${apt.teacherId}` : '/teachers'}
                         className="font-medium text-[var(--text-secondary)] hover:!text-[var(--brand-primary)] hover:underline no-underline"
                       >
-                        {apt.teacherName}
+                        {apt.teacherName || (isEn ? 'Instructor' : 'Huấn luyện viên')}
                       </Link>
                     </div>
 
@@ -1071,7 +1232,12 @@ export function DashboardOverviewClient() {
                     <div className="flex items-center gap-1.5 mt-1.5">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-[var(--bg-surface-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
                         <User size={11} />
-                        1 {isEn ? 'attendee' : 'người'}
+                        {((apt as { attendeeCount?: number }).attendeeCount ?? 1)}{' '}
+                        {isEn
+                          ? ((apt as { attendeeCount?: number }).attendeeCount ?? 1) === 1
+                            ? 'attendee'
+                            : 'attendees'
+                          : 'người'}
                       </span>
                       {renderAppointmentStatusBadge(apt.status, isEn)}
                     </div>
@@ -1186,7 +1352,7 @@ export function DashboardOverviewClient() {
                     {/* Horizontal Grid lines */}
                     {[0.25, 0.5, 0.75, 1.0].map((frac, idx) => {
                       const y = chartHeight - paddingY - frac * (chartHeight - paddingY * 2)
-                      const tickValue = Math.round(maxSales * frac)
+                      const tickValue = actualMaxSales > 0 ? Math.round(actualMaxSales * frac) : 0
                       return (
                         <g key={idx}>
                           <line
@@ -1198,16 +1364,18 @@ export function DashboardOverviewClient() {
                             strokeDasharray="3 3"
                             strokeWidth="1"
                           />
-                          <text
-                            x={paddingX - 8}
-                            y={y + 3}
-                            textAnchor="end"
-                            fill="var(--text-muted)"
-                            fontSize="9"
-                            fontFamily="var(--font-inter)"
-                          >
-                            {tickValue >= 1000000 ? `${(tickValue / 1000000).toFixed(0)}M` : tickValue >= 1000 ? `${(tickValue / 1000).toFixed(0)}k` : tickValue}
-                          </text>
+                          {(actualMaxSales > 0 || idx === 0) && (
+                            <text
+                              x={paddingX - 8}
+                              y={actualMaxSales > 0 ? y + 3 : chartHeight - paddingY + 3}
+                              textAnchor="end"
+                              fill="var(--text-muted)"
+                              fontSize="9"
+                              fontFamily="var(--font-inter)"
+                            >
+                              {tickValue >= 1000000 ? `${(tickValue / 1000000).toFixed(1).replace(/\.0$/, '')}M` : tickValue >= 1000 ? `${(tickValue / 1000).toFixed(0)}k` : tickValue}
+                            </text>
+                          )}
                         </g>
                       )
                     })}
@@ -1257,6 +1425,9 @@ export function DashboardOverviewClient() {
 
                     {/* X Axis Labels */}
                     {points.map((pt, idx) => {
+                      if (!shouldShowXAxisLabel(idx, days.length) && hoveredPoint?.date !== pt.day.date) {
+                        return null
+                      }
                       const displayDayName = isEn ? (pt.day.dayName || 'Day') : (pt.day.dayNameVi || pt.day.dayName || 'Ngày')
                       return (
                         <text
@@ -1269,7 +1440,7 @@ export function DashboardOverviewClient() {
                           fontWeight={hoveredPoint?.date === pt.day.date ? '700' : '500'}
                           fontFamily="var(--font-inter)"
                         >
-                          {days.length <= 7 ? displayDayName : pt.day.date.slice(8)}
+                          {days.length <= 7 ? displayDayName : pt.day.date.slice(5)}
                         </text>
                       )
                     })}
@@ -1277,7 +1448,7 @@ export function DashboardOverviewClient() {
 
                   {/* Tooltip on Hover */}
                   {hoveredPoint && (
-                    <div className="absolute top-2 right-2 bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-[var(--shadow-dropdown)] px-3 py-1.5 rounded-xl text-xs space-y-0.5 animate-in fade-in z-20">
+                    <div className="absolute top-2 right-2 bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-[var(--shadow-dropdown)] px-3 py-1.5 rounded-xl text-xs space-y-0.5 animate-in fade-in z-20 pointer-events-none">
                       <p className="font-bold text-[var(--text-primary)] font-manrope">
                         {formatMoney(hoveredPoint.amount, currency)}
                       </p>
@@ -1292,15 +1463,31 @@ export function DashboardOverviewClient() {
 
             {/* View Mode 2: Bar Chart (English Day Names in EN, Vietnamese in VI) */}
             {chartViewMode === 'bar' && (
-              <div className="space-y-2 pt-2">
-                <div className="flex items-end gap-1.5 sm:gap-2 h-[200px] pt-4 px-2">
+              <div className="space-y-2 pt-2 relative">
+                {hoveredPoint && (
+                  <div className="absolute top-0 right-2 bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-[var(--shadow-dropdown)] px-3 py-1.5 rounded-xl text-xs space-y-0.5 z-20 pointer-events-none">
+                    <p className="font-bold text-[var(--text-primary)] font-manrope">
+                      {formatMoney(hoveredPoint.amount, currency)}
+                    </p>
+                    <p className="text-[10px] text-[var(--text-muted)]">
+                      {hoveredPoint.dateLabel} ({isEn ? hoveredPoint.dayName : (hoveredPoint.dayNameVi || hoveredPoint.dayName)}) · {hoveredPoint.bookingsCount} {isEn ? 'bookings' : 'đơn'}
+                    </p>
+                  </div>
+                )}
+                <div className="flex items-end gap-1 sm:gap-1.5 h-[200px] pt-4 px-2">
                   {days.map((d, i) => {
-                    const pct = maxSales > 0 ? Math.max((d.amount / maxSales) * 100, 4) : 4
+                    const pct = actualMaxSales > 0 ? Math.max((d.amount / actualMaxSales) * 100, d.amount > 0 ? 6 : 2) : 2
                     const isToday = i === days.length - 1
                     const displayDayName = isEn ? (d.dayName || 'Day') : (d.dayNameVi || d.dayName || 'Ngày')
+                    const showLabel = shouldShowXAxisLabel(i, days.length)
 
                     return (
-                      <div key={d.date} className="flex-1 flex flex-col items-center gap-2 h-full justify-end group">
+                      <div
+                        key={d.date}
+                        onMouseEnter={() => setHoveredPoint(d)}
+                        onMouseLeave={() => setHoveredPoint(null)}
+                        className={`flex-1 min-w-0 flex flex-col items-center gap-2 h-full justify-end group ${days.length === 1 ? 'max-w-[72px] mx-auto' : ''}`}
+                      >
                         <div
                           title={`${d.dateLabel} (${displayDayName}): ${formatMoney(d.amount, currency)}`}
                           style={{ height: `${pct}%` }}
@@ -1310,8 +1497,8 @@ export function DashboardOverviewClient() {
                               : 'bg-[var(--brand-surface)] group-hover:bg-[var(--brand-primary)]/80'
                           }`}
                         />
-                        <span className={`text-[10px] font-inter ${isToday ? 'font-bold text-[var(--brand-primary)]' : 'text-[var(--text-muted)]'}`}>
-                          {days.length <= 7 ? displayDayName : d.date.slice(8)}
+                        <span className={`text-[10px] font-inter h-3.5 leading-none ${isToday ? 'font-bold text-[var(--brand-primary)]' : 'text-[var(--text-muted)]'}`}>
+                          {showLabel ? (days.length <= 7 ? displayDayName : d.date.slice(8)) : ''}
                         </span>
                       </div>
                     )
@@ -1322,7 +1509,7 @@ export function DashboardOverviewClient() {
 
             {/* View Mode 3: Table View */}
             {chartViewMode === 'table' && (
-              <div className="rounded-xl border border-[var(--border-default)] overflow-hidden">
+              <div className="rounded-xl border border-[var(--border-default)] overflow-hidden max-h-[260px] overflow-y-auto">
                 <table className="w-full text-left">
                   <thead>
                     <tr className="bg-[var(--bg-surface-muted)] border-b border-[var(--border-default)] text-[11px] font-semibold text-[var(--text-secondary)]">
@@ -1375,10 +1562,10 @@ export function DashboardOverviewClient() {
                   const isLast = idx === Math.min(recentActivities.length, 8) - 1
 
                   // Actor name & fallback href
-                  let actorName = act.actorName || ''
+                  let actorName = (isEn ? (act.actorNameEn || act.actorName) : (act.actorNameVi || act.actorName)) || ''
                   let actorHref = act.actorHref || null
                   let actionText = (isEn ? act.actionText : (act.actionTextVi || act.actionText)) || ''
-                  let targetName = act.targetName || ''
+                  let targetName = (isEn ? (act.targetNameEn || act.targetName) : (act.targetNameVi || act.targetName)) || ''
                   let targetHref = act.targetHref || null
 
                   // If old format (plain string in title/titleEn):
@@ -1454,8 +1641,19 @@ export function DashboardOverviewClient() {
 
       {/* ── ADD TASK MODAL — Full Featured ── */}
       {showAddTaskModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeAddTaskModal()
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isEn ? 'Add task' : 'Thêm việc cần làm'}
+            className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Modal Header */}
             <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-[var(--border-subtle)]">
               <h3 className="text-base font-bold text-[var(--text-primary)] font-manrope">

@@ -899,7 +899,7 @@ export class AttendanceService {
         return { success: false, reason: 'NOT_ENROLLED' }
       }
 
-      // Idempotency Key validation & conflict check
+      // Idempotency Key validation & conflict check (bounded in-memory guard + DB check when available)
       if (input.idempotencyKey) {
         const fullIdemKey = `${ctx.organizationId}:${input.idempotencyKey}`
         const existingIdem = AttendanceService.idempotencyRegistry.get(fullIdemKey)
@@ -911,10 +911,39 @@ export class AttendanceService {
             return { success: false, reason: 'IDEMPOTENCY_CONFLICT' }
           }
         } else {
+          if (AttendanceService.idempotencyRegistry.size >= 5000) {
+            const firstKey = AttendanceService.idempotencyRegistry.keys().next().value
+            if (firstKey) AttendanceService.idempotencyRegistry.delete(firstKey)
+          }
           AttendanceService.idempotencyRegistry.set(fullIdemKey, {
             studentId: eligibleStudentId,
             classSessionId: qrPayload.classSessionId,
           })
+        }
+      }
+
+      // Validate linked entitlement is still active & unexpired when real Prisma tx is available
+      const txAny = (txRepo as unknown as { db?: { enrollment?: { findFirst?: (...args: unknown[]) => Promise<{ entitlement?: { status: string; validUntil: Date | null } | null } | null> } } }).db
+      if (txAny?.enrollment?.findFirst) {
+        const linkedEnrollment = await txAny.enrollment.findFirst({
+          where: {
+            organizationId: ctx.organizationId,
+            customerProfileId: eligibleStudentId,
+            classScheduleId: session.classScheduleId,
+            status: { in: ['ACTIVE', 'BOOKED'] },
+            deletedAt: null,
+          },
+          select: {
+            entitlement: { select: { status: true, validUntil: true } },
+          },
+        }).catch(() => null)
+        const ent = linkedEnrollment?.entitlement
+        if (ent) {
+          const isAllowedStatus = ent.status === 'ACTIVE' || ent.status === 'TRIAL'
+          const isExpired = ent.validUntil ? ent.validUntil.getTime() < (options?.now ?? new Date()).getTime() : false
+          if (!isAllowedStatus || isExpired) {
+            return { success: false, reason: 'ENTITLEMENT_INACTIVE' }
+          }
         }
       }
 

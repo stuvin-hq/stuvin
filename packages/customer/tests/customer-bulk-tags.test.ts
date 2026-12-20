@@ -8,6 +8,16 @@ describe('P1.2-B Task B3 — Customer Bulk Tag Assignment & Tenant Security Suit
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: any) => {
+      const tx = Object.assign(Object.create(prisma), {
+        $executeRawUnsafe: vi.fn().mockResolvedValue(1),
+        customerProfile: prisma.customerProfile,
+        customerTagDefinition: prisma.customerTagDefinition,
+        customerTagAssignment: prisma.customerTagAssignment,
+        auditLogBusiness: prisma.auditLogBusiness,
+      })
+      return cb(tx)
+    })
   })
 
   it('1. Successfully assigns tags to multiple customers belonging to the tenant', async () => {
@@ -24,14 +34,7 @@ describe('P1.2-B Task B3 — Customer Bulk Tag Assignment & Tenant Security Suit
 
     vi.spyOn(prisma.customerProfile, 'findMany').mockResolvedValue(validCustomers as any)
     vi.spyOn(prisma.customerTagDefinition, 'findFirst').mockResolvedValue(mockTag as any)
-    vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: any) => {
-      const tx = {
-        customerTagAssignment: {
-          upsert: vi.fn().mockResolvedValue({ id: 'assign_1' }),
-        },
-      }
-      return cb(tx)
-    })
+    vi.spyOn(prisma.customerTagAssignment, 'upsert').mockResolvedValue({ id: 'assign_1' } as any)
     vi.spyOn(prisma.auditLogBusiness, 'create').mockResolvedValue({ id: 'audit_1' } as any)
 
     const result = await CustomerTagService.bulkProcessTags({
@@ -58,14 +61,7 @@ describe('P1.2-B Task B3 — Customer Bulk Tag Assignment & Tenant Security Suit
       organizationId: orgA,
     } as any)
 
-    vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: any) => {
-      const tx = {
-        customerTagAssignment: {
-          upsert: vi.fn().mockResolvedValue({ id: 'assign_1' }),
-        },
-      }
-      return cb(tx)
-    })
+    vi.spyOn(prisma.customerTagAssignment, 'upsert').mockResolvedValue({ id: 'assign_1' } as any)
     vi.spyOn(prisma.auditLogBusiness, 'create').mockResolvedValue({ id: 'audit_1' } as any)
 
     const result = await CustomerTagService.bulkProcessTags({

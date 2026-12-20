@@ -18,9 +18,11 @@ import {
   useColorScheme,
 } from 'react-native'
 import { mobileApiClient } from '../services/api'
+import { tenantService } from '../services/tenant'
 import { SegmentedControl } from '../components/SegmentedControl'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface MembershipsScreenProps {
   onNavigate: (screen: AppScreen, params?: RouteParams) => void
@@ -75,6 +77,8 @@ interface CatalogResponseItem {
 
 export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l, t, dateLocale } = useLanguage()
+  const activeTenant = tenantService.getActiveTenant()
   const [activeTab, setActiveTab] = useState<'my' | 'packages'>('my')
   const [loading, setLoading] = useState<boolean>(true)
   const [actionInProgress, setActionInProgress] = useState<string | null>(null)
@@ -115,7 +119,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
     } catch {
       setMyMemberships([])
       setCatalog([])
-      setLoadError('Không thể tải gói hội viên. Vui lòng thử lại.')
+      setLoadError(l('Không thể tải gói hội viên. Vui lòng thử lại.', 'Unable to load memberships. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -137,21 +141,30 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
         setMyMemberships((prev) =>
           prev.map((m) => (m.id === item.id ? { ...m, status: 'ACTIVE', frozenUntil: null } : m)),
         )
-        Alert.alert('Đã Mở Lại Thẻ!', 'Thẻ tập của bạn đã được kích hoạt lại bình thường.')
+        Alert.alert(
+          l('Đã Mở Lại Thẻ!', 'Membership Resumed'),
+          l('Thẻ tập của bạn đã được kích hoạt lại bình thường.', 'Your membership is now active again.'),
+        )
       } catch {
-        Alert.alert('Không thể mở lại thẻ', 'Vui lòng thử lại hoặc liên hệ studio.')
+        Alert.alert(
+          l('Không thể mở lại thẻ', 'Could not resume membership'),
+          l('Vui lòng thử lại hoặc liên hệ studio.', 'Please try again or contact the studio.'),
+        )
       } finally {
         setActionInProgress(null)
       }
     } else {
       // Freeze confirmation
       Alert.alert(
-        'Tạm Dừng Thẻ Tập',
-        'Chọn thời gian tạm dừng thẻ tập của bạn (hạn sử dụng sẽ được gia hạn tương ứng):',
+        l('Tạm Dừng Thẻ Tập', 'Freeze Membership'),
+        l(
+          'Chọn thời gian tạm dừng thẻ tập của bạn (hạn sử dụng sẽ được gia hạn tương ứng):',
+          'Pause your membership for 14 days (expiration will be extended accordingly):',
+        ),
         [
-          { text: 'Hủy', style: 'cancel' },
+          { text: t('cancel'), style: 'cancel' },
           {
-            text: 'Tạm Dừng 14 Ngày',
+            text: l('Tạm Dừng 14 Ngày', 'Freeze 14 Days'),
             onPress: async () => {
               setActionInProgress(item.id)
               try {
@@ -163,9 +176,12 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                 setMyMemberships((prev) =>
                   prev.map((m) => (m.id === item.id ? { ...m, status: 'FROZEN' } : m)),
                 )
-                Alert.alert('Thành Công', 'Đã tạm dừng thẻ tập 14 ngày.')
+                Alert.alert(t('success'), l('Đã tạm dừng thẻ tập 14 ngày.', 'Membership frozen for 14 days.'))
               } catch {
-                Alert.alert('Không thể tạm dừng thẻ', 'Vui lòng thử lại hoặc liên hệ studio.')
+                Alert.alert(
+                  l('Không thể tạm dừng thẻ', 'Could not freeze membership'),
+                  l('Vui lòng thử lại hoặc liên hệ studio.', 'Please try again or contact the studio.'),
+                )
               } finally {
                 setActionInProgress(null)
               }
@@ -188,13 +204,16 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
         prev.map((m) => (m.id === item.id ? { ...m, autoRenew: nextVal } : m)),
       )
       Alert.alert(
-        'Cập Nhật Tự Động Gia Hạn',
+        l('Cập Nhật Tự Động Gia Hạn', 'Auto-Renew Updated'),
         nextVal
-          ? 'Đã bật tự động gia hạn khi hết buổi tập.'
-          : 'Đã tắt tự động gia hạn.',
+          ? l('Đã bật tự động gia hạn khi hết buổi tập.', 'Auto-renew has been enabled.')
+          : l('Đã tắt tự động gia hạn.', 'Auto-renew has been disabled.'),
       )
     } catch {
-      Alert.alert('Không thể cập nhật', 'Vui lòng thử lại hoặc liên hệ studio.')
+      Alert.alert(
+        l('Không thể cập nhật', 'Update failed'),
+        l('Vui lòng thử lại hoặc liên hệ studio.', 'Please try again or contact the studio.'),
+      )
     } finally {
       setActionInProgress(null)
     }
@@ -204,7 +223,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
     onNavigate('PaymentCheckout', {
       offeringId: offering.id,
       amount: offering.price,
-      purpose: `Mua ${offering.name}`,
+      purpose: `${l('Mua', 'Purchase')} ${offering.name}`,
       serviceName: offering.name,
     })
   }
@@ -225,12 +244,30 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
       >
         <View style={styles.headerRow}>
           {onBack && (
-            <Pressable onPress={onBack} style={styles.backBtn}>
-              <Text style={styles.backText}>❮</Text>
+            <Pressable
+              onPress={onBack}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={t('back')}
+              style={[
+                styles.backBtn,
+                {
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  borderWidth: 1,
+                  borderColor: isDarkMode ? '#334155' : '#e2e8f0',
+                  backgroundColor: isDarkMode ? '#0f172a' : '#f8fafc',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
+              ]}
+            >
+              <Text style={[styles.backText, { color: isDarkMode ? '#f8fafc' : '#0f172a', fontSize: 22 }]}>‹</Text>
             </Pressable>
           )}
           <Text style={[styles.headerTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-            Gói Tập & Hội Viên
+            {l('Gói Tập & Hội Viên', 'Memberships & Passes')}
           </Text>
         </View>
       </View>
@@ -238,8 +275,8 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
       {/* Segmented Control */}
       <SegmentedControl<'my' | 'packages'>
         options={[
-          { id: 'my', label: 'Thẻ của tôi', badge: myMemberships.length },
-          { id: 'packages', label: 'Bảng giá gói' },
+          { id: 'my', label: l('Thẻ của tôi', 'My passes'), badge: myMemberships.length },
+          { id: 'packages', label: l('Bảng giá gói', 'Packages') },
         ]}
         selectedId={activeTab}
         onSelect={setActiveTab}
@@ -286,12 +323,12 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                           { color: isDarkMode ? '#94a3b8' : '#64748b' },
                         ]}
                       >
-                        Hạn sử dụng:{' '}
-                        {item.expiresAt ? new Date(item.expiresAt).toLocaleDateString('vi-VN', {
+                        {l('Hạn sử dụng', 'Expires')}:{' '}
+                        {item.expiresAt ? new Date(item.expiresAt).toLocaleDateString(dateLocale, {
                           day: '2-digit',
                           month: '2-digit',
                           year: 'numeric',
-                        }) : 'Không giới hạn'}
+                        }) : l('Không giới hạn', 'No expiration')}
                       </Text>
                     </View>
 
@@ -307,7 +344,11 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                           { color: isFrozen ? '#b45309' : '#15803d' },
                         ]}
                       >
-                        {isFrozen ? 'Đang Tạm Dừng' : item.status === 'ACTIVE' ? 'Đang Hoạt Động' : item.status}
+                        {isFrozen
+                          ? l('Đang Tạm Dừng', 'Frozen')
+                          : item.status === 'ACTIVE'
+                            ? l('Đang Hoạt Động', 'Active')
+                            : item.status}
                       </Text>
                     </View>
                   </View>
@@ -321,11 +362,11 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                           { color: isFrozen ? '#f59e0b' : '#4f46e5' },
                         ]}
                       >
-                        {item.totalCredits == null ? 'Không giới hạn' : item.remainingCredits ?? 0}{' '}
-                        {item.totalCredits != null && <Text style={styles.creditTotalNum}>/ {item.totalCredits} buổi</Text>}
+                        {item.totalCredits == null ? l('Không giới hạn', 'Unlimited') : item.remainingCredits ?? 0}{' '}
+                        {item.totalCredits != null && <Text style={styles.creditTotalNum}>/ {item.totalCredits} {l('buổi', 'classes')}</Text>}
                       </Text>
                       <Text style={[styles.pctText, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                        {pct == null ? '' : `Còn ${pct}%`}
+                        {pct == null ? '' : `${l('Còn', 'Left')} ${pct}%`}
                       </Text>
                     </View>
 
@@ -351,7 +392,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                           { color: isDarkMode ? '#f8fafc' : '#0f172a' },
                         ]}
                       >
-                        Tự động gia hạn khi hết buổi
+                        {l('Tự động gia hạn khi hết buổi', 'Auto-renew when credits run out')}
                       </Text>
                       <Text
                         style={[
@@ -359,7 +400,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                           { color: isDarkMode ? '#94a3b8' : '#64748b' },
                         ]}
                       >
-                        {item.autoRenew ? 'Đang BẬT' : 'Đang TẮT'}
+                        {item.autoRenew ? l('Đang BẬT', 'ON') : l('Đang TẮT', 'OFF')}
                       </Text>
                     </View>
 
@@ -372,7 +413,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                       ]}
                     >
                       <Text style={styles.togglePillText}>
-                        {item.autoRenew ? 'BẬT' : 'TẮT'}
+                        {item.autoRenew ? l('BẬT', 'ON') : l('TẮT', 'OFF')}
                       </Text>
                     </Pressable>
                   </View>
@@ -391,7 +432,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                         <ActivityIndicator size="small" color="#4f46e5" />
                       ) : (
                         <Text style={[styles.freezeBtnText, { color: isDarkMode ? '#cbd5e1' : '#475569' }]}>
-                          {isFrozen ? 'Mở Lại Thẻ' : 'Tạm Dừng Thẻ'}
+                          {isFrozen ? l('Mở Lại Thẻ', 'Resume Pass') : l('Tạm Dừng Thẻ', 'Freeze Pass')}
                         </Text>
                       )}
                     </Pressable>
@@ -400,7 +441,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                       onPress={() => onNavigate('ClassesSchedule')}
                       style={styles.bookClassBtn}
                     >
-                      <Text style={styles.bookClassBtnText}>Đặt Lớp Ngay</Text>
+                      <Text style={styles.bookClassBtnText}>{l('Đặt Lớp Ngay', 'Book a Class')}</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -410,19 +451,33 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
             {!loading && !loadError && myMemberships.length === 0 && (
               <View style={styles.emptyContainer}>
                 <View style={{ marginBottom: 12 }}>
-                  <StuvinIcon name="CreditCard" size={36} color="#4f46e5" />
+                  <StuvinIcon name={activeTenant ? 'CreditCard' : 'MapPin'} size={36} color="#4f46e5" />
                 </View>
                 <Text style={[styles.emptyTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-                  Chưa có thẻ hội viên
+                  {activeTenant
+                    ? l('Chưa có thẻ hội viên', 'No active memberships')
+                    : l('Bạn chưa tham gia studio nào', "You haven't joined any studio yet")}
                 </Text>
                 <Text style={[styles.emptySub, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                  Hãy chọn một gói tập phù hợp để bắt đầu hành trình cải thiện vóc dáng.
+                  {activeTenant
+                    ? l(
+                        'Chọn gói hội viên hoặc gói buổi tại studio của bạn để đặt lớp thuận tiện hơn.',
+                        'Choose a membership or class pack from your studio to book classes easily.',
+                      )
+                    : l(
+                        'Khám phá và tham gia studio trên STUVIN để xem các gói hội viên và quyền lợi.',
+                        'Discover and join a studio on STUVIN to browse membership packages and perks.',
+                      )}
                 </Text>
                 <Pressable
-                  onPress={() => setActiveTab('packages')}
+                  onPress={() => (activeTenant ? setActiveTab('packages') : onNavigate('DiscoverStudios'))}
                   style={styles.exploreTiersBtn}
                 >
-                  <Text style={styles.exploreTiersText}>Xem Bảng Giá Gói</Text>
+                  <Text style={styles.exploreTiersText}>
+                    {activeTenant
+                      ? l('Xem Bảng Giá Gói', 'Browse Packages')
+                      : l('Khám phá studio', 'Discover studios')}
+                  </Text>
                 </Pressable>
               </View>
             )}
@@ -432,7 +487,29 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
         {activeTab === 'packages' && (
           <View>
             {!loading && !loadError && filteredCatalog.length === 0 && (
-              <Text style={styles.emptyText}>Studio hiện chưa mở bán gói hội viên.</Text>
+              <View style={styles.emptyContainer}>
+                <View style={{ marginBottom: 12 }}>
+                  <StuvinIcon name={activeTenant ? 'CreditCard' : 'MapPin'} size={36} color="#4f46e5" />
+                </View>
+                <Text style={[styles.emptyTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
+                  {activeTenant
+                    ? l('Studio hiện chưa mở bán gói hội viên', 'No membership packages available yet')
+                    : l('Bạn chưa tham gia studio nào', "You haven't joined any studio yet")}
+                </Text>
+                <Text style={[styles.emptySub, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
+                  {activeTenant
+                    ? l('Các gói buổi tập sẽ hiển thị ngay khi studio kích hoạt.', 'Packages will appear here once your studio publishes them.')
+                    : l('Tham gia studio trên STUVIN để xem bảng giá gói hội viên của studio.', 'Join a studio on STUVIN to browse their membership packages.')}
+                </Text>
+                {!activeTenant && (
+                  <Pressable
+                    onPress={() => onNavigate('DiscoverStudios')}
+                    style={styles.exploreTiersBtn}
+                  >
+                    <Text style={styles.exploreTiersText}>{l('Khám phá studio', 'Discover studios')}</Text>
+                  </Pressable>
+                )}
+              </View>
             )}
             {filteredCatalog.map((offering) => (
               <View
@@ -457,10 +534,10 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
 
                 <View style={styles.priceRow}>
                   <Text style={[styles.priceAmount, { color: '#4f46e5' }]}>
-                    {offering.price.toLocaleString('vi-VN')} {offering.currency}
+                    {offering.price.toLocaleString(dateLocale)} {offering.currency}
                   </Text>
                   <Text style={[styles.priceMeta, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                    {offering.credits == null ? 'Không giới hạn' : `${offering.credits} buổi`}
+                    {offering.credits == null ? l('Không giới hạn', 'Unlimited') : `${offering.credits} ${l('buổi', 'classes')}`}
                     {offering.intervalUnit && offering.intervalCount ? ` / ${offering.intervalCount} ${offering.intervalUnit}` : ''}
                   </Text>
                 </View>
@@ -478,7 +555,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
                   onPress={() => handleBuyOffering(offering)}
                   style={styles.buyBtn}
                 >
-                  <Text style={styles.buyBtnText}>Mua Gói Ngay ❯</Text>
+                  <Text style={styles.buyBtnText}>{l('Mua Gói Ngay ❯', 'Buy Package ❯')}</Text>
                 </Pressable>
               </View>
             ))}

@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { platformPrisma, Prisma } from '@stuvin/db'
 import { PayPalPlatformGateway } from '@stuvin/finance'
+import { sendSubscriptionPaidConfirmationEmail } from '@/lib/platform-billing-emails'
 import { resolvePlatformBillingConfig, StudioSubscriptionService } from '@stuvin/organization'
 
 export const dynamic = 'force-dynamic'
@@ -106,6 +107,21 @@ export async function POST(request: NextRequest): Promise<Response> {
               where: { id: result.subscription.id },
               data: { preferredProvider: 'PAYPAL' },
             })
+          }
+
+          if (!result.alreadySettled && !result.staleSettlement) {
+            await sendSubscriptionPaidConfirmationEmail({
+              organizationId: existingInv.organizationId,
+              invoiceId: existingInv.id,
+              planTier: result.effectivePlanTier,
+              billingCycle: result.subscription.billingCycle ?? 'MONTHLY',
+              amount: Number(amountStr),
+              currency,
+              provider: 'PAYPAL',
+              periodStart: result.subscription.currentPeriodStart,
+              periodEnd: result.subscription.currentPeriodEnd,
+              isUpgrade: result.settlementResult === 'PLAN_ACTIVATED',
+            }).catch(() => {})
           }
 
           return NextResponse.json({

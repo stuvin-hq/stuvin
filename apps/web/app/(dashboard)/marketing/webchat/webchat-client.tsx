@@ -56,8 +56,10 @@ export function WebchatClient() {
     }
   }, [webchatRes])
 
+  const [webchatSaveError, setWebchatSaveError] = useState<string | null>(null)
   const saveWebchatMutation = useMutation({
     mutationFn: async (payload: { widgetColor: string; greetingText: string; isEnabled: boolean }) => {
+      setWebchatSaveError(null)
       const res = await fetch('/api/marketing/webchat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -67,24 +69,25 @@ export function WebchatClient() {
       if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to save settings' : 'Không thể lưu cấu hình'))
       return json
     },
-    onSuccess: (data, variables) => {
+    onSuccess: (_data, variables) => {
       setPublishedEnabled(variables.isEnabled)
       void queryClient.invalidateQueries({ queryKey: ['marketing-webchat-settings'] })
-      setWebchatSaveMessage(data.message || (isEn ? 'Settings saved successfully!' : 'Đã lưu cấu hình thành công!'))
+      setWebchatSaveMessage(isEn ? 'Webchat widget settings saved successfully!' : 'Đã lưu cấu hình Webchat thành công!')
       setTimeout(() => setWebchatSaveMessage(null), 4000)
     },
     onError: (err: Error) => {
-      alert(err.message)
+      setWebchatSaveError(err.message)
     },
   })
 
   const sendSimLead = async () => {
+    setWebchatSaveError(null)
     if (!studioSlug) {
-      alert(isEn ? 'Studio information is not available yet' : 'Chưa tải được thông tin studio')
+      setWebchatSaveError(isEn ? 'Studio information is not available yet' : 'Chưa tải được thông tin studio')
       return
     }
     if (!simName.trim() || !simPhone.trim()) {
-      alert(isEn ? 'Please enter name and phone number' : 'Vui lòng nhập tên và số điện thoại')
+      setWebchatSaveError(isEn ? 'Please enter name and phone number' : 'Vui lòng nhập tên và số điện thoại')
       return
     }
     setSimSending(true)
@@ -96,14 +99,16 @@ export function WebchatClient() {
           studioSlug,
           name: simName.trim(),
           phone: simPhone.trim(),
-          message: 'Khách hàng gửi yêu cầu tư vấn qua biểu mẫu thử trong STUVIN',
+          message: isEn
+            ? 'Customer submitted a test inquiry via the STUVIN lead widget preview'
+            : 'Khách hàng gửi yêu cầu tư vấn qua biểu mẫu thử trong STUVIN',
         }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || (isEn ? 'Submission failed' : 'Gửi thất bại'))
       setSimSuccess(true)
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : (isEn ? 'Failed to send inquiry' : 'Không thể gửi yêu cầu'))
+      setWebchatSaveError(e instanceof Error ? e.message : (isEn ? 'Failed to send inquiry' : 'Không thể gửi yêu cầu'))
     } finally {
       setSimSending(false)
     }
@@ -120,7 +125,7 @@ export function WebchatClient() {
       setCopiedSnippet(true)
       setTimeout(() => setCopiedSnippet(false), 3000)
     } catch {
-      alert(isEn ? 'Could not copy installation code' : 'Không thể sao chép mã cài đặt')
+      setWebchatSaveError(isEn ? 'Could not copy installation code' : 'Không thể sao chép mã cài đặt')
     }
   }
 
@@ -134,6 +139,12 @@ export function WebchatClient() {
             : 'Nhúng khung chat và biểu mẫu liên hệ lên website của studio để thu nhận thông tin khách hàng tiềm năng trực tiếp vào CRM.'
         }
       />
+
+      {webchatSaveError && (
+        <div role="alert" className="p-3.5 rounded-xl bg-[var(--state-danger-bg)] border border-[var(--state-danger-border)] text-xs text-[var(--state-danger-text)] font-medium">
+          {webchatSaveError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* Configurator Card */}

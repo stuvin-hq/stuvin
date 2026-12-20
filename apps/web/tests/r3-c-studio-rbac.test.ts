@@ -79,11 +79,15 @@ const { mockPrisma } = vi.hoisted(() => {
   return { mockPrisma }
 })
 
-vi.mock('@stuvin/db', () => ({
-  prisma: mockPrisma,
-  withTenantContext: vi.fn(async (_orgId: string, fn: any) => fn(mockPrisma)),
-  invalidatePermissionCache: vi.fn(),
-}))
+vi.mock('@stuvin/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@stuvin/db')>()
+  return {
+    ...actual,
+    prisma: mockPrisma,
+    withTenantContext: vi.fn(async (_orgId: string, fn: any) => fn(mockPrisma)),
+    invalidatePermissionCache: vi.fn(),
+  }
+})
 
 describe('R3-C Studio RBAC Normalization Verification Suite', () => {
   const tenantCtx = {

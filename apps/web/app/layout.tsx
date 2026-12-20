@@ -18,6 +18,18 @@ if (typeof registerAuditSubscriber === 'function') {
   registerAuditSubscriber(prisma as unknown as Parameters<typeof registerAuditSubscriber>[0])
 }
 
+function resolveMetadataBase(): URL {
+  const raw = (process.env.NEXT_PUBLIC_APP_URL ?? '').trim()
+  if (raw) {
+    try {
+      return new URL(raw)
+    } catch {
+      // Fallback below
+    }
+  }
+  return new URL('http://localhost:4000')
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale()
   const isEn = locale === 'en'
@@ -30,7 +42,7 @@ export async function generateMetadata(): Promise<Metadata> {
     description: isEn
       ? 'Smart studio management platform — Classes, members, instructors, and finance in one product.'
       : 'Nền tảng quản lý studio thông minh — Lịch học, học viên, giáo viên, tài chính trong một sản phẩm.',
-    metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:4000'),
+    metadataBase: resolveMetadataBase(),
     manifest: '/manifest.webmanifest',
     appleWebApp: {
       capable: true,

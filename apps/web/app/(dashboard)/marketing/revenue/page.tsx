@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/ui/shared'
 import { RevenueIntelligenceDashboard } from '../revenue-client'
 
 export const metadata: Metadata = {
-  title: 'Revenue & MRR | Marketing & Growth | STUVIN Studio',
+  title: 'Revenue & MRR | Marketing & Growth',
   description: 'Revenue metrics, customer history, and follow-up opportunities from studio records.',
 }
 

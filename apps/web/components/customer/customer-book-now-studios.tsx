@@ -100,7 +100,7 @@ export function CustomerBookNowStudios() {
                 key={studio.id}
                 href={`/u/${studio.slug}`}
                 className="group flex flex-col items-center text-decoration-none min-w-[76px] max-w-[90px] shrink-0 cursor-pointer"
-                title={`Đặt chỗ tại ${studio.name}`}
+                title={studio.name}
               >
                 {/* Circular Studio Avatar */}
                 <div className="w-14 h-14 rounded-full border-2 border-[var(--border-default)] group-hover:border-[var(--brand-primary)] bg-[var(--bg-surface)] flex items-center justify-center overflow-hidden shadow-xs group-hover:scale-105 group-hover:shadow-md transition-all duration-200">

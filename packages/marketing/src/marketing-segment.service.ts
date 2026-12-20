@@ -237,6 +237,10 @@ export class MarketingSegmentService {
     } else {
       // CUSTOMER Segment
       const filters = CustomerFilterDslSchema.parse(segment.filterDefinition)
+      const rawFilterObj =
+        segment.filterDefinition && typeof segment.filterDefinition === 'object' && !Array.isArray(segment.filterDefinition)
+          ? (segment.filterDefinition as Record<string, unknown>)
+          : {}
       const custWhere: Prisma.CustomerProfileWhereInput = {
         organizationId: ctx.organizationId,
         deletedAt: null,
@@ -247,6 +251,67 @@ export class MarketingSegmentService {
         custWhere.createdAt = {}
         if (filters.createdAfter) custWhere.createdAt.gte = new Date(filters.createdAfter)
         if (filters.createdBefore) custWhere.createdAt.lte = new Date(filters.createdBefore)
+      }
+
+      if (filters.tags && filters.tags.length > 0) {
+        custWhere.tagAssignments = {
+          some: {
+            organizationId: ctx.organizationId,
+            OR: [
+              { tagId: { in: filters.tags } },
+              { tag: { name: { in: filters.tags } } },
+            ],
+          },
+        }
+      }
+
+      if (filters.membershipStatus && filters.membershipStatus.length > 0) {
+        const upperStatuses = filters.membershipStatus.map((s) => s.toUpperCase())
+        const wantsNone = upperStatuses.includes('NONE')
+        const realStatuses = upperStatuses.filter((s) => s !== 'NONE')
+        if (wantsNone && realStatuses.length === 0) {
+          custWhere.entitlements = {
+            none: { organizationId: ctx.organizationId, status: { in: ['ACTIVE', 'TRIAL'] }, deletedAt: null },
+          }
+        } else if (realStatuses.length > 0) {
+          custWhere.entitlements = {
+            some: {
+              organizationId: ctx.organizationId,
+              status: { in: realStatuses as never[] },
+              deletedAt: null,
+            },
+          }
+        }
+      }
+
+      if (filters.locationIds && filters.locationIds.length > 0) {
+        custWhere.enrollments = {
+          some: {
+            organizationId: ctx.organizationId,
+            deletedAt: null,
+            classSchedule: { locationId: { in: filters.locationIds } },
+          },
+        }
+      }
+
+      if (typeof rawFilterObj.healthSegment === 'string' && rawFilterObj.healthSegment.trim()) {
+        custWhere.healthScore = {
+          organizationId: ctx.organizationId,
+          segment: rawFilterObj.healthSegment.trim().toUpperCase() as never,
+        }
+      }
+
+      if (typeof rawFilterObj.expiringWithinDays === 'number' && rawFilterObj.expiringWithinDays > 0) {
+        const now = new Date()
+        const horizon = new Date(now.getTime() + rawFilterObj.expiringWithinDays * 86_400_000)
+        custWhere.entitlements = {
+          some: {
+            organizationId: ctx.organizationId,
+            status: 'ACTIVE',
+            deletedAt: null,
+            validUntil: { gte: now, lte: horizon },
+          },
+        }
       }
 
       const rawCustomers = await withTenantContext(ctx.organizationId, (db) => db.customerProfile.findMany({

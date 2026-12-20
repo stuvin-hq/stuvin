@@ -34,9 +34,11 @@ export async function GET(req: NextRequest): Promise<Response> {
       userCustomerProfiles.forEach((cp) => joinedOrgIds.add(cp.organizationId))
     }
 
-    // 2. Query available active studios
+    // 2. Query available active studios (exclude internal system organization)
     const whereClause: any = {
       deletedAt: null,
+      id: { not: 'system' },
+      slug: { not: 'system-platform' },
     }
 
     if (q) {

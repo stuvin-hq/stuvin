@@ -48,7 +48,7 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 export function getOpenSourceConfig(
   env: Record<string, string | undefined> = process.env,
 ): OpenSourceConfig {
-  const repo = normalizeRepoSlug(env.NEXT_PUBLIC_GITHUB_REPO || env.GITHUB_REPO)
+  const repo = normalizeRepoSlug(env.NEXT_PUBLIC_GITHUB_REPO)
   const [org = 'stuvin-hq', repoName = 'stuvin'] = repo.split('/')
   const repoUrl = `https://github.com/${repo}`
   const discussionsUrl =
@@ -173,7 +173,7 @@ export function getDocsLink(
   env: Record<string, string | undefined> = process.env,
 ): string {
   const suffix = normalizeDocSubpath(docPath)
-  const edition = (env.NEXT_PUBLIC_STUVIN_EDITION || env.STUVIN_EDITION || 'cloud')
+  const edition = (env.NEXT_PUBLIC_STUVIN_EDITION || 'cloud')
     .trim()
     .toLowerCase()
   if (edition === 'community') {
@@ -185,7 +185,7 @@ export function getDocsLink(
     return suffix ? `${explicit}${suffix}` : explicit
   }
 
-  const appDomain = (env.NEXT_PUBLIC_APP_DOMAIN || env.APP_DOMAIN || '').trim().toLowerCase()
+  const appDomain = (env.NEXT_PUBLIC_APP_DOMAIN || '').trim().toLowerCase()
   if (appDomain && !isLocalHostname(appDomain)) {
     const cleanDomain = appDomain.replace(/^www\./, '')
     return suffix ? `https://docs.${cleanDomain}${suffix}` : `https://docs.${cleanDomain}`

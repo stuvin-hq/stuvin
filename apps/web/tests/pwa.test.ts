@@ -154,7 +154,7 @@ describe('Phase 4.2: PWA & Mobile Web Foundation Unit Tests', () => {
       expect(res.headers.get('cache-control')).toContain('no-store')
 
       const script = await res.text()
-      expect(script).toContain('stuvin-pwa-v1.0.0-assets')
+      expect(script).toContain('stuvin-pwa-v1.1.0-assets')
       expect(script).toContain('/offline')
 
       // P0-1: Manifest is NOT precached

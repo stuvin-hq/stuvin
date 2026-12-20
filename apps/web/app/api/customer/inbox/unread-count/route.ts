@@ -17,8 +17,9 @@ export async function GET(_req: NextRequest): Promise<Response> {
       where: { userId: session.user.id, deletedAt: null },
       select: { id: true, organizationId: true },
     })
-    const counts = await Promise.all(profiles.map((profile) =>
-      withTenantContext(profile.organizationId, async (tx) => {
+    let unreadCount = 0
+    for (const profile of profiles) {
+      const studioUnread = await withTenantContext(profile.organizationId, async (tx) => {
         const conversations = await tx.inboxConversation.findMany({
           where: {
             deletedAt: null,
@@ -49,9 +50,10 @@ export async function GET(_req: NextRequest): Promise<Response> {
           const sentAt = lastOutbound.sentAt || lastOutbound.createdAt
           return !lastReadAt || sentAt > lastReadAt ? count + 1 : count
         }, 0)
-      }),
-    ))
-    return NextResponse.json({ success: true, unreadCount: counts.reduce((total, count) => total + count, 0) })
+      })
+      unreadCount += studioUnread
+    }
+    return NextResponse.json({ success: true, unreadCount })
   } catch (error) {
     console.error('[API /api/customer/inbox/unread-count] Error:', error)
     return NextResponse.json({ success: false, unreadCount: 0 }, { status: 500 })

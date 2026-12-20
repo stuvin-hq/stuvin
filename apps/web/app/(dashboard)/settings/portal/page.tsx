@@ -25,6 +25,7 @@ interface OrganizationData {
   enabled: boolean
   primaryColor: string
   welcomeMessage: string
+  showShopProductsTab: boolean
   metrics: {
     activeCustomers: number
     completedCheckoutsThisMonth: number
@@ -45,6 +46,7 @@ export default function StudioPortalManagementPage() {
   // Customization Form State
   const [welcomeMessage, setWelcomeMessage] = useState('')
   const [primaryColor, setPrimaryColor] = useState('#4F46E5')
+  const [showShopProductsTab, setShowShopProductsTab] = useState(false)
 
   // Auto clear toast
   useEffect(() => {
@@ -74,6 +76,7 @@ export default function StudioPortalManagementPage() {
     if (org) {
       setWelcomeMessage(org.welcomeMessage)
       setPrimaryColor(org.primaryColor)
+      setShowShopProductsTab(org.showShopProductsTab === true)
     }
   }, [org])
 
@@ -101,6 +104,7 @@ export default function StudioPortalManagementPage() {
         body: JSON.stringify({
           welcomeMessage,
           primaryColor,
+          showShopProductsTab,
         }),
       })
       if (!res.ok) {
@@ -419,7 +423,7 @@ export default function StudioPortalManagementPage() {
               />
             </div>
 
-            <div style={{ marginBottom: '24px' }}>
+            <div style={{ marginBottom: '20px' }}>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                 {isEn ? 'Brand Primary Color' : 'Màu sắc thương hiệu chủ đạo (Primary Color)'}
               </label>
@@ -450,6 +454,66 @@ export default function StudioPortalManagementPage() {
                   {isEn ? 'Applies to booking buttons and branded badges' : 'Áp dụng cho các nút đặt lịch và thẻ nhận diện'}
                 </span>
               </div>
+            </div>
+
+            <div
+              style={{
+                marginBottom: '24px',
+                padding: '14px 16px',
+                borderRadius: '10px',
+                backgroundColor: 'var(--bg-surface-muted)',
+                border: '1px solid var(--border-default)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '16px',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '2px' }}>
+                  {isEn ? 'Show Shop Products tab on public booking page' : 'Hiển thị tab Shop Products trên trang đặt lịch công khai'}
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {isEn
+                    ? 'Hidden by default. Enable to display Shop Products alongside Class Schedule and Book Appointments.'
+                    : 'Mặc định ẩn. Bật tùy chọn này để hiển thị tab Shop Products cùng hàng với Đặt lịch và Đặt lịch hẹn.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showShopProductsTab}
+                aria-label={isEn ? 'Show Shop Products tab on public booking page' : 'Hiển thị tab Shop Products trên trang đặt lịch công khai'}
+                onClick={() => setShowShopProductsTab((prev) => !prev)}
+                style={{
+                  position: 'relative',
+                  display: 'inline-flex',
+                  height: '24px',
+                  width: '44px',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                  borderRadius: '9999px',
+                  border: '2px solid transparent',
+                  backgroundColor: showShopProductsTab ? 'var(--brand-primary)' : 'var(--border-strong)',
+                  transition: 'background-color 200ms ease',
+                  outline: 'none',
+                  padding: 0,
+                }}
+              >
+                <span
+                  style={{
+                    pointerEvents: 'none',
+                    display: 'inline-block',
+                    height: '20px',
+                    width: '20px',
+                    borderRadius: '50%',
+                    backgroundColor: '#FFFFFF',
+                    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
+                    transform: showShopProductsTab ? 'translateX(20px)' : 'translateX(0px)',
+                    transition: 'transform 200ms ease',
+                  }}
+                />
+              </button>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

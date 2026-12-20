@@ -20,6 +20,7 @@ import {
 } from '@stuvin/class'
 import { CustomerProfileService, normalizeEmail, normalizePhone } from '@stuvin/customer'
 import { CheckoutStatusConfigurationError, checkoutStatusSigningKey, signCheckoutStatus } from '@/lib/public-checkout-status-token'
+import { createPublicStripeCheckoutSession } from '@/lib/public-payment-settlement'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +44,7 @@ export async function POST(request: NextRequest) {
       phone,
       spotsCount = 1,
       promoCode,
+      paymentMethod = 'VIETQR',
       idempotencyKey,
     } = body
 
@@ -573,16 +575,60 @@ export async function POST(request: NextRequest) {
     })
 
     // Generate VietQR URL (only if bankInfo is configured)
-    const { invoice, customer, projection, schedule: enrolledSchedule, claimToken, claimExpiresAt } = result
+    const { invoice, customer, projection, schedule: enrolledSchedule, org: enrolledOrg, claimToken, claimExpiresAt } = result
     const statusAccess = signCheckoutStatus({ organizationId: session.organizationId, customerProfileId: customer.id, invoiceId: invoice.id, classSessionId: session.id }, statusSigningKey)
 
     const { qrUrl, bankInfo, paymentCode } = projection.paymentInstructions
+
+    let stripeCheckoutUrl: string | null = null
+    let stripeSessionId: string | null = null
+    if (paymentMethod === 'STRIPE' && Number(invoice.amount) > 0 && projection.invoice.status === 'PENDING') {
+      const origin = request.headers.get('origin') || new URL(request.url).origin
+      try {
+        const stripeCheckout = await createPublicStripeCheckoutSession({
+          organizationId: enrolledOrg.id,
+          studioName: enrolledOrg.name,
+          orgSettings: (typeof enrolledOrg.settings === 'object' && enrolledOrg.settings !== null ? enrolledOrg.settings : {}) as Record<string, unknown>,
+          checkoutType: 'PUBLIC_CLASS_BOOKING',
+          invoiceId: invoice.id,
+          paymentCode,
+          amount: Number(invoice.amount),
+          currency: invoice.currency,
+          itemName: enrolledSchedule.name,
+          itemDescription: `${enrolledSchedule.name} (${customer.fullName})`,
+          customerEmail: normalizedEmail,
+          classSessionId: session.id,
+          successUrl: `${origin}/book/${session.id}?stripe_status=success&stripe_session_id={CHECKOUT_SESSION_ID}`,
+          cancelUrl: `${origin}/book/${session.id}?stripe_status=cancelled`,
+        })
+        stripeCheckoutUrl = stripeCheckout.url
+        stripeSessionId = stripeCheckout.sessionId
+      } catch (stripeErr) {
+        // Roll back newly created unpaid hold/invoice so failed Stripe init never leaves orphan records
+        if (!result.isIdempotentReplay) {
+          await withTenantContext(enrolledOrg.id, async (tx) => {
+            await tx.onlineCheckoutSession.updateMany({
+              where: { organizationId: enrolledOrg.id, invoiceId: invoice.id, status: 'HELD' },
+              data: { status: 'CANCELLED' },
+            })
+            await tx.invoice.updateMany({
+              where: { organizationId: enrolledOrg.id, id: invoice.id, status: 'PENDING' },
+              data: { status: 'CANCELLED' },
+            })
+          }).catch(() => {})
+        }
+        throw stripeErr
+      }
+    }
 
     return NextResponse.json({
       bookingId: `BK_${invoice.id}`,
       invoiceId: invoice.id,
       paymentCode,
       qrUrl,
+      stripeCheckoutUrl,
+      stripeSessionId,
+      paymentMethod,
       amount: Number(invoice.amount),
       currency: invoice.currency,
       status: projection.invoice.status,
@@ -637,6 +683,10 @@ export async function POST(request: NextRequest) {
     }
     if (err.message.startsWith('IDEMPOTENCY_CONFLICT:')) {
       return NextResponse.json({ error: err.message.replace('IDEMPOTENCY_CONFLICT: ', '') }, { status: 409 })
+    }
+    if (err.message.startsWith('STRIPE_NOT_CONFIGURED:') || err.message.startsWith('STRIPE_INVALID_AMOUNT:') || err.message.startsWith('STRIPE_SESSION_URL_MISSING:')) {
+      const [, ...message] = err.message.split(':')
+      return NextResponse.json({ error: message.join(':').trim() }, { status: 400 })
     }
     console.error('[Public Checkout API Error]:', error)
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 })

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { useLocale } from 'next-intl'
 import { localizeCategoryName } from '@/lib/blog-localization'
+import { getImageObjectPosition } from '@/lib/image-focal-point'
 
 export interface BlogCardPost {
   id: string
@@ -47,7 +48,8 @@ export function BlogCard({ post, locale: propLocale }: { post: BlogCardPost; loc
             alt={post.title}
             fill
             sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-            className="object-cover object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out"
+            style={{ objectPosition: getImageObjectPosition(imageUrl) }}
+            className="object-cover group-hover:scale-[1.03] transition-transform duration-500 ease-out"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center bg-gradient-to-tr from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-700 text-gray-400">
@@ -97,7 +99,7 @@ export function BlogCard({ post, locale: propLocale }: { post: BlogCardPost; loc
           {formattedDate && <span>{formattedDate}</span>}
           {post.readingTimeMinutes && (
             <>
-              <span>•</span>
+              {formattedDate && <span>•</span>}
               <span>{isVi ? `${post.readingTimeMinutes} phút đọc` : `${post.readingTimeMinutes} min read`}</span>
             </>
           )}

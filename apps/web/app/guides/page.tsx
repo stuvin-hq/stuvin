@@ -15,8 +15,8 @@ export async function generateMetadata(): Promise<Metadata> {
   const isVi = locale !== "en"
   return {
     title: isVi
-      ? "Cẩm Nang & Báo Cáo Ngành Studio | STUVIN Platform"
-      : "Studio Guides & Industry Reports | STUVIN Platform",
+      ? "Cẩm Nang & Báo Cáo Ngành Studio"
+      : "Studio Guides & Industry Reports",
     description: isVi
       ? "Thư viện kiến thức thực chiến, cẩm nang mở phòng tập Yoga & Pilates và các báo cáo phân tích thị trường Boutique Fitness tại Việt Nam."
       : "Practical playbooks, Yoga & Pilates studio launch guides, and Boutique Fitness market reports from STUVIN.",

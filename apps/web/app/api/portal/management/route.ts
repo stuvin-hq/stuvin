@@ -11,6 +11,7 @@ export const dynamic = 'force-dynamic'
 const settingsSchema = z.object({
   welcomeMessage: z.string().max(500),
   primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  showShopProductsTab: z.boolean().optional(),
 }).strict()
 
 function record(value: unknown): Record<string, unknown> {
@@ -72,6 +73,7 @@ export async function GET(): Promise<Response> {
       const settings = record(org.settings)
       const portal = record(settings.portal)
       const brand = record(settings.brand)
+      const storefront = record(settings.storefront)
       return {
         id: org.id,
         name: org.name,
@@ -79,6 +81,7 @@ export async function GET(): Promise<Response> {
         welcomeMessage: typeof portal.welcomeMessage === 'string' ? portal.welcomeMessage : '',
         primaryColor: typeof brand.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(brand.primaryColor)
           ? brand.primaryColor : '#4F46E5',
+        showShopProductsTab: storefront.showShopProducts === true,
         metrics: {
           activeCustomers: accesses.length,
           completedCheckoutsThisMonth: checkouts,
@@ -111,11 +114,15 @@ export async function PATCH(request: NextRequest): Promise<Response> {
       })
       if (!org) return null
       const settings = record(org.settings)
-      const nextSettings: Prisma.InputJsonObject = {
+      const nextStorefront = input.showShopProductsTab !== undefined
+        ? { ...record(settings.storefront), showShopProducts: input.showShopProductsTab }
+        : record(settings.storefront)
+      const nextSettings = {
         ...settings,
         portal: { ...record(settings.portal), welcomeMessage: input.welcomeMessage },
         brand: { ...record(settings.brand), primaryColor: input.primaryColor },
-      }
+        storefront: nextStorefront,
+      } as Prisma.InputJsonObject
       await tx.organization.update({
         where: { id: tenant.organizationId },
         data: { settings: nextSettings },

@@ -2,7 +2,7 @@
 import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@stuvin/auth'
-import { platformPrisma as prisma } from '@stuvin/db'
+import { platformPrisma as prisma, withTenantContext } from '@stuvin/db'
 
 export async function GET(req: NextRequest): Promise<Response> {
   try {
@@ -30,47 +30,53 @@ export async function GET(req: NextRequest): Promise<Response> {
       return Response.json({ success: true, products: [] })
     }
 
-    const organization = await prisma.organization.findFirst({
-      where: { id: organizationId, deletedAt: null },
-      select: { id: true },
-    })
-    if (!organization) {
-      return Response.json({ error: 'Studio không tồn tại', products: [] }, { status: 404 })
-    }
+    const tenantResult = await withTenantContext(organizationId, async (tx) => {
+      const organization = await tx.organization.findFirst({
+        where: { id: organizationId, deletedAt: null },
+        select: { id: true },
+      })
+      if (!organization) return null
 
-    const now = new Date()
-    const items = await prisma.inventoryItem.findMany({
-      where: {
-        organizationId,
-        status: 'ACTIVE',
-        deletedAt: null,
-        displayInOnlineStore: true,
-        offering: {
+      const now = new Date()
+      const items = await tx.inventoryItem.findMany({
+        where: {
           organizationId,
-          type: 'RETAIL_PRODUCT',
           status: 'ACTIVE',
           deletedAt: null,
+          displayInOnlineStore: true,
+          offering: {
+            organizationId,
+            type: 'RETAIL_PRODUCT',
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
         },
-      },
-      include: {
-        offering: {
-          include: {
-            prices: {
-              where: {
-                organizationId,
-                status: 'ACTIVE',
-                deletedAt: null,
-                effectiveFrom: { lte: now },
-                OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+        include: {
+          offering: {
+            include: {
+              prices: {
+                where: {
+                  organizationId,
+                  status: 'ACTIVE',
+                  deletedAt: null,
+                  effectiveFrom: { lte: now },
+                  OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+                },
+                orderBy: { effectiveFrom: 'desc' },
+                take: 1,
               },
-              orderBy: { effectiveFrom: 'desc' },
-              take: 1,
             },
           },
         },
-      },
-      orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: 'desc' },
+      })
+      return items
     })
+
+    if (!tenantResult) {
+      return Response.json({ error: 'Studio không tồn tại', products: [] }, { status: 404 })
+    }
+    const items = tenantResult
 
     const byOffering = new Map<string, {
       id: string; name: string; description: string | null; price: number;

@@ -2,24 +2,50 @@
 
 import React, { useState, useEffect } from 'react'
 import { useLocale } from 'next-intl'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Star,
   SpinnerGap,
   ArrowSquareOut,
+  Eye,
+  EyeSlash,
+  ChatText,
 } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/ui/shared'
+
+interface ModeratedReviewItem {
+  id: string
+  rating: number
+  comment: string | null
+  isPublished: boolean
+  studioReply: string | null
+  repliedAt: string | null
+  customerName: string
+  className: string
+  createdAt: string
+}
 
 export function ReviewsClient() {
   const locale = useLocale()
   const isEn = locale === 'en'
+  const queryClient = useQueryClient()
 
   const [googlePlaceUrl, setGooglePlaceUrl] = useState('')
   const [minClassesForReview, setMinClassesForReview] = useState(3)
+  const [autoRequestEnabled, setAutoRequestEnabled] = useState(true)
+  const [showOnPublicPage, setShowOnPublicPage] = useState(true)
+  const [channel, setChannel] = useState<'EMAIL' | 'IN_APP' | 'BOTH'>('BOTH')
   const [reviewSaved, setReviewSaved] = useState(false)
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
 
   const { data: reviewsRes } = useQuery<{
-    data: { googlePlaceUrl: string; minClassesForReview: number }
+    data: {
+      googlePlaceUrl: string
+      minClassesForReview: number
+      autoRequestEnabled?: boolean
+      showOnPublicPage?: boolean
+      channel?: 'EMAIL' | 'IN_APP' | 'BOTH'
+    }
   }>({
     queryKey: ['marketing-reviews-collector'],
     queryFn: async () => {
@@ -29,15 +55,38 @@ export function ReviewsClient() {
     },
   })
 
+  const { data: moderationRes, isLoading: loadingReviews } = useQuery<{
+    data: {
+      summary: { total: number; published: number; averageRating: number }
+      items: ModeratedReviewItem[]
+    }
+  }>({
+    queryKey: ['marketing-reviews-list'],
+    queryFn: async () => {
+      const res = await fetch('/api/marketing/reviews')
+      if (!res.ok) return null
+      return res.json()
+    },
+  })
+
   useEffect(() => {
     if (reviewsRes?.data) {
       if (reviewsRes.data.googlePlaceUrl) setGooglePlaceUrl(reviewsRes.data.googlePlaceUrl)
       if (reviewsRes.data.minClassesForReview) setMinClassesForReview(reviewsRes.data.minClassesForReview)
+      if (typeof reviewsRes.data.autoRequestEnabled === 'boolean') setAutoRequestEnabled(reviewsRes.data.autoRequestEnabled)
+      if (typeof reviewsRes.data.showOnPublicPage === 'boolean') setShowOnPublicPage(reviewsRes.data.showOnPublicPage)
+      if (reviewsRes.data.channel) setChannel(reviewsRes.data.channel)
     }
   }, [reviewsRes])
 
   const saveReviewsMutation = useMutation({
-    mutationFn: async (payload: { googlePlaceUrl: string; minClassesForReview: number }) => {
+    mutationFn: async (payload: {
+      googlePlaceUrl: string
+      minClassesForReview: number
+      autoRequestEnabled: boolean
+      showOnPublicPage: boolean
+      channel: 'EMAIL' | 'IN_APP' | 'BOTH'
+    }) => {
       const res = await fetch('/api/marketing/reviews-collector', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -50,6 +99,23 @@ export function ReviewsClient() {
     onSuccess: () => {
       setReviewSaved(true)
       setTimeout(() => setReviewSaved(false), 3000)
+    },
+    onError: (err: Error) => alert(err.message),
+  })
+
+  const moderateMutation = useMutation({
+    mutationFn: async (payload: { reviewId: string; isPublished?: boolean; studioReply?: string | null }) => {
+      const res = await fetch('/api/marketing/reviews', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to update review')
+      return json
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['marketing-reviews-list'] })
     },
     onError: (err: Error) => alert(err.message),
   })
@@ -127,11 +193,58 @@ export function ReviewsClient() {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <label className="flex items-center gap-2.5 p-3 rounded-xl border border-[var(--border-default)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoRequestEnabled}
+                  onChange={(e) => setAutoRequestEnabled(e.target.checked)}
+                />
+                <span className="font-medium text-[var(--text-primary)]">
+                  {isEn ? 'Auto-invite at milestone' : 'Tự động mời đánh giá đúng mốc'}
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl border border-[var(--border-default)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showOnPublicPage}
+                  onChange={(e) => setShowOnPublicPage(e.target.checked)}
+                />
+                <span className="font-medium text-[var(--text-primary)]">
+                  {isEn ? 'Show published reviews on public page' : 'Hiển thị đánh giá đã duyệt trên trang public'}
+                </span>
+              </label>
+            </div>
+
+            <div>
+              <label className="font-semibold block mb-1 text-[var(--text-secondary)]">
+                {isEn ? 'Delivery Channel' : 'Kênh gửi lời mời đánh giá'}
+              </label>
+              <select
+                value={channel}
+                onChange={(e) => setChannel(e.target.value as 'EMAIL' | 'IN_APP' | 'BOTH')}
+                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+              >
+                <option value="BOTH">{isEn ? 'Email + In-App Notification' : 'Email + Thông báo trong ứng dụng'}</option>
+                <option value="EMAIL">{isEn ? 'Email only' : 'Chỉ gửi Email'}</option>
+                <option value="IN_APP">{isEn ? 'In-App Notification only' : 'Chỉ thông báo trong ứng dụng'}</option>
+              </select>
+            </div>
+
             <div className="pt-2">
               <button
                 type="button"
                 disabled={saveReviewsMutation.isPending}
-                onClick={() => saveReviewsMutation.mutate({ googlePlaceUrl, minClassesForReview })}
+                onClick={() =>
+                  saveReviewsMutation.mutate({
+                    googlePlaceUrl,
+                    minClassesForReview,
+                    autoRequestEnabled,
+                    showOnPublicPage,
+                    channel,
+                  })
+                }
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
                 {saveReviewsMutation.isPending && <SpinnerGap size={15} className="animate-spin" />}
@@ -166,13 +279,29 @@ export function ReviewsClient() {
               <span className="font-semibold text-[var(--text-primary)]">
                 {isEn ? 'Studio Notification' : 'Thông báo Studio'}
               </span>
-              <span className="ml-auto text-[11px] text-[var(--text-muted)]">Vừa xong</span>
+              <span className="ml-auto text-[11px] text-[var(--text-muted)]">
+                {isEn ? 'Just now' : 'Vừa xong'}
+              </span>
             </div>
 
             <p className="text-[var(--text-secondary)] leading-relaxed">
               {isEn ? (
                 <>
-                  Hi [Student Name]! 🎉 Congratulations on completing your <strong>{minClassesForReview}th class</strong> with us! How has your experience been so far? If you enjoyed your sessions, we would love it if you could share a quick 5-star review on Google!
+                  Hi [Student Name]! 🎉 Congratulations on completing your{' '}
+                  <strong>
+                    {minClassesForReview}
+                    {minClassesForReview % 100 >= 11 && minClassesForReview % 100 <= 13
+                      ? 'th'
+                      : minClassesForReview % 10 === 1
+                        ? 'st'
+                        : minClassesForReview % 10 === 2
+                          ? 'nd'
+                          : minClassesForReview % 10 === 3
+                            ? 'rd'
+                            : 'th'}{' '}
+                    class
+                  </strong>{' '}
+                  with us! How has your experience been so far? If you enjoyed your sessions, we would love it if you could share a quick 5-star review on Google!
                 </>
               ) : (
                 <>
@@ -191,6 +320,116 @@ export function ReviewsClient() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Customer Reviews Moderation & Studio Replies */}
+      <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-[var(--text-primary)] font-manrope flex items-center gap-2">
+              <ChatText size={18} className="text-[var(--brand-text)]" />
+              <span>{isEn ? 'Student Reviews Moderation & Replies' : 'Kiểm duyệt & Phản hồi đánh giá học viên'}</span>
+            </h3>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              {isEn
+                ? 'Approve or hide student class reviews and publish official studio responses.'
+                : 'Duyệt hiển thị hoặc ẩn đánh giá từ học viên và gửi phản hồi chính thức từ studio.'}
+            </p>
+          </div>
+          {moderationRes?.data?.summary && (
+            <div className="flex items-center gap-3 text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold">
+                ★ {moderationRes.data.summary.averageRating.toFixed(1)}
+              </span>
+              <span className="text-[var(--text-secondary)]">
+                {moderationRes.data.summary.published}/{moderationRes.data.summary.total}{' '}
+                {isEn ? 'published' : 'đang hiển thị'}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {loadingReviews ? (
+          <div className="py-6 text-xs text-[var(--text-muted)]">
+            {isEn ? 'Loading reviews...' : 'Đang tải danh sách đánh giá...'}
+          </div>
+        ) : !moderationRes?.data?.items?.length ? (
+          <div className="py-8 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border-default)] rounded-xl">
+            {isEn
+              ? 'No student class reviews submitted yet. Reviews submitted via the Member Portal or Mobile App will appear here.'
+              : 'Chưa có đánh giá lớp học nào từ học viên. Các đánh giá gửi từ Cổng học viên hoặc ứng dụng sẽ hiển thị tại đây.'}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {moderationRes.data.items.map((item) => {
+              const draft = replyDrafts[item.id] ?? item.studioReply ?? ''
+              return (
+                <div
+                  key={item.id}
+                  className="p-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-muted)]/40 space-y-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-[var(--text-primary)]">{item.customerName}</span>
+                      <span className="text-[var(--text-muted)]">• {item.className}</span>
+                      <span className="text-amber-500 font-bold">{'★'.repeat(item.rating)}{'☆'.repeat(Math.max(0, 5 - item.rating))}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        {new Date(item.createdAt).toLocaleDateString(isEn ? 'en-US' : 'vi-VN')}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={moderateMutation.isPending}
+                        onClick={() =>
+                          moderateMutation.mutate({
+                            reviewId: item.id,
+                            isPublished: !item.isPublished,
+                          })
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold cursor-pointer border ${
+                          item.isPublished
+                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                            : 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/30'
+                        }`}
+                      >
+                        {item.isPublished ? <Eye size={13} /> : <EyeSlash size={13} />}
+                        <span>{item.isPublished ? (isEn ? 'Published' : 'Đang hiển thị') : (isEn ? 'Hidden' : 'Đang ẩn')}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {item.comment && (
+                    <p className="text-[var(--text-secondary)] leading-relaxed">{item.comment}</p>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={draft}
+                      onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                      placeholder={isEn ? 'Write official studio reply...' : 'Nhập phản hồi chính thức của studio...'}
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    />
+                    <button
+                      type="button"
+                      disabled={moderateMutation.isPending}
+                      onClick={() =>
+                        moderateMutation.mutate({
+                          reviewId: item.id,
+                          studioReply: draft.trim() || null,
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-[var(--brand-primary)] text-white font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {isEn ? 'Save Reply' : 'Lưu phản hồi'}
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -59,6 +59,7 @@ export default function CustomerAppointmentsPage() {
 function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { actorId: string; actorSessionId:string; actorScope: string }) {
   const t = useTranslations("customerAppointments");
   const locale = useLocale();
+  const isVi = locale !== "en";
   const [paymentId,setPaymentId]=useState<string|null>(null);
 
   // Modals state
@@ -96,7 +97,12 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
     enabled: Boolean(actorId),
     queryFn: async ({ signal }) => {
       const res = await fetch("/api/customer/studios", { signal });
-      if (!res.ok) throw new Error("Không thể tải studio. Vui lòng thử lại.");
+      if (!res.ok)
+        throw new Error(
+          isVi
+            ? "Không thể tải studio. Vui lòng thử lại."
+            : "Unable to load studios. Please try again.",
+        );
       return res.json();
     },
     staleTime: 0,
@@ -130,7 +136,12 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
         params.set("organizationId", selectedStudioId);
       if (pageParam) params.set("cursor", pageParam);
       const res = await fetch(`/api/customer/bookings?${params}`, { signal });
-      if (!res.ok) throw new Error("Không thể tải lịch hẹn. Vui lòng thử lại.");
+      if (!res.ok)
+        throw new Error(
+          isVi
+            ? "Không thể tải lịch hẹn. Vui lòng thử lại."
+            : "Unable to load appointments. Please try again.",
+        );
       return res.json();
     },
     getNextPageParam: (page) => page.nextCursor ?? undefined,
@@ -161,11 +172,14 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
         (row) => row.id === selectedCancelAppointment?.id && row.canCancel,
       ) ?? null);
   const upcomingAppointments = appointments.filter((a) => a.isUpcoming);
-  const completedAppointments = appointments.filter(
-    (a) => a.status === "COMPLETED",
-  );
   const cancelledAppointments = appointments.filter(
     (a) => a.status.startsWith("CANCELLED") || a.status === "DECLINED",
+  );
+  const completedAppointments = appointments.filter(
+    (a) =>
+      !a.isUpcoming &&
+      !a.status.startsWith("CANCELLED") &&
+      a.status !== "DECLINED",
   );
 
   const displayedAppointments = (() => {
@@ -205,7 +219,7 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
             onClick={() => void reloadStudios()}
             className="ml-3 underline"
           >
-            Thử lại studio
+            {isVi ? "Thử lại studio" : "Retry studios"}
           </button>
         </div>
       )}
@@ -230,8 +244,8 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
         </button>
       </div>
 
-      <button type="button" onClick={() => setIsRequestModalOpen(true)} className="self-start text-xs underline text-[var(--text-secondary)]">
-        Kiểm tra yêu cầu đặt lịch đã gửi
+      <button type="button" onClick={() => setIsRequestModalOpen(true)} className="self-start text-xs underline text-[var(--text-secondary)] cursor-pointer">
+        {isVi ? "Kiểm tra yêu cầu đặt lịch đã gửi" : "Check submitted booking requests"}
       </button>
 
       {/* Toast Alert */}
@@ -327,7 +341,7 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
               }}
               className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-lg px-2.5 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)]"
             >
-              <option value="all">Tất cả studios</option>
+              <option value="all">{isVi ? "Tất cả studios" : "All studios"}</option>
               {studios.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -348,7 +362,7 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
               onClick={() => void reloadBookings()}
               className="ml-3 underline"
             >
-              Thử lại
+              {isVi ? "Thử lại" : "Retry"}
             </button>
           </div>
         ) : isLoading ? (
@@ -371,7 +385,9 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
                   : activeTab === "completed"
                     ? t("noPast")
                     : activeTab === "cancelled"
-                      ? "Chưa có lịch hẹn nào bị hủy."
+                      ? isVi
+                        ? "Chưa có lịch hẹn nào bị hủy."
+                        : "No cancelled appointments yet."
                       : t("noAppointments")}
               </p>
               <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
@@ -402,7 +418,7 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
                     {/* Tags row */}
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide uppercase bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--border-subtle)]">
-                        HẸN DỊCH VỤ
+                        {isVi ? "HẸN DỊCH VỤ" : "APPOINTMENT"}
                       </span>
 
                       {renderStatusBadge(a.displayStatus)}
@@ -442,7 +458,9 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
                             size={14}
                             className="text-[var(--brand-primary)]"
                           />
-                          <span>HLV: {a.teacherName}</span>
+                          <span>
+                            {isVi ? "HLV:" : "Coach:"} {a.teacherName}
+                          </span>
                         </span>
                       )}
 
@@ -467,8 +485,8 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
 
                   {/* Actions Column */}
                   <div className="flex max-w-full flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
-                    <button type="button" onClick={()=>setPaymentId(a.id)} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-default)] px-3 py-1.5 text-xs font-semibold">
-                      <CurrencyCircleDollar size={14}/><span>Thanh toán / xem đơn</span>
+                    <button type="button" onClick={()=>setPaymentId(a.id)} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-default)] px-3 py-1.5 text-xs font-semibold cursor-pointer">
+                      <CurrencyCircleDollar size={14}/><span>{isVi ? "Thanh toán / xem đơn" : "Payment / view order"}</span>
                     </button>
                     <button
                       type="button"
@@ -511,13 +529,20 @@ function CustomerAppointmentsContent({ actorId, actorSessionId, actorScope }: { 
           onClick={() => void fetchNextPage()}
           className="w-full rounded-xl border p-3"
         >
-          {isFetchingNextPage ? "Đang tải…" : "Xem thêm lịch hẹn"}
+          {isFetchingNextPage
+            ? isVi
+              ? "Đang tải…"
+              : "Loading…"
+            : isVi
+              ? "Xem thêm lịch hẹn"
+              : "Load more appointments"}
         </button>
       )}
       {appointments.length > 0 && (
         <p className="text-xs text-[var(--text-muted)]">
-          Đã tải {appointments.length} lịch hẹn. Giờ hiển thị theo múi giờ
-          studio.
+          {isVi
+            ? `Đã tải ${appointments.length} lịch hẹn. Giờ hiển thị theo múi giờ studio.`
+            : `Loaded ${appointments.length} ${appointments.length === 1 ? "appointment" : "appointments"}. Times are shown in the studio's timezone.`}
         </p>
       )}
       <RequestAppointmentModal

@@ -40,21 +40,23 @@ describe('BookingCancelledHandler', () => {
       $transaction: vi.fn(async (run) => run(db)),
       outboxEvent: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
       enrollment: {
-        findFirst: vi.fn()
-          .mockResolvedValueOnce({
-            id: 'cancelled_a',
-            status: 'CANCELLED_EARLY',
-            waitlistPosition: null,
-          })
-          .mockResolvedValueOnce({
-            id: 'waitlisted_a',
-            customerProfileId: 'customer_waiting',
-            status: 'WAITLISTED',
-            waitlistPosition: 1,
-          }),
+        findFirst: vi.fn().mockResolvedValueOnce({
+          id: 'cancelled_a',
+          status: 'CANCELLED_EARLY',
+          waitlistPosition: null,
+        }),
         count: vi.fn().mockResolvedValue(2),
         update: vi.fn(),
-        findMany: vi.fn().mockResolvedValue([]),
+        findMany: vi.fn()
+          .mockResolvedValueOnce([
+            {
+              id: 'waitlisted_a',
+              customerProfileId: 'customer_waiting',
+              status: 'WAITLISTED',
+              waitlistPosition: 1,
+            },
+          ])
+          .mockResolvedValue([]),
       },
       classSchedule: { findFirst: vi.fn().mockResolvedValue({
         id: 'schedule_a', name: 'Private Pilates', status: 'SCHEDULED', enableWaitlist: true,

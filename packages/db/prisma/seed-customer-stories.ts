@@ -14,6 +14,7 @@ import { prisma, type Prisma } from '../src/index.js'
 
 interface LocalizedVideoSeed {
   title: string
+  videoUrl: string
   founderName: string
   role: string
   studioName: string
@@ -28,7 +29,6 @@ interface LocalizedVideoSeed {
 interface VideoStorySeed {
   slug: string
   image: string
-  youtubeId: string
   publishedAt: string
   tags: string[]
   vi: LocalizedVideoSeed
@@ -71,12 +71,12 @@ const CUSTOMER_STORY_TAGS = [
 const VIDEO_STORY_SEEDS: VideoStorySeed[] = [
   {
     slug: 'customer-story-video-mad-movement',
-    image: '/images/4-reformer-coach.jpg',
-    youtubeId: 'sQOaR6t84rs',
+    image: '/images/customer-stories/mad-movement-thumb.jpg',
     publishedAt: '2026-10-01T09:00:00Z',
     tags: ['video-story', 'pilates', 'fitness'],
     vi: {
       title: 'MAD Movement — Tiết kiệm hơn 20 giờ quản trị mỗi tháng với STUVIN',
+      videoUrl: '/videos/customer-stories/mad-movement-vi.mp4',
       founderName: 'Nguyễn Hoàng Long',
       role: 'Nhà sáng lập & HLV Trưởng',
       studioName: 'MAD Movement',
@@ -91,6 +91,7 @@ const VIDEO_STORY_SEEDS: VideoStorySeed[] = [
     },
     en: {
       title: 'MAD Movement — Saving 20+ Admin Hours Every Month with STUVIN',
+      videoUrl: '/videos/customer-stories/mad-movement-en.mp4',
       founderName: 'Nguyen Hoang Long',
       role: 'Founder & Head Coach',
       studioName: 'MAD Movement',
@@ -106,12 +107,12 @@ const VIDEO_STORY_SEEDS: VideoStorySeed[] = [
   },
   {
     slug: 'customer-story-video-ananda-sanctuary',
-    image: '/images/1-hero-mindbody.jpg',
-    youtubeId: 'inpok4MKVLM',
+    image: '/images/customer-stories/ananda-sanctuary-thumb.jpg',
     publishedAt: '2026-10-02T09:00:00Z',
     tags: ['video-story', 'yoga'],
     vi: {
       title: 'Ananda Sanctuary — Nâng tỷ lệ tái ký thẻ năm lên 94% cùng STUVIN',
+      videoUrl: '/videos/customer-stories/ananda-sanctuary-vi.mp4',
       founderName: 'Nguyễn Thị Mai Lan',
       role: 'HLV Yoga Trưởng & Chủ sáng lập',
       studioName: 'Ananda Sanctuary',
@@ -126,6 +127,7 @@ const VIDEO_STORY_SEEDS: VideoStorySeed[] = [
     },
     en: {
       title: 'Ananda Sanctuary — Reaching a 94% Annual Renewal Rate with STUVIN',
+      videoUrl: '/videos/customer-stories/ananda-sanctuary-en.mp4',
       founderName: 'Nguyen Thi Mai Lan',
       role: 'Master Yoga Instructor & Owner',
       studioName: 'Ananda Sanctuary',
@@ -140,48 +142,49 @@ const VIDEO_STORY_SEEDS: VideoStorySeed[] = [
     },
   },
   {
-    slug: 'customer-story-video-pusw-dance',
-    image: '/images/3-dance.jpg',
-    youtubeId: 'kJQP7kiw5Fk',
+    slug: 'customer-story-video-mova-dance',
+    image: '/images/customer-stories/mova-dance-thumb.jpg',
     publishedAt: '2026-10-03T09:00:00Z',
     tags: ['video-story', 'dance'],
     vi: {
-      title: 'PUSW Dance Academy — Kín chỗ trước 3 ngày với hệ thống đặt lịch STUVIN',
+      title: 'MOVA Dance Studio — Kín chỗ trước 3 ngày với hệ thống đặt lịch STUVIN',
+      videoUrl: '/videos/customer-stories/mova-dance-vi.mp4',
       founderName: 'Hoàng Minh Quân',
       role: 'Giám đốc Nghệ thuật',
-      studioName: 'PUSW Dance Academy',
+      studioName: 'MOVA Dance Studio',
       location: 'Quận 1, TP. Hồ Chí Minh',
       category: 'Nhảy hiện đại & Biên đạo',
       quote:
         'Không còn cảnh sót tin nhắn hay nhầm ca dạy. Các lớp biên đạo chuyên sâu luôn kín chỗ trước 3 ngày mở bán vé.',
       fullStory:
-        'Học viện có hơn 600 học viên thường xuyên và lịch ca thay đổi theo tuần tùy theo biên đạo khách mời. STUVIN giúp PUSW cập nhật lịch học tức thì lên ứng dụng, học viên thanh toán tự động không cần gửi ảnh chụp biên lai.',
+        'Học viện có hơn 600 học viên thường xuyên và lịch ca thay đổi theo tuần tùy theo biên đạo khách mời. STUVIN giúp MOVA Dance Studio cập nhật lịch học tức thì lên ứng dụng, học viên thanh toán tự động không cần gửi ảnh chụp biên lai.',
       metric: '18 giờ',
       metricLabel: 'Tiết kiệm quản trị mỗi tuần',
     },
     en: {
-      title: 'PUSW Dance Academy — Selling Out Classes 3 Days Early with STUVIN',
+      title: 'MOVA Dance Studio — Selling Out Classes 3 Days Early with STUVIN',
+      videoUrl: '/videos/customer-stories/mova-dance-en.mp4',
       founderName: 'Hoang Minh Quan',
       role: 'Artistic Director',
-      studioName: 'PUSW Dance Academy',
+      studioName: 'MOVA Dance Studio',
       location: 'District 1, Ho Chi Minh City',
       category: 'Street Dance & Choreography',
       quote:
         'No more missed messages or session mix-ups. Our pro choreography sessions consistently sell out 3 days in advance.',
       fullStory:
-        'With 600+ regular dancers and weekly guest choreographers, schedules shift constantly. STUVIN syncs class schedules instantly to mobile, allowing dancers to pay seamlessly without screenshot receipts.',
+        'With 600+ regular dancers and weekly guest choreographers, schedules shift constantly. STUVIN syncs class schedules instantly to mobile, allowing MOVA Dance Studio members to pay seamlessly without screenshot receipts.',
       metric: '18 hrs',
       metricLabel: 'Saved admin time weekly',
     },
   },
   {
     slug: 'customer-story-video-rpm-beat',
-    image: '/images/4-spinning.jpg',
-    youtubeId: '2Vv-BfVoq4g',
+    image: '/images/customer-stories/rpm-beat-thumb.jpg',
     publishedAt: '2026-10-04T09:00:00Z',
     tags: ['video-story', 'cycling'],
     vi: {
       title: 'RPM Beat Cycle — Bán hết 90% vé xe đạp tuần chỉ trong 10 phút',
+      videoUrl: '/videos/customer-stories/rpm-beat-vi.mp4',
       founderName: 'Vũ Thanh Hằng',
       role: 'HLV Trưởng & Sáng lập',
       studioName: 'RPM Beat Cycle',
@@ -196,6 +199,7 @@ const VIDEO_STORY_SEEDS: VideoStorySeed[] = [
     },
     en: {
       title: 'RPM Beat Cycle — Selling Out 90% of Weekly Bikes in 10 Minutes',
+      videoUrl: '/videos/customer-stories/rpm-beat-en.mp4',
       founderName: 'Vu Thanh Hang',
       role: 'Lead Rider & Founder',
       studioName: 'RPM Beat Cycle',
@@ -216,7 +220,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-paper-dress-yoga',
     name: 'PAPER DRESS YOGA',
     logoText: 'PAPER DRESS',
-    image: '/images/1-yoga.jpg',
+    image: '/images/yoga-curtain-bg.jpg',
     publishedAt: '2026-09-20T09:00:00Z',
     tags: ['yoga'],
     vi: {
@@ -246,7 +250,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-mad-movement',
     name: 'MAD MOVEMENT',
     logoText: 'MAD',
-    image: '/images/3-pilates-woman.jpg',
+    image: '/images/reformer-curtain-bg.jpg',
     publishedAt: '2026-09-19T09:00:00Z',
     tags: ['pilates'],
     vi: {
@@ -276,7 +280,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-bondi-studio',
     name: 'BONDI STUDIO',
     logoText: 'BONDI',
-    image: '/images/7-HIIt.jpg',
+    image: '/images/bootcamp-curtain-bg.jpg',
     publishedAt: '2026-09-18T09:00:00Z',
     tags: ['fitness', 'multi-location'],
     vi: {
@@ -306,7 +310,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-onyx-reformer',
     name: 'ONYX REFORMER',
     logoText: 'ONYX',
-    image: '/images/6-cadillac-stretch.jpg',
+    image: '/images/pilates-curtain-bg.jpg',
     publishedAt: '2026-09-17T09:00:00Z',
     tags: ['pilates'],
     vi: {
@@ -336,7 +340,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-1sculpt-barre',
     name: '1|SCULPT BARRE',
     logoText: '1|SCULPT',
-    image: '/images/5-barre.jpg',
+    image: '/images/barre-curtain-bg.jpg',
     publishedAt: '2026-09-16T09:00:00Z',
     tags: ['barre', 'pilates'],
     vi: {
@@ -366,7 +370,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-pi-studio',
     name: 'pi STUDIO',
     logoText: 'pi STUDIO',
-    image: '/images/2-pilates.jpg',
+    image: '/images/blog/pilates-group-studio.jpg',
     publishedAt: '2026-09-15T09:00:00Z',
     tags: ['pilates'],
     vi: {
@@ -396,7 +400,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-east-of-eden',
     name: 'EAST OF EDEN',
     logoText: 'EAST OF EDEN',
-    image: '/images/8-stretch-connect.jpg',
+    image: '/images/blog/sound-healing-wellness.jpg',
     publishedAt: '2026-09-14T09:00:00Z',
     tags: ['yoga'],
     vi: {
@@ -426,7 +430,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-kore-cycle-flow',
     name: 'KORE CYCLE & FLOW',
     logoText: 'KORE',
-    image: '/images/7-reception-desk.jpg',
+    image: '/images/indoor-cycling-curtain-bg.jpg',
     publishedAt: '2026-09-13T09:00:00Z',
     tags: ['cycling'],
     vi: {
@@ -456,7 +460,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-form-and-flow',
     name: 'FORM & FLOW',
     logoText: 'form & flow',
-    image: '/images/9-group-class.jpg',
+    image: '/images/blog/yoga-group-practice.jpg',
     publishedAt: '2026-09-12T09:00:00Z',
     tags: ['yoga'],
     vi: {
@@ -483,10 +487,10 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     },
   },
   {
-    slug: 'customer-story-pusw-academy',
-    name: 'PUSW DANCE ACADEMY',
-    logoText: 'PUSW',
-    image: '/images/5-open-sign.jpg',
+    slug: 'customer-story-mova-dance-studio',
+    name: 'MOVA DANCE STUDIO',
+    logoText: 'MOVA',
+    image: '/images/dance-curtain-bg.jpg',
     publishedAt: '2026-09-11T09:00:00Z',
     tags: ['dance'],
     vi: {
@@ -516,7 +520,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-linh-pilates',
     name: 'LINH PILATES',
     logoText: 'LINH PILATES',
-    image: '/images/11-Gyrotonic.jpg',
+    image: '/images/blog/pilates-mat-session.jpg',
     publishedAt: '2026-09-10T09:00:00Z',
     tags: ['pilates'],
     vi: {
@@ -546,7 +550,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-zenith-wellness-chain',
     name: 'ZENITH WELLNESS CHAIN',
     logoText: 'ZENITH',
-    image: '/images/10-expert-advice.jpg',
+    image: '/images/blog/multi-branch-franchise.jpg',
     publishedAt: '2026-09-09T09:00:00Z',
     tags: ['multi-location', 'fitness'],
     vi: {
@@ -576,7 +580,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-the-barre-lab',
     name: 'THE BARRE LAB',
     logoText: 'BARRE LAB',
-    image: '/images/2-laptop-phone.jpg',
+    image: '/images/blog/fitness-training-studio.jpg',
     publishedAt: '2026-09-08T09:00:00Z',
     tags: ['barre', 'pilates'],
     vi: {
@@ -606,7 +610,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-flow-and-glow',
     name: 'FLOW & GLOW',
     logoText: 'FLOW & GLOW',
-    image: '/images/6-boxing.jpg',
+    image: '/images/blog/yoga-morning-sunlight.jpg',
     publishedAt: '2026-09-07T09:00:00Z',
     tags: ['yoga'],
     vi: {
@@ -636,7 +640,7 @@ const STUDIO_STORY_SEEDS: StudioStorySeed[] = [
     slug: 'customer-story-cyclone-cycle',
     name: 'CYCLONE CYCLE',
     logoText: 'CYCLONE',
-    image: '/images/10-fitness.jpg',
+    image: '/images/blog/group-cycling-workout.jpg',
     publishedAt: '2026-09-06T09:00:00Z',
     tags: ['cycling'],
     vi: {
@@ -672,7 +676,7 @@ function escapeHtml(text: string): string {
     .replaceAll('"', '&quot;')
 }
 
-function buildVideoDoc(v: LocalizedVideoSeed, youtubeId: string): {
+function buildVideoDoc(v: LocalizedVideoSeed): {
   content: Prisma.InputJsonValue
   contentHtml: string
 } {
@@ -691,7 +695,7 @@ function buildVideoDoc(v: LocalizedVideoSeed, youtubeId: string): {
         fullStory: v.fullStory,
         metricValue: v.metric,
         metricLabel: v.metricLabel,
-        youtubeId,
+        videoUrl: v.videoUrl,
         highlights: [],
       },
     },
@@ -707,7 +711,7 @@ function buildVideoDoc(v: LocalizedVideoSeed, youtubeId: string): {
     ],
   }
 
-  const contentHtml = `<blockquote><p>${escapeHtml(v.quote)}</p></blockquote><p>${escapeHtml(v.fullStory)}</p><p><strong>${escapeHtml(v.metric)}</strong> — ${escapeHtml(v.metricLabel)} (${escapeHtml(v.founderName)}, ${escapeHtml(v.role)} · ${escapeHtml(v.studioName)}, ${escapeHtml(v.location)})</p>`
+  const contentHtml = `<video controls playsinline preload="metadata" style="width:100%;border-radius:16px;margin-bottom:20px;background:#0F172A" src="${escapeHtml(v.videoUrl)}"></video><blockquote><p>${escapeHtml(v.quote)}</p></blockquote><p>${escapeHtml(v.fullStory)}</p><p><strong>${escapeHtml(v.metric)}</strong> — ${escapeHtml(v.metricLabel)} (${escapeHtml(v.founderName)}, ${escapeHtml(v.role)} · ${escapeHtml(v.studioName)}, ${escapeHtml(v.location)})</p>`
   return { content, contentHtml }
 }
 
@@ -813,8 +817,8 @@ export async function seedCustomerStories() {
 
   // 3. Seed 4 Video Testimonials
   for (const story of VIDEO_STORY_SEEDS) {
-    const viDoc = buildVideoDoc(story.vi, story.youtubeId)
-    const enDoc = buildVideoDoc(story.en, story.youtubeId)
+    const viDoc = buildVideoDoc(story.vi)
+    const enDoc = buildVideoDoc(story.en)
     const publishedAt = new Date(story.publishedAt)
 
     const post = await prisma.blogPost.upsert({

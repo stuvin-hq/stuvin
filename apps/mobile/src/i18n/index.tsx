@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import * as SecureStore from 'expo-secure-store'
 
 export type Language = 'vi' | 'en'
@@ -94,7 +94,7 @@ export const translations = {
     createPasswordLabel: 'Mật khẩu',
     createPasswordPlaceholder: '••••••••',
     errorPhoneRequired: 'Vui lòng nhập số điện thoại hợp lệ.',
-    errorPasswordRequired: 'Vui lòng tạo mật khẩu cho tài khoản (ít nhất 6 ký tự).',
+    errorPasswordRequired: 'Vui lòng tạo mật khẩu cho tài khoản (ít nhất 8 ký tự).',
 
     signUpStep5Welcome: 'Chào mừng,',
     signUpStep5Created: 'Tài khoản của bạn đã được tạo thành công',
@@ -118,17 +118,17 @@ export const translations = {
     profileAccount: 'Tài khoản',
     profileMyMemberships: 'Gói hội viên của tôi',
     profileMyBookings: 'Lịch đặt của tôi',
-    profilePurchasesOrders: 'Đơn hàng & Mua sắm',
+    profilePurchasesOrders: 'Lịch sử thanh toán',
     profileReferEarn: 'Giới thiệu & Nhận thưởng',
     profileFriendsReferred: 'Bạn bè đã giới thiệu',
     profileSettings: 'Cài đặt',
     profileNotifications: 'Thông báo',
     profileSupport: 'Hỗ trợ',
     profileAppSettings: 'Cài đặt ứng dụng',
-    profileLanguage: 'Ngôn ngữ / Language',
+    profileLanguage: 'Ngôn ngữ',
     profileRequestDelete: 'Yêu cầu xóa tài khoản',
     profileLogout: 'Đăng xuất',
-    selectLanguagePrompt: 'Chọn ngôn ngữ / Select Language',
+    selectLanguagePrompt: 'Chọn ngôn ngữ',
   },
   en: {
     // Brand & Common
@@ -218,7 +218,7 @@ export const translations = {
     createPasswordLabel: 'Password',
     createPasswordPlaceholder: '••••••••',
     errorPhoneRequired: 'Please enter a valid phone number.',
-    errorPasswordRequired: 'Please create a password for your account (minimum 6 characters).',
+    errorPasswordRequired: 'Please create a password for your account (minimum 8 characters).',
 
     signUpStep5Welcome: 'Welcome,',
     signUpStep5Created: 'Your account is created',
@@ -242,17 +242,17 @@ export const translations = {
     profileAccount: 'Account',
     profileMyMemberships: 'My memberships',
     profileMyBookings: 'My bookings',
-    profilePurchasesOrders: 'Purchases & Orders',
+    profilePurchasesOrders: 'Billing & Payments',
     profileReferEarn: 'Refer & Earn',
     profileFriendsReferred: "Friends you've referred",
     profileSettings: 'Settings',
     profileNotifications: 'Notifications',
     profileSupport: 'Support',
     profileAppSettings: 'App settings',
-    profileLanguage: 'Language / Ngôn ngữ',
+    profileLanguage: 'Language',
     profileRequestDelete: 'Request account deletion',
     profileLogout: 'Log out',
-    selectLanguagePrompt: 'Select Language / Chọn ngôn ngữ',
+    selectLanguagePrompt: 'Select Language',
   },
 } as const
 
@@ -260,14 +260,18 @@ export type TranslationKey = keyof typeof translations['vi']
 
 interface LanguageContextType {
   language: Language
+  dateLocale: 'vi-VN' | 'en-US'
   setLanguage: (lang: Language) => Promise<void>
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
+  l: (vi: string, en: string) => string
 }
 
 const LanguageContext = createContext<LanguageContextType>({
   language: 'vi',
+  dateLocale: 'vi-VN',
   setLanguage: async () => {},
   t: (key) => translations.vi[key] ?? key,
+  l: (vi) => vi,
 })
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
@@ -300,19 +304,29 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  function t(key: TranslationKey, params?: Record<string, string | number>): string {
-    const dict = translations[language] || translations.vi
-    let value = dict[key] || translations.vi[key] || key
-    if (params) {
-      for (const [k, v] of Object.entries(params)) {
-        value = value.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v)) as any
+  const t = useCallback(
+    (key: TranslationKey, params?: Record<string, string | number>): string => {
+      const dict = translations[language] || translations.vi
+      let value = dict[key] || translations.vi[key] || key
+      if (params) {
+        for (const [k, v] of Object.entries(params)) {
+          value = value.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v)) as any
+        }
       }
-    }
-    return value
-  }
+      return value
+    },
+    [language],
+  )
+
+  const l = useCallback(
+    (vi: string, en: string): string => (language === 'en' ? en : vi),
+    [language],
+  )
+
+  const dateLocale: 'vi-VN' | 'en-US' = language === 'en' ? 'en-US' : 'vi-VN'
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, t }}>
+    <LanguageContext.Provider value={{ language, dateLocale, setLanguage, t, l }}>
       {children}
     </LanguageContext.Provider>
   )

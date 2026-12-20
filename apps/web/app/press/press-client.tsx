@@ -263,7 +263,7 @@ export function PressClient() {
                     </div>
                     <a
                       href="/logo-icon.png"
-                      download="stuvin-logo-dark.png"
+                      download="stuvin-logo-icon.png"
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -345,8 +345,8 @@ export function PressClient() {
                       {isVi ? 'Sử dụng trên nền trắng, tài liệu in ấn và văn bản chính thức' : 'For crisp reproduction on white paper and editorial prints'}
                     </div>
                     <a
-                      href="/logo-icon.png"
-                      download="stuvin-logo-light.png"
+                      href="/logo.png"
+                      download="stuvin-logo-full.png"
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',

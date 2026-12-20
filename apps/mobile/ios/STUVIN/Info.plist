@@ -55,6 +55,23 @@
     <string>STUVIN sử dụng vị trí để gợi ý các phòng tập Pilates và Yoga gần bạn nhất.</string>
     <key>NSRemindersUsageDescription</key>
     <string>STUVIN nhắc nhở bạn trước giờ tập 2 tiếng.</string>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+      <key>UIApplicationSupportsMultipleScenes</key>
+      <false/>
+      <key>UISceneConfigurations</key>
+      <dict>
+        <key>UIWindowSceneSessionRoleApplication</key>
+        <array>
+          <dict>
+            <key>UISceneConfigurationName</key>
+            <string>Default Configuration</string>
+            <key>UISceneDelegateClassName</key>
+            <string>SceneDelegate</string>
+          </dict>
+        </array>
+      </dict>
+    </dict>
     <key>UILaunchStoryboardName</key>
     <string>SplashScreen</string>
     <key>UIRequiredDeviceCapabilities</key>

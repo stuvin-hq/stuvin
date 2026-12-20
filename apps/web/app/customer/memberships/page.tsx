@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import { useLocale } from 'next-intl'
 import Image from 'next/image'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -71,10 +71,13 @@ interface ReferralData {
   referralCode?: string | null
   referralLink?: string | null
   rewardPolicy?: string | null
+  rewardPolicyEn?: string | null
   stats?: {
     totalReferred: number
     successfulReferrals: number
-    earnedCredits: number
+    earnedCredits?: number
+    earnedRewardFormatted?: string
+    earnedRewardFormattedEn?: string
   } | null
 }
 
@@ -135,6 +138,18 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
     item: ActiveMembershipItem
     action: 'FREEZE' | 'UNFREEZE'
   } | null>(null)
+
+  useEffect(() => {
+    if (!paymentModal && !freezeModal) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPaymentModal(null)
+        setFreezeModal(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [paymentModal, freezeModal])
 
   // 0. Fetch enrolled studios
   const { data: studiosData } = useQuery<{ studios: Array<{ id: string; name: string; slug: string }> }>({
@@ -429,7 +444,9 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
             <span className="text-[11px] font-medium text-[var(--text-muted)] block">{isVi ? 'Thẻ đang kích hoạt' : 'Active passes'}</span>
             <div className="text-base sm:text-lg font-bold text-[var(--text-primary)] font-manrope flex items-center gap-1.5">
               <span>{activeCount}</span>
-              <span className="text-xs font-normal text-[var(--text-muted)]">{isVi ? 'gói hiệu lực' : 'active plans'}</span>
+              <span className="text-xs font-normal text-[var(--text-muted)]">
+                {isVi ? 'gói hiệu lực' : activeCount === 1 ? 'active plan' : 'active plans'}
+              </span>
             </div>
           </div>
 
@@ -438,7 +455,9 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
             <span className="text-[11px] font-medium text-[var(--text-muted)] block">{isVi ? 'Tổng lượt tập còn lại' : 'Remaining credits'}</span>
             <div className="text-base sm:text-lg font-bold text-[var(--brand-text)] font-manrope flex items-center gap-1.5">
               <span>{totalRemainingCredits}</span>
-              <span className="text-xs font-normal text-[var(--text-muted)]">{isVi ? 'buổi' : 'credits'}</span>
+              <span className="text-xs font-normal text-[var(--text-muted)]">
+                {isVi ? 'buổi' : totalRemainingCredits === 1 ? 'credit' : 'credits'}
+              </span>
             </div>
           </div>
 
@@ -447,7 +466,9 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
             <span className="text-[11px] font-medium text-[var(--text-muted)] block">{isVi ? 'Đang bảo lưu' : 'Frozen'}</span>
             <div className="text-base sm:text-lg font-bold text-[var(--text-primary)] font-manrope flex items-center gap-1.5">
               <span>{frozenCount}</span>
-              <span className="text-xs font-normal text-[var(--text-muted)]">{isVi ? 'thẻ tạm dừng' : 'paused passes'}</span>
+              <span className="text-xs font-normal text-[var(--text-muted)]">
+                {isVi ? 'thẻ tạm dừng' : frozenCount === 1 ? 'paused pass' : 'paused passes'}
+              </span>
             </div>
           </div>
 
@@ -455,8 +476,11 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
           <div className="p-3.5 rounded-xl bg-[var(--bg-surface-muted)]/50 border border-[var(--border-subtle)] space-y-1">
             <span className="text-[11px] font-medium text-[var(--text-muted)] block">{isVi ? 'Thưởng giới thiệu' : 'Referral rewards'}</span>
             <div className="text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400 font-manrope flex items-center gap-1.5">
-              <span>+{referral?.stats?.earnedCredits ?? 0}</span>
-              <span className="text-xs font-normal text-[var(--text-muted)]">{isVi ? 'buổi miễn phí' : 'free sessions'}</span>
+              <span>
+                {isVi
+                  ? (referral?.stats?.earnedRewardFormatted ?? `+${referral?.stats?.earnedCredits ?? 0} buổi`)
+                  : (referral?.stats?.earnedRewardFormattedEn ?? referral?.stats?.earnedRewardFormatted ?? `+${referral?.stats?.earnedCredits ?? 0}`)}
+              </span>
             </div>
           </div>
         </div>
@@ -547,7 +571,9 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
             <h2 className="text-base font-bold text-[var(--text-primary)] font-manrope">{isVi ? 'Thẻ và đơn mua gói' : 'Passes & Subscriptions'}</h2>
           </div>
           <span className="text-xs text-[var(--text-muted)] font-medium">
-            {isVi ? `${activeMemberships.length} thẻ trong hồ sơ` : `${activeMemberships.length} passes on file`}
+            {isVi
+              ? `${activeMemberships.length} thẻ trong hồ sơ`
+              : `${activeMemberships.length} ${activeMemberships.length === 1 ? 'pass' : 'passes'} on file`}
           </span>
         </div>
 
@@ -582,9 +608,9 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
               const isActive = m.status === 'ACTIVE'
               const canManage = data?.purchaseEnabled !== false && (isActive || isFrozen)
               const statusMap: Record<string, string> = isVi
-                ? { TRIAL: 'ĐANG DÙNG THỬ', PAUSED: 'TẠM DỪNG', ACTIVE: 'ĐANG HIỆU LỰC', FROZEN: 'ĐANG BẢO LƯU', PENDING: 'CHỜ KÍCH HOẠT', EXPIRED: 'ĐÃ HẾT HẠN', EXHAUSTED: 'ĐÃ HẾT LƯỢT', CANCELLED: 'ĐÃ HỦY', REVOKED: 'ĐÃ THU HỒI' }
-                : { TRIAL: 'TRIAL', PAUSED: 'PAUSED', ACTIVE: 'ACTIVE', FROZEN: 'FROZEN', PENDING: 'PENDING', EXPIRED: 'EXPIRED', EXHAUSTED: 'EXHAUSTED', CANCELLED: 'CANCELLED', REVOKED: 'REVOKED' }
-              const statusLabel = statusMap[m.status] ?? (isVi ? 'CẦN KIỂM TRA' : 'NEEDS REVIEW')
+                ? { TRIAL: 'Đang dùng thử', PAUSED: 'Tạm dừng', ACTIVE: 'Đang hiệu lực', FROZEN: 'Đang bảo lưu', PENDING: 'Chờ kích hoạt', EXPIRED: 'Đã hết hạn', EXHAUSTED: 'Đã hết lượt', CANCELLED: 'Đã hủy', REVOKED: 'Đã thu hồi' }
+                : { TRIAL: 'Trial', PAUSED: 'Paused', ACTIVE: 'Active', FROZEN: 'Frozen', PENDING: 'Pending', EXPIRED: 'Expired', EXHAUSTED: 'Exhausted', CANCELLED: 'Cancelled', REVOKED: 'Revoked' }
+              const statusLabel = statusMap[m.status] ?? (isVi ? 'Cần kiểm tra' : 'Needs review')
               const formattedStartDate = formatDate(m.startDate, isVi)
               const formattedEndDate = formatDate(m.endDate, isVi)
               const isUnlimited = m.remainingCredits === null || m.remainingCredits === undefined
@@ -696,9 +722,9 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
                       <span>{isVi ? `Tự động gia hạn: ${m.autoRenew ? 'BẬT' : 'TẮT'}` : `Auto-renew: ${m.autoRenew ? 'ON' : 'OFF'}`}</span>
                     </button> : null}
 
-                    {m.type === 'MEMBERSHIP' && canManage ? (
+                    {m.type === 'MEMBERSHIP' && m.memberSubscriptionId && canManage ? (
                       <button type="button" onClick={() => setPlanChangeMembership(m)}
-                        className="px-3 py-1.5 rounded-xl border border-[var(--border-default)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] font-semibold">
+                        className="px-3 py-1.5 rounded-xl border border-[var(--border-default)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] font-semibold cursor-pointer">
                         {isVi ? 'Đổi gói / Xem lịch đổi' : 'Change plan / Schedule'}
                       </button>
                     ) : null}
@@ -743,20 +769,22 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
                 <span>{isVi ? 'Chương Trình Giới Thiệu Bạn Bè' : 'Refer a Friend Program'}</span>
               </div>
               <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] font-manrope">
-                {referral.rewardPolicy || (isVi ? 'Giới thiệu bạn bè cùng tập — Nhận thưởng 2 buổi miễn phí' : 'Invite friends to train — Earn 2 free sessions')}
+                {(isVi ? referral.rewardPolicy : (referral.rewardPolicyEn || referral.rewardPolicy)) || (isVi ? 'Giới thiệu bạn bè cùng tập — Nhận thưởng 2 buổi miễn phí' : 'Invite friends to train — Earn 2 free sessions')}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
                 {isVi ? 'Đã giới thiệu:' : 'Invited:'}{' '}
                 <strong className="text-[var(--text-primary)] font-semibold">
                   {referral.stats?.totalReferred ?? 0}
                 </strong>{' '}
-                {isVi ? 'bạn bè' : 'friends'} &bull; {isVi ? 'Thành công:' : 'Successful:'}{' '}
+                {isVi ? 'bạn bè' : (referral.stats?.totalReferred ?? 0) === 1 ? 'friend' : 'friends'} &bull; {isVi ? 'Thành công:' : 'Successful:'}{' '}
                 <strong className="text-[var(--text-primary)] font-semibold">
                   {referral.stats?.successfulReferrals ?? 0}
                 </strong>{' '}
                 &bull; {isVi ? 'Thưởng nhận được:' : 'Rewards earned:'}{' '}
                 <strong className="text-emerald-600 dark:text-emerald-400 font-bold">
-                  {referral.stats?.earnedCredits ?? 0} {isVi ? 'buổi tập' : 'sessions'}
+                  {isVi
+                    ? (referral.stats?.earnedRewardFormatted ?? `${referral.stats?.earnedCredits ?? 0} buổi tập`)
+                    : (referral.stats?.earnedRewardFormattedEn ?? referral.stats?.earnedRewardFormatted ?? `${referral.stats?.earnedCredits ?? 0} sessions`)}
                 </strong>
               </p>
             </div>
@@ -900,7 +928,12 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
 
       {/* ── 6. VIETQR PAYMENT MODAL ── */}
       {paymentModal && (
-        <div className="fixed inset-y-0 inset-x-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isVi ? 'Thanh Toán Kích Hoạt Gói' : 'Activate Package Payment'}
+          className="fixed inset-y-0 inset-x-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in"
+        >
           <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl max-w-md w-full p-6 sm:p-7 shadow-[var(--shadow-floating)] space-y-5 animate-in zoom-in-95">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-2">
@@ -917,6 +950,7 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
 
               <button
                 type="button"
+                aria-label={isVi ? 'Đóng' : 'Close'}
                 onClick={() => setPaymentModal(null)}
                 className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
               >
@@ -1019,7 +1053,16 @@ function CustomerMembershipsContent({ actorScope, isVi }: { actorScope: string; 
 
       {/* ── 7. FREEZE / UNFREEZE CONFIRMATION MODAL ── */}
       {freezeModal && (
-        <div className="fixed inset-y-0 inset-x-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            freezeModal.action === 'FREEZE'
+              ? (isVi ? 'Xác Nhận Bảo Lưu Thẻ' : 'Confirm Pass Freeze')
+              : (isVi ? 'Xác Nhận Mở Lại Thẻ' : 'Confirm Unfreeze Pass')
+          }
+          className="fixed inset-y-0 inset-x-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in"
+        >
           <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl max-w-sm w-full p-6 shadow-[var(--shadow-floating)] space-y-4 animate-in zoom-in-95">
             <div className="flex items-center gap-3">
               <div

@@ -7,12 +7,13 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { platformPrisma as prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import { decryptField, AndroidGatewayProvider, ZaloOaProvider } from '@stuvin/inbox'
 import { requireTenant } from '@/lib/tenant'
 import { auth, requirePermission } from '@stuvin/auth'
 import { handleApiError } from '@/lib/api-response'
 import { isTelnyxPublicKey } from '@/lib/telnyx-webhook-signature'
+import { assertSafeOutboundUrl } from '@/lib/ssrf-guard'
 
 export const runtime = 'nodejs'
 
@@ -43,9 +44,11 @@ export async function GET(_req: NextRequest) {
 
     await requirePermission(session.user.id, organizationId, 'org.settings.read')
 
-    const config = await prisma.orgMessagingConfig.findUnique({
-      where: { organizationId },
-    })
+    const config = await withTenantContext(organizationId, (tx) =>
+      tx.orgMessagingConfig.findUnique({
+        where: { organizationId },
+      }),
+    )
 
     if (!config) {
       return NextResponse.json({
@@ -158,6 +161,7 @@ async function checkAndroid(
   if (!url || !apiKeyEnc) return { enabled: true, configured: false, status: 'NOT_CONFIGURED' }
 
   try {
+    await assertSafeOutboundUrl(url, { allowHttp: true, allowPrivateLan: true })
     const apiKey = decryptField(apiKeyEnc)
     const provider = new AndroidGatewayProvider(url, apiKey)
     const health = await provider.checkHealth()

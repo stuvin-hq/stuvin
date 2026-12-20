@@ -40,6 +40,7 @@ COPY --from=installer /app/ .
 COPY --from=pruner /app/out/full/ .
 
 # Generate Prisma Client
+ENV NODE_OPTIONS="--max-old-space-size=6144"
 ENV DATABASE_URL="postgresql://build:build@localhost:5432/build"
 ENV APP_DATABASE_URL="postgresql://build_app:build@localhost:5432/build"
 ENV PLATFORM_DATABASE_URL="postgresql://build_platform:build@localhost:5432/build"

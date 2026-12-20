@@ -121,10 +121,13 @@ export function StripeMerchantSettingsSection({
     },
   })
 
-  const webhookUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${merchant?.webhookEndpointPath || '/api/webhooks/stripe/member'}`
-      : merchant?.webhookEndpointPath || '/api/webhooks/stripe/member'
+  const [clientOrigin, setClientOrigin] = useState('')
+  useEffect(() => {
+    setClientOrigin(window.location.origin)
+  }, [])
+
+  const webhookPath = merchant?.webhookEndpointPath || '/api/webhooks/stripe/member'
+  const webhookUrl = clientOrigin ? `${clientOrigin}${webhookPath}` : webhookPath
 
   const handleCopyWebhook = () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {

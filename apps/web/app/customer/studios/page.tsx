@@ -1,7 +1,8 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useLocale } from 'next-intl'
+import { useSearchParams } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import {
@@ -44,12 +45,35 @@ interface DiscoverStudioItem {
 }
 
 export default function CustomerStudiosPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="p-12 flex justify-center text-[var(--text-muted)] gap-2">
+          <SpinnerGap size={24} className="animate-spin text-[var(--brand-primary)]" />
+        </div>
+      }
+    >
+      <CustomerStudiosContent />
+    </React.Suspense>
+  )
+}
+
+function CustomerStudiosContent() {
   const locale = useLocale()
   const isVi = locale !== 'en'
+  const searchParams = useSearchParams()
   const queryClient = useQueryClient()
-  const [activeTab, setActiveTab] = useState<'my-studios' | 'discover'>('my-studios')
+  const initialTab = searchParams?.get('tab') === 'discover' ? 'discover' : 'my-studios'
+  const [activeTab, setActiveTab] = useState<'my-studios' | 'discover'>(initialTab)
   const [searchQuery, setSearchQuery] = useState('')
   const [joiningId, setJoiningId] = useState<string | null>(null)
+  const [joinError, setJoinError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (searchParams?.get('tab') === 'discover') {
+      setActiveTab('discover')
+    }
+  }, [searchParams])
 
   // 1. My Studios Query
   const { data: myData, isLoading: isLoadingMy } = useQuery<{ studios: CustomerStudioItem[] }>({
@@ -90,12 +114,14 @@ export default function CustomerStudiosPage() {
       return res.json()
     },
     onSuccess: () => {
+      setJoinError(null)
       queryClient.invalidateQueries({ queryKey: ['customer-studios'] })
       queryClient.invalidateQueries({ queryKey: ['customer-discover-studios'] })
       setJoiningId(null)
     },
-    onError: (err: any) => {
-      alert(err.message || (isVi ? 'Lỗi khi liên kết studio' : 'Error connecting to studio'))
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : (isVi ? 'Lỗi khi liên kết studio' : 'Error connecting to studio')
+      setJoinError(msg)
       setJoiningId(null)
     },
   })
@@ -104,13 +130,22 @@ export default function CustomerStudiosPage() {
   const discoverStudios = discoverData?.studios || []
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-inter">
+      {joinError && (
+        <div role="alert" className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-medium flex items-center justify-between gap-2">
+          <span>{joinError}</span>
+          <button type="button" onClick={() => setJoinError(null)} className="underline cursor-pointer">
+            {isVi ? 'Đóng' : 'Dismiss'}
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-white tracking-tight">
+          <h1 className="text-2xl font-extrabold text-[var(--text-primary)] tracking-tight font-manrope">
             {isVi ? 'Studios & Hosts Của Bạn' : 'Your Studios & Hosts'}
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
             {isVi
               ? 'Một tài khoản duy nhất — Kết nối xuyên suốt tất cả các phòng tập Yoga, Pilates & Fitness.'
               : 'One unified account — seamlessly connected across all your Yoga, Pilates & Fitness studios.'}
@@ -118,26 +153,28 @@ export default function CustomerStudiosPage() {
         </div>
 
         {/* Tab Switcher (STUVIN style) */}
-        <div className="flex bg-slate-900 border border-slate-800 p-1 rounded-xl shrink-0 self-start sm:self-auto">
+        <div className="flex bg-[var(--bg-surface)] border border-[var(--border-default)] p-1 rounded-xl shrink-0 self-start sm:self-auto">
           <button
+            type="button"
             onClick={() => setActiveTab('my-studios')}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               activeTab === 'my-studios'
-                ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--border-default)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {isVi ? `Studios Đã Tham Gia (${myStudios.length})` : `Joined Studios (${myStudios.length})`}
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('discover')}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${
+            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'discover'
-                ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-[var(--brand-surface)] text-[var(--brand-text)] border border-[var(--border-default)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Sparkle size={14} className="text-teal-400" />
+            <Sparkle size={14} className="text-[var(--brand-primary)]" />
             <span>{isVi ? 'Khám Phá & Thêm Host' : 'Discover & Add Host'}</span>
           </button>
         </div>
@@ -146,22 +183,23 @@ export default function CustomerStudiosPage() {
       {activeTab === 'my-studios' ? (
         <>
           {isLoadingMy ? (
-            <div className="p-12 flex justify-center text-slate-400 gap-2">
-              <SpinnerGap size={24} className="animate-spin text-teal-400" />
+            <div className="p-12 flex justify-center text-[var(--text-muted)] gap-2">
+              <SpinnerGap size={24} className="animate-spin text-[var(--brand-primary)]" />
               <span>{isVi ? 'Đang tải danh sách Studios...' : 'Loading Studios...'}</span>
             </div>
           ) : myStudios.length === 0 ? (
-            <div className="p-12 rounded-xl border border-slate-800 bg-slate-900/40 text-center">
-              <Buildings size={44} className="mx-auto text-slate-500 mb-3" />
-              <p className="text-base text-slate-200 font-semibold">{isVi ? 'Chưa có Studio nào' : 'No studios yet'}</p>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+            <div className="p-12 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-center shadow-xs">
+              <Buildings size={44} className="mx-auto text-[var(--text-muted)] mb-3" />
+              <p className="text-base text-[var(--text-primary)] font-semibold">{isVi ? 'Chưa có Studio nào' : 'No studios yet'}</p>
+              <p className="text-xs text-[var(--text-muted)] mt-1 max-w-sm mx-auto">
                 {isVi
                   ? 'Bạn chưa kết nối với studio nào. Nhấn vào Khám Phá & Thêm Host để tìm kiếm và liên kết ngay.'
                   : 'You are not connected to any studio yet. Click Discover & Add Host to find and join one.'}
               </p>
               <button
+                type="button"
                 onClick={() => setActiveTab('discover')}
-                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-colors"
+                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-bold transition-colors cursor-pointer"
               >
                 <PlusCircle size={16} />
                 <span>{isVi ? 'Khám phá Studios' : 'Discover Studios'}</span>
@@ -172,10 +210,10 @@ export default function CustomerStudiosPage() {
               {myStudios.map((s) => (
                 <div
                   key={s.id}
-                  className="p-5 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col justify-between space-y-4 hover:border-slate-700 transition-colors"
+                  className="p-5 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] flex flex-col justify-between space-y-4 hover:border-[var(--border-strong)] transition-colors shadow-xs"
                 >
                   <div className="flex items-start gap-3.5">
-                    <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-teal-400 shrink-0 text-lg">
+                    <div className="w-12 h-12 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-default)] flex items-center justify-center font-bold text-[var(--brand-text)] shrink-0 text-lg">
                       {s.logo ? (
                         <img src={s.logo} alt={s.name} className="w-full h-full object-cover rounded-xl" />
                       ) : (
@@ -183,9 +221,9 @@ export default function CustomerStudiosPage() {
                       )}
                     </div>
                     <div>
-                      <h3 className="font-bold text-white text-base">{s.name}</h3>
-                      <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-1">
-                        <MapPin size={13} className="text-slate-500" />
+                      <h3 className="font-bold text-[var(--text-primary)] text-base font-manrope">{s.name}</h3>
+                      <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mt-1">
+                        <MapPin size={13} className="text-[var(--text-muted)]" />
                         <span>
                           {s.timezone} &bull; {s.currency}
                         </span>
@@ -193,14 +231,14 @@ export default function CustomerStudiosPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-800/80">
-                    <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-medium">
+                  <div className="flex items-center justify-between pt-3 border-t border-[var(--border-default)]">
+                    <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
                       <CheckCircle size={13} weight="fill" />
                       <span>{isVi ? 'Đã liên kết tài khoản' : 'Account linked'}</span>
                     </span>
                     <Link
                       href={`/u/${s.slug}`}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-teal-300 hover:text-teal-200"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
                     >
                       <span>{isVi ? 'Xem Lịch & Đặt Chỗ' : 'View Schedule & Book'}</span>
                       <ArrowRight size={12} weight="bold" />
@@ -215,36 +253,36 @@ export default function CustomerStudiosPage() {
         <div className="space-y-4">
           {/* Search bar */}
           <div className="relative">
-            <MagnifyingGlass size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <MagnifyingGlass size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={isVi ? 'Tìm kiếm studio theo tên, vị trí, thành phố...' : 'Search studios by name, address, or city...'}
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-teal-500"
+              className="w-full pl-10 pr-4 py-2.5 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl text-[var(--text-primary)] placeholder-[var(--text-muted)] text-sm focus:outline-none focus:border-[var(--brand-primary)]"
             />
           </div>
 
           {isLoadingDiscover ? (
-            <div className="p-12 flex justify-center text-slate-400 gap-2">
-              <SpinnerGap size={24} className="animate-spin text-teal-400" />
+            <div className="p-12 flex justify-center text-[var(--text-muted)] gap-2">
+              <SpinnerGap size={24} className="animate-spin text-[var(--brand-primary)]" />
               <span>{isVi ? 'Đang tìm kiếm studios...' : 'Searching studios...'}</span>
             </div>
           ) : discoverStudios.length === 0 ? (
-            <div className="p-8 rounded-xl border border-slate-800 bg-slate-900/40 text-center">
-              <Buildings size={36} className="mx-auto text-slate-500 mb-2" />
-              <p className="text-sm text-slate-300 font-medium">{isVi ? 'Không tìm thấy studio phù hợp' : 'No matching studios found'}</p>
-              <p className="text-xs text-slate-500 mt-1">{isVi ? 'Thử tìm kiếm với từ khóa khác.' : 'Try searching with a different keyword.'}</p>
+            <div className="p-8 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-center shadow-xs">
+              <Buildings size={36} className="mx-auto text-[var(--text-muted)] mb-2" />
+              <p className="text-sm text-[var(--text-primary)] font-semibold">{isVi ? 'Không tìm thấy studio phù hợp' : 'No matching studios found'}</p>
+              <p className="text-xs text-[var(--text-muted)] mt-1">{isVi ? 'Thử tìm kiếm với từ khóa khác.' : 'Try searching with a different keyword.'}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {discoverStudios.map((s) => (
                 <div
                   key={s.id}
-                  className="p-5 rounded-xl border border-slate-800 bg-slate-900/50 flex flex-col justify-between space-y-4 hover:border-slate-700 transition-colors"
+                  className="p-5 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] flex flex-col justify-between space-y-4 hover:border-[var(--border-strong)] transition-colors shadow-xs"
                 >
                   <div className="flex items-start gap-3.5">
-                    <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-teal-400 shrink-0 text-lg">
+                    <div className="w-12 h-12 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-default)] flex items-center justify-center font-bold text-[var(--brand-text)] shrink-0 text-lg">
                       {s.logo ? (
                         <img src={s.logo} alt={s.name} className="w-full h-full object-cover rounded-xl" />
                       ) : (
@@ -253,15 +291,15 @@ export default function CustomerStudiosPage() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-bold text-white text-base truncate">{s.name}</h3>
+                        <h3 className="font-bold text-[var(--text-primary)] text-base font-manrope truncate">{s.name}</h3>
                         {s.distanceKm !== null && (
-                          <span className="text-[11px] font-semibold text-teal-400 bg-teal-950/60 border border-teal-800/40 px-2 py-0.5 rounded-full shrink-0">
+                          <span className="text-[11px] font-semibold text-[var(--brand-text)] bg-[var(--brand-surface)] border border-[var(--border-default)] px-2 py-0.5 rounded-full shrink-0">
                             {s.distanceKm} km
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-1">
-                        <MapPin size={13} className="text-slate-500 shrink-0" />
+                      <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mt-1">
+                        <MapPin size={13} className="text-[var(--text-muted)] shrink-0" />
                         <span className="truncate">
                           {s.locations.length > 0
                             ? s.locations.map((l) => l.address || l.city || l.name).join(', ')
@@ -271,17 +309,18 @@ export default function CustomerStudiosPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-800/80">
+                  <div className="flex items-center justify-between pt-3 border-t border-[var(--border-default)]">
                     {s.isJoined ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-medium">
+                      <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
                         <CheckCircle size={13} weight="fill" />
                         <span>{isVi ? 'Đã liên kết' : 'Joined'}</span>
                       </span>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => joinMutation.mutate(s.id)}
                         disabled={joiningId === s.id}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white text-xs font-bold transition-colors"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] disabled:opacity-60 text-white text-xs font-bold transition-colors cursor-pointer"
                       >
                         {joiningId === s.id ? (
                           <SpinnerGap size={13} className="animate-spin" />
@@ -293,7 +332,7 @@ export default function CustomerStudiosPage() {
                     )}
                     <Link
                       href={`/u/${s.slug}`}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-teal-300 hover:text-teal-200"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
                     >
                       <span>{isVi ? 'Xem Trang Chủ' : 'View Home'}</span>
                       <ArrowRight size={12} weight="bold" />

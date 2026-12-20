@@ -37,7 +37,7 @@ export function PublicPreFooterCTA({
   ctaText,
   ctaHref = '/register',
   secondaryCtaText,
-  secondaryCtaHref = '/register?type=demo',
+  secondaryCtaHref = '/contact?subject=demo',
   objectPosition,
   minHeight,
   paddingTop,

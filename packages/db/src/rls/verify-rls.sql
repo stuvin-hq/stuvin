@@ -38,6 +38,27 @@ BEGIN
    AND (to_regclass('public.class_checkout_review_cases') IS NULL OR to_regclass('public.class_checkout_review_commands') IS NULL) THEN
    RAISE EXCEPTION 'Applied class checkout review schema is missing';
  END IF;
+ IF EXISTS(SELECT 1 FROM public._prisma_migrations WHERE migration_name='20261210000000_production_audit_upgrade_suite' AND finished_at IS NOT NULL AND rolled_back_at IS NULL) THEN
+   FOREACH evidence_table IN ARRAY ARRAY[
+     'progression_tracks','belt_levels','customer_level_progress','promotion_events',
+     'studio_expenses','pos_shifts','cash_drawer_movements',
+     'studio_api_keys','webhook_endpoints','webhook_deliveries'
+   ] LOOP
+     IF to_regclass(format('public.%I', evidence_table)) IS NULL THEN
+       RAISE EXCEPTION 'Applied production audit upgrade table is missing: %', evidence_table;
+     END IF;
+     IF NOT EXISTS(
+       SELECT 1 FROM pg_policy
+       WHERE polrelid = to_regclass(format('public.%I', evidence_table))
+         AND (SELECT oid FROM pg_roles WHERE rolname = 'stuvin_app') = ANY(polroles)
+         AND polcmd = '*'
+         AND pg_get_expr(polqual, polrelid) LIKE '%app.current_organization_id%'
+         AND pg_get_expr(polwithcheck, polrelid) LIKE '%app.current_organization_id%'
+     ) THEN
+       RAISE EXCEPTION 'Tenant RLS policy missing for %', evidence_table;
+     END IF;
+   END LOOP;
+ END IF;
  SELECT string_agg(c.relname,',' ORDER BY c.relname) INTO missing_tenant_tables FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE n.nspname='public' AND c.relkind='r' AND EXISTS(SELECT 1 FROM pg_attribute p WHERE p.attrelid=c.oid AND p.attname='organizationId' AND NOT p.attisdropped)
    AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity);

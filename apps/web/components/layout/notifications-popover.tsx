@@ -63,13 +63,19 @@ export function NotificationsPopover({ open, onClose }: NotificationsPopoverProp
 
   // Fetch notifications
   const { data, isLoading } = useQuery({
-    queryKey: ['notifications'],
+    queryKey: ['notifications', isCustomer ? 'customer-popover' : 'studio-popover'],
     queryFn: async () => {
       if (isCustomer) {
         const res = await fetch('/api/notifications')
         if (!res.ok) return { data: [] }
         const json = await res.json()
-        return { data: json.notifications || [] }
+        const rawList = Array.isArray(json.notifications) ? json.notifications : []
+        return {
+          data: rawList.map((n: Record<string, unknown>) => ({
+            ...n,
+            readAt: n.readAt ?? (n.read ? n.createdAt ?? new Date().toISOString() : null),
+          })),
+        }
       }
       return apiClient.notifications.list()
     },

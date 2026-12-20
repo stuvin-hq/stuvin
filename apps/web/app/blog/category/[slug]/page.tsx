@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import Link from 'next/link'
 import { PublicNavbar } from '@/components/marketing/navbar'
 import { PublicFooter } from '@/components/marketing/footer'
@@ -10,10 +10,28 @@ import { listBlogPosts, listBlogCategories } from '@stuvin/blog'
 import { prisma } from '@stuvin/db'
 import { CaretRight, Plus } from '@phosphor-icons/react/dist/ssr'
 
-import { cookies } from 'next/headers'
-import { CATEGORY_NAME_MAP, localizeCategoryName } from '@/lib/blog-localization'
+import { cookies, headers } from 'next/headers'
+import { detectLocaleFromHeaders } from '@/lib/locale-detect'
+import {
+  CATEGORY_NAME_MAP,
+  CUSTOMER_STORIES_CATEGORY_SLUG,
+  EXCLUDED_BLOG_CATEGORY_SLUGS,
+  isPublicBlogCategory,
+  localizeCategoryDescription,
+  localizeCategoryName,
+} from '@/lib/blog-localization'
 
 export const dynamic = 'force-dynamic'
+
+async function resolveCategoryLocale(): Promise<'vi' | 'en'> {
+  const cookieStore = await cookies()
+  const rawLocale = cookieStore.get('stuvin_locale')?.value
+  if (rawLocale === 'en' || rawLocale === 'vi') {
+    return rawLocale
+  }
+  const reqHeaders = await headers()
+  return detectLocaleFromHeaders(reqHeaders)
+}
 
 interface CategoryPageProps {
   params: Promise<{ slug: string }>
@@ -22,9 +40,14 @@ interface CategoryPageProps {
 
 export async function generateMetadata(props: CategoryPageProps): Promise<Metadata> {
   const { slug } = await props.params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
+  const locale = await resolveCategoryLocale()
   const isVi = locale === 'vi'
+
+  if (slug === CUSTOMER_STORIES_CATEGORY_SLUG) {
+    return {
+      title: isVi ? 'Câu Chuyện Khách Hàng' : 'Customer Stories',
+    }
+  }
 
   const category = await prisma.blogCategory.findUnique({
     where: { slug, deletedAt: null, isActive: true },
@@ -32,35 +55,49 @@ export async function generateMetadata(props: CategoryPageProps): Promise<Metada
 
   if (!category) {
     return {
-      title: isVi ? 'Chuyên mục không tồn tại | STUVIN Blog' : 'Category Not Found | STUVIN Blog',
+      title: { absolute: isVi ? 'Chuyên mục không tồn tại | STUVIN Blog' : 'Category Not Found | STUVIN Blog' },
     }
   }
 
   const displayName = localizeCategoryName(category.slug, category.name, isVi)
 
   return {
-    title: `${displayName} | STUVIN Blog`,
-    description: isVi
-      ? (category.description || `Các bài viết hữu ích về chủ đề ${displayName} tại STUVIN.`)
-      : `Helpful articles and expert guides about ${displayName} on STUVIN.`,
+    title: { absolute: `${displayName} | STUVIN Blog` },
+    description: localizeCategoryDescription(category.slug, category.description, isVi),
   }
+}
+
+const LEGACY_CATEGORY_REDIRECTS: Record<string, string> = {
+  'guides-tools': '/blog/category/huong-dan-stuvin',
+  'guides-reports': '/blog/category/huong-dan-stuvin',
+  product: '/blog/category/huong-dan-stuvin',
+  'studio-management': '/blog/category/quan-tri-studio',
+  'opening-studios': '/blog/category/quan-tri-studio',
+  growth: '/blog/category/tang-truong-giu-chan',
 }
 
 export default async function BlogCategoryPage(props: CategoryPageProps) {
   const { slug } = await props.params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
+  if (slug === CUSTOMER_STORIES_CATEGORY_SLUG) {
+    redirect('/customer-stories')
+  }
+  if (LEGACY_CATEGORY_REDIRECTS[slug]) {
+    redirect(LEGACY_CATEGORY_REDIRECTS[slug])
+  }
+
+  const locale = await resolveCategoryLocale()
   const isVi = locale === 'vi'
 
   const searchParams = await props.searchParams
   const currentPage = parseInt(searchParams.page || '1', 10) || 1
 
-  const [dbCategory, categories] = await Promise.all([
+  const [dbCategory, allCategories] = await Promise.all([
     prisma.blogCategory.findUnique({
       where: { slug, deletedAt: null, isActive: true },
     }),
     listBlogCategories(true),
   ])
+  const categories = allCategories.filter((cat) => isPublicBlogCategory(cat.slug))
 
   const mappedCat = CATEGORY_NAME_MAP[slug]
   const category =
@@ -78,12 +115,14 @@ export default async function BlogCategoryPage(props: CategoryPageProps) {
 
   const { posts, pagination } = await listBlogPosts({
     categorySlug: slug,
+    excludeCategorySlugs: [...EXCLUDED_BLOG_CATEGORY_SLUGS],
     page: currentPage,
     limit: 12,
     locale,
   })
 
   const categoryDisplayName = localizeCategoryName(category.slug, category.name, isVi)
+  const categoryDescription = localizeCategoryDescription(category.slug, category.description, isVi)
 
   return (
     <div
@@ -133,7 +172,7 @@ export default async function BlogCategoryPage(props: CategoryPageProps) {
                 {categoryDisplayName}
               </h1>
 
-              {(isVi ? category.description : 'Discover practical playbooks, tools, and industry trends to scale your studio.') && (
+              {categoryDescription && (
                 <p
                   style={{
                     fontSize: '17px',
@@ -143,7 +182,7 @@ export default async function BlogCategoryPage(props: CategoryPageProps) {
                     fontWeight: 400,
                   }}
                 >
-                  {isVi ? category.description : 'Discover practical playbooks, tools, and industry trends to scale your studio.'}
+                  {categoryDescription}
                 </p>
               )}
             </div>
@@ -194,7 +233,7 @@ export default async function BlogCategoryPage(props: CategoryPageProps) {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 sm:gap-10">
                 {posts.map((post) => (
-                  <BlogCard key={post.id} post={post} />
+                  <BlogCard key={post.id} post={post} locale={locale} />
                 ))}
               </div>
             )}

@@ -5,10 +5,11 @@
  * 1-touch booking with credit deduction, and waitlist queue management.
  */
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import {
   View,
   Text,
+  TextInput,
   Pressable,
   ScrollView,
   FlatList,
@@ -29,6 +30,7 @@ import { tenantService } from "../services/tenant";
 import { authService } from "../services/auth";
 import { StuvinIcon } from "../components/StuvinIcon";
 import { type AppScreen, type RouteParams } from "../navigation/routes";
+import { useLanguage } from "../i18n";
 
 export interface ClassesScheduleScreenProps {
   initialCategory?: "PRIVATE_CLASS" | undefined;
@@ -71,15 +73,26 @@ function studioDay(date: Date, timeZone: string) {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+function formatDisciplineLabel(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[_-]+/g, " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 export function ClassesScheduleScreen({
   initialCategory,
   onNavigate,
   onBack,
 }: ClassesScheduleScreenProps) {
   const isDarkMode = useColorScheme() === "dark";
+  const { l, dateLocale } = useLanguage();
   const activeTenant = tenantService.getActiveTenant();
 
-  const [selectedDateIndex, setSelectedDateIndex] = useState<number>(0);
+  // "ALL" shows all upcoming classes (Web /customer/classes parity); tapping a date filters to that day
+  const [selectedDateIso, setSelectedDateIso] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedCategory, setSelectedCategory] = useState<string>(
     initialCategory || "ALL",
   );
@@ -128,10 +141,10 @@ export function ClassesScheduleScreen({
     durationMinutes: Math.round(
       (new Date(c.endAt).getTime() - new Date(c.startAt).getTime()) / 60000,
     ),
-    teacherName: c.teacher?.fullName ?? "Chưa phân công",
+    teacherName: c.teacher?.fullName ?? l("Chưa phân công", "Unassigned"),
     roomName: c.locationProvidedAfterBooking
-      ? "Studio sẽ gửi riêng địa điểm"
-      : (c.room?.name ?? c.location?.name ?? "Chưa có thông tin địa điểm"),
+      ? l("Studio sẽ gửi riêng địa điểm", "Location shared after booking")
+      : (c.room?.name ?? c.location?.name ?? l("Chưa có thông tin địa điểm", "Location TBD")),
     capacity: c.maxCapacity,
     bookedCount: c.bookedCount,
     availableSpots: c.availableSpots,
@@ -144,26 +157,32 @@ export function ClassesScheduleScreen({
   }));
   const catalogTimezone = catalog[0]?.timezone;
 
-  // Calendar days follow the selected studio even across DST boundaries.
+  // 14-day studio-timezone calendar strip with per-day class availability indicators
   const today = catalogTimezone
     ? studioDay(new Date(), catalogTimezone)
     : new Date().toLocaleDateString("en-CA");
-  const dateStrip = Array.from({ length: 7 }, (_, i) => {
+  const classDaysSet = useMemo(
+    () => new Set(classesList.map((c) => studioDay(new Date(c.startsAt), c.timezone))),
+    [classesList],
+  );
+  const dateStrip = Array.from({ length: 14 }, (_, i) => {
     const d = new Date(`${today}T12:00:00Z`);
     d.setUTCDate(d.getUTCDate() + i);
+    const isoDate = d.toISOString().slice(0, 10);
     return {
-      isoDate: d.toISOString().slice(0, 10),
+      isoDate,
       dayName:
         i === 0
-          ? "Hôm nay"
+          ? l("Hôm nay", "Today")
           : i === 1
-            ? "Ngày mai"
-            : d.toLocaleDateString("vi-VN", {
+            ? l("Ngày mai", "Tomorrow")
+            : d.toLocaleDateString(dateLocale, {
                 weekday: "short",
                 timeZone: "UTC",
               }),
       dateNum: d.getUTCDate(),
       monthNum: d.getUTCMonth() + 1,
+      hasClasses: classDaysSet.has(isoDate),
     };
   });
 
@@ -191,7 +210,7 @@ export function ClassesScheduleScreen({
           generation !== authService.getActiveGeneration() ||
           tenantId !== authService.getActiveTenantId()
         )
-          throw new Error("Yêu cầu đặt lớp đã bị hủy do thay đổi studio.");
+          throw new Error(l("Yêu cầu đặt lớp đã bị hủy do thay đổi studio.", "Booking cancelled because the active studio changed."));
         return mobileApiClient.portal.bookClass(item.id, {
           ...(item.classSessionId
             ? { classSessionId: item.classSessionId }
@@ -205,30 +224,30 @@ export function ClassesScheduleScreen({
       if (res?.success === true) {
         attempts.current.delete(intent);
         Alert.alert(
-          res.isWaitlist ? "Đã vào danh sách chờ" : "Đặt chỗ thành công",
-          res.message || `Đã ghi nhận đặt chỗ lớp ${item.name}.`,
+          res.isWaitlist ? l("Đã vào danh sách chờ", "Joined waitlist") : l("Đặt chỗ thành công", "Booking confirmed"),
+          res.message || l(`Đã ghi nhận đặt chỗ lớp ${item.name}.`, `Your spot for ${item.name} is recorded.`),
           [
             {
-              text: "Xem Lịch Của Tôi",
+              text: l("Xem Lịch Của Tôi", "View My Bookings"),
               onPress: () => onNavigate("CustomerBookings"),
             },
-            { text: "Tiếp Tục Đặt Lớp", style: "cancel" },
+            { text: l("Tiếp Tục Đặt Lớp", "Keep Browsing"), style: "cancel" },
           ],
         );
         void loadClasses();
       } else {
         Alert.alert(
-          "Không thể đặt chỗ",
-          res?.message || "Vui lòng kiểm tra lại số buổi còn lại.",
+          l("Không thể đặt chỗ", "Could not book class"),
+          res?.message || l("Vui lòng kiểm tra lại số buổi còn lại.", "Please check your remaining credits."),
         );
       }
     } catch (error) {
       if (!controller.signal.aborted)
         Alert.alert(
-          "Không thể đặt chỗ",
+          l("Không thể đặt chỗ", "Could not book class"),
           error instanceof Error
             ? error.message
-            : "Vui lòng thử lại hoặc liên hệ studio.",
+            : l("Vui lòng thử lại hoặc liên hệ studio.", "Please try again or contact the studio."),
         );
     } finally {
       if (!controller.signal.aborted) {
@@ -238,21 +257,51 @@ export function ClassesScheduleScreen({
     }
   }
 
-  const categories = [
-    { id: "ALL", label: "Tất cả" },
-    { id: "REFORMER", label: "Reformer" },
-    { id: "YOGA", label: "Yoga" },
-    { id: "PRIVATE_CLASS", label: "Lớp riêng tư của tôi" },
-  ];
+  // Dynamically build category pills from actual studio classes (never hardcode Pilates/Yoga)
+  const categories = useMemo(() => {
+    const pills: Array<{ id: string; label: string }> = [
+      { id: "ALL", label: l("Tất cả", "All") },
+    ];
+    const seen = new Set<string>(["ALL", "PRIVATE_CLASS"]);
+    for (const c of classesList) {
+      if (!c.isPrivate && c.category && !seen.has(c.category)) {
+        seen.add(c.category);
+        pills.push({ id: c.category, label: formatDisciplineLabel(c.category) });
+      }
+    }
+    if (classesList.some((c) => c.isPrivate) || selectedCategory === "PRIVATE_CLASS") {
+      pills.push({
+        id: "PRIVATE_CLASS",
+        label: l("Lớp riêng tư của tôi", "Private classes"),
+      });
+    }
+    return pills;
+  }, [classesList, l, selectedCategory]);
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredClasses = classesList.filter((c) => {
-    const selected = dateStrip[selectedDateIndex]?.isoDate;
-    if (!selected || studioDay(new Date(c.startsAt), c.timezone) !== selected)
+    if (
+      selectedDateIso !== "ALL" &&
+      studioDay(new Date(c.startsAt), c.timezone) !== selectedDateIso
+    ) {
       return false;
-    if (selectedCategory === "ALL") return true;
-    if (selectedCategory === "PRIVATE_CLASS") return c.isPrivate;
-    return c.category === selectedCategory && !c.isPrivate;
+    }
+    if (selectedCategory === "PRIVATE_CLASS" && !c.isPrivate) return false;
+    if (
+      selectedCategory !== "ALL" &&
+      selectedCategory !== "PRIVATE_CLASS" &&
+      (c.category !== selectedCategory || c.isPrivate)
+    ) {
+      return false;
+    }
+    if (normalizedSearch) {
+      const hay = `${c.name} ${c.teacherName} ${c.roomName} ${c.category}`.toLowerCase();
+      if (!hay.includes(normalizedSearch)) return false;
+    }
+    return true;
   });
+  const hasActiveFilter =
+    selectedDateIso !== "ALL" || selectedCategory !== "ALL" || normalizedSearch.length > 0;
 
   return (
     <View
@@ -273,8 +322,26 @@ export function ClassesScheduleScreen({
       >
         <View style={styles.headerRow}>
           {onBack && (
-            <Pressable onPress={onBack} style={styles.backBtn}>
-              <Text style={styles.backText}>❮</Text>
+            <Pressable
+              onPress={onBack}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={l("Quay lại", "Back")}
+              style={[
+                styles.backBtn,
+                {
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  borderWidth: 1,
+                  borderColor: isDarkMode ? "#334155" : "#e2e8f0",
+                  backgroundColor: isDarkMode ? "#0f172a" : "#f8fafc",
+                  alignItems: "center",
+                  justifyContent: "center",
+                },
+              ]}
+            >
+              <Text style={[styles.backText, { color: isDarkMode ? "#f8fafc" : "#0f172a", fontSize: 22 }]}>‹</Text>
             </Pressable>
           )}
           <View style={{ flex: 1 }}>
@@ -284,7 +351,7 @@ export function ClassesScheduleScreen({
                 { color: isDarkMode ? "#f8fafc" : "#0f172a" },
               ]}
             >
-              Thời Khóa Biểu Lớp Học
+              {l("Thời Khóa Biểu Lớp Học", "Class Schedule")}
             </Text>
             <Text
               style={[
@@ -292,30 +359,112 @@ export function ClassesScheduleScreen({
                 { color: isDarkMode ? "#94a3b8" : "#64748b" },
               ]}
             >
-              {activeTenant?.name || "Studio"}
+              {activeTenant?.name || l("Chưa chọn studio", "No studio selected")}
             </Text>
           </View>
 
           <Pressable
-            onPress={() => setSelectedCategory("PRIVATE_CLASS")}
+            onPress={() => onNavigate("CustomerBookings")}
             style={styles.bookPtBtn}
+            accessibilityRole="button"
+            accessibilityLabel={l("Lịch đặt của tôi", "My bookings")}
           >
-            <Text style={styles.bookPtText}>Lớp riêng tư</Text>
+            <Text style={styles.bookPtText}>{l("Lịch của tôi", "My bookings")}</Text>
           </Pressable>
         </View>
 
-        {/* 7-Day Date Selector Strip */}
+        {/* Search Input (Web /customer/classes parity) */}
+        <View
+          style={[
+            styles.searchBar,
+            {
+              backgroundColor: isDarkMode ? "#0f172a" : "#f1f5f9",
+              borderColor: isDarkMode ? "#334155" : "#e2e8f0",
+            },
+          ]}
+        >
+          <StuvinIcon name="MagnifyingGlass" size={15} color={isDarkMode ? "#94a3b8" : "#64748b"} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={l("Tìm lớp học, huấn luyện viên...", "Search classes, instructors...")}
+            placeholderTextColor={isDarkMode ? "#64748b" : "#94a3b8"}
+            style={[styles.searchInput, { color: isDarkMode ? "#f8fafc" : "#0f172a" }]}
+          />
+          {searchQuery.length > 0 && (
+            <Pressable onPress={() => setSearchQuery("")} hitSlop={8}>
+              <StuvinIcon name="X" size={14} color={isDarkMode ? "#94a3b8" : "#64748b"} />
+            </Pressable>
+          )}
+        </View>
+
+        {/* 14-Day Date Selector Strip with "All dates" chip */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.dateStrip}
         >
-          {dateStrip.map((item, idx) => {
-            const isSelected = selectedDateIndex === idx;
+          <Pressable
+            key="ALL"
+            onPress={() => setSelectedDateIso("ALL")}
+            style={[
+              styles.dateChip,
+              selectedDateIso === "ALL" && styles.dateChipActive,
+              {
+                backgroundColor:
+                  selectedDateIso === "ALL"
+                    ? "#4f46e5"
+                    : isDarkMode
+                      ? "#0f172a"
+                      : "#f1f5f9",
+                borderColor:
+                  selectedDateIso === "ALL"
+                    ? "#4f46e5"
+                    : isDarkMode
+                      ? "#334155"
+                      : "#cbd5e1",
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.dateDayName,
+                {
+                  color:
+                    selectedDateIso === "ALL"
+                      ? "#e0e7ff"
+                      : isDarkMode
+                        ? "#94a3b8"
+                        : "#64748b",
+                },
+              ]}
+            >
+              {l("Tất cả", "All")}
+            </Text>
+            <Text
+              style={[
+                styles.dateNum,
+                {
+                  fontSize: 13,
+                  color:
+                    selectedDateIso === "ALL"
+                      ? "#ffffff"
+                      : isDarkMode
+                        ? "#f8fafc"
+                        : "#0f172a",
+                },
+              ]}
+            >
+              {l("Lịch", "Dates")}
+            </Text>
+          </Pressable>
+
+          {dateStrip.map((item) => {
+            const isSelected = selectedDateIso === item.isoDate;
             return (
               <Pressable
                 key={item.isoDate}
-                onPress={() => setSelectedDateIndex(idx)}
+                onPress={() => setSelectedDateIso(item.isoDate)}
                 style={[
                   styles.dateChip,
                   isSelected && styles.dateChipActive,
@@ -361,50 +510,67 @@ export function ClassesScheduleScreen({
                 >
                   {item.dateNum}
                 </Text>
+                {item.hasClasses && (
+                  <View
+                    style={{
+                      width: 5,
+                      height: 5,
+                      borderRadius: 2.5,
+                      marginTop: 2,
+                      backgroundColor: isSelected ? "#ffffff" : "#4f46e5",
+                    }}
+                  />
+                )}
               </Pressable>
             );
           })}
         </ScrollView>
 
-        {/* Category Pills */}
-        <View style={styles.categoriesRow}>
-          {categories.map((cat) => {
-            const isSel = selectedCategory === cat.id;
-            return (
-              <Pressable
-                key={cat.id}
-                onPress={() => setSelectedCategory(cat.id)}
-                style={[
-                  styles.categoryPill,
-                  isSel && styles.categoryPillActive,
-                  {
-                    borderColor: isSel
-                      ? "#4f46e5"
-                      : isDarkMode
-                        ? "#334155"
-                        : "#cbd5e1",
-                  },
-                ]}
-              >
-                <Text
+        {/* Dynamic Category Pills (shown only when studio has multiple disciplines or private classes) */}
+        {categories.length > 1 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.categoriesRow}
+          >
+            {categories.map((cat) => {
+              const isSel = selectedCategory === cat.id;
+              return (
+                <Pressable
+                  key={cat.id}
+                  onPress={() => setSelectedCategory(cat.id)}
                   style={[
-                    styles.categoryText,
-                    isSel && styles.categoryTextActive,
+                    styles.categoryPill,
+                    isSel && styles.categoryPillActive,
                     {
-                      color: isSel
+                      borderColor: isSel
                         ? "#4f46e5"
                         : isDarkMode
-                          ? "#cbd5e1"
-                          : "#475569",
+                          ? "#334155"
+                          : "#cbd5e1",
                     },
                   ]}
                 >
-                  {cat.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+                  <Text
+                    style={[
+                      styles.categoryText,
+                      isSel && styles.categoryTextActive,
+                      {
+                        color: isSel
+                          ? "#4f46e5"
+                          : isDarkMode
+                            ? "#cbd5e1"
+                            : "#475569",
+                      },
+                    ]}
+                  >
+                    {cat.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
       </View>
 
       {/* Class Schedule Cards List */}
@@ -432,7 +598,11 @@ export function ClassesScheduleScreen({
               onPress={nextCursor ? loadMore : loadClasses}
             >
               <Text style={styles.emptyTitle}>
-                {loading ? "Đang tải…" : loadError ? "Thử lại" : "Xem thêm lớp"}
+                {loading
+                  ? l("Đang tải…", "Loading…")
+                  : loadError
+                    ? l("Thử lại", "Retry")
+                    : l("Xem thêm lớp", "Load more classes")}
               </Text>
             </Pressable>
           ) : null
@@ -462,9 +632,21 @@ export function ClassesScheduleScreen({
                       { color: isDarkMode ? "#f8fafc" : "#0f172a" },
                     ]}
                   >
-                    {new Date(item.startsAt).toLocaleTimeString("vi-VN", {
+                    {new Date(item.startsAt).toLocaleTimeString(dateLocale, {
                       hour: "2-digit",
                       minute: "2-digit",
+                      timeZone: item.timezone,
+                    })}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.durationText,
+                      { color: isDarkMode ? "#a5b4fc" : "#4f46e5", fontWeight: "600" },
+                    ]}
+                  >
+                    {new Date(item.startsAt).toLocaleDateString(dateLocale, {
+                      day: "2-digit",
+                      month: "2-digit",
                       timeZone: item.timezone,
                     })}
                   </Text>
@@ -474,7 +656,7 @@ export function ClassesScheduleScreen({
                       { color: isDarkMode ? "#94a3b8" : "#64748b" },
                     ]}
                   >
-                    {item.durationMinutes} phút · {item.timezone}
+                    {item.durationMinutes} {l("phút", "min")} · {item.timezone}
                   </Text>
                 </View>
 
@@ -495,10 +677,10 @@ export function ClassesScheduleScreen({
                     ]}
                   >
                     {item.price == null
-                      ? "Giá chưa được thiết lập"
+                      ? l("Giá chưa được thiết lập", "Price not set")
                       : item.price === 0
-                        ? "Miễn phí"
-                        : new Intl.NumberFormat("vi-VN", {
+                        ? l("Miễn phí", "Free")
+                        : new Intl.NumberFormat(dateLocale, {
                             style: "currency",
                             currency: item.currency,
                           }).format(item.price)}
@@ -506,8 +688,8 @@ export function ClassesScheduleScreen({
                   {item.isPrivate && (
                     <Text style={styles.coachText}>
                       {privateCapacityMissing
-                        ? "Lớp riêng tư · Chưa thiết lập sĩ số"
-                        : `Lớp riêng tư · ${item.capacity} chỗ`}
+                        ? l("Lớp riêng tư · Chưa thiết lập sĩ số", "Private class · Capacity not set")
+                        : l(`Lớp riêng tư · ${item.capacity} chỗ`, `Private class · ${item.capacity} spots`)}
                     </Text>
                   )}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginVertical: 1 }}>
@@ -551,12 +733,12 @@ export function ClassesScheduleScreen({
                       ]}
                     >
                       {privateCapacityMissing
-                        ? "Chưa mở đặt chỗ"
+                        ? l("Chưa mở đặt chỗ", "Booking closed")
                         : item.isFull
-                          ? "Hết chỗ"
+                          ? l("Hết chỗ", "Full")
                           : item.availableSpots == null
-                            ? "Không giới hạn"
-                            : `Còn ${item.availableSpots} chỗ`}
+                            ? l("Không giới hạn", "Unlimited")
+                            : l(`Còn ${item.availableSpots} chỗ`, `${item.availableSpots} spots left`)}
                     </Text>
                   </View>
                 </View>
@@ -594,7 +776,7 @@ export function ClassesScheduleScreen({
                       { color: isDarkMode ? "#cbd5e1" : "#475569" },
                     ]}
                   >
-                    Chi tiết
+                    {l("Chi tiết", "Details")}
                   </Text>
                 </Pressable>
 
@@ -617,14 +799,14 @@ export function ClassesScheduleScreen({
                   ) : (
                     <Text style={styles.bookBtnText}>
                       {item.bookedByMe
-                        ? "Đã đặt chỗ"
+                        ? l("Đã đặt chỗ", "Booked")
                         : privateCapacityMissing
-                          ? "Chưa mở đặt chỗ"
+                          ? l("Chưa mở đặt chỗ", "Booking closed")
                           : item.isFull
                             ? item.enableWaitlist
-                              ? "Vào hàng chờ"
-                              : "Đã đầy"
-                            : "Đặt chỗ ngay"}
+                              ? l("Vào hàng chờ", "Join waitlist")
+                              : l("Đã đầy", "Full")
+                            : l("Đặt chỗ ngay", "Book now")}
                     </Text>
                   )}
                 </Pressable>
@@ -636,7 +818,11 @@ export function ClassesScheduleScreen({
           !loading && !loadError ? (
             <View style={styles.emptyWrap}>
               <View style={{ marginBottom: 10 }}>
-                <StuvinIcon name="Barbell" size={36} color={isDarkMode ? "#818cf8" : "#4f46e5"} />
+                <StuvinIcon
+                  name={!activeTenant && classesList.length === 0 ? "MapPin" : "CalendarBlank"}
+                  size={36}
+                  color={isDarkMode ? "#818cf8" : "#4f46e5"}
+                />
               </View>
               <Text
                 style={[
@@ -644,7 +830,11 @@ export function ClassesScheduleScreen({
                   { color: isDarkMode ? "#f8fafc" : "#0f172a" },
                 ]}
               >
-                Không có lớp trong ngày đã chọn
+                {!activeTenant && classesList.length === 0
+                  ? l("Bạn chưa tham gia studio nào", "You haven't joined any studio yet")
+                  : hasActiveFilter
+                    ? l("Không có lớp phù hợp bộ lọc", "No classes match your filter")
+                    : l("Studio chưa có lịch lớp sắp tới", "No upcoming classes scheduled yet")}
               </Text>
               <Text
                 style={[
@@ -652,8 +842,44 @@ export function ClassesScheduleScreen({
                   { color: isDarkMode ? "#94a3b8" : "#64748b" },
                 ]}
               >
-                Hãy chọn ngày khác hoặc một loại lớp khác.
+                {!activeTenant && classesList.length === 0
+                  ? l(
+                      "Khám phá và tham gia studio trên STUVIN để xem thời khóa biểu và đặt lớp.",
+                      "Discover and join a studio on STUVIN to view class schedules and book sessions.",
+                    )
+                  : hasActiveFilter
+                    ? l(
+                        "Thử chọn tất cả ngày hoặc xóa từ khóa tìm kiếm để xem thêm lớp.",
+                        "Try viewing all dates or clearing your search filter.",
+                      )
+                    : l(
+                        "Lịch lớp mới sẽ hiển thị tại đây ngay khi studio mở đăng ký.",
+                        "New sessions will appear here as soon as your studio opens registration.",
+                      )}
               </Text>
+              {!activeTenant && classesList.length === 0 ? (
+                <Pressable
+                  onPress={() => onNavigate("DiscoverStudios")}
+                  style={styles.emptyActionBtn}
+                >
+                  <Text style={styles.emptyActionText}>
+                    {l("Khám phá studio", "Discover studios")}
+                  </Text>
+                </Pressable>
+              ) : hasActiveFilter ? (
+                <Pressable
+                  onPress={() => {
+                    setSelectedDateIso("ALL");
+                    setSelectedCategory("ALL");
+                    setSearchQuery("");
+                  }}
+                  style={styles.emptyActionBtn}
+                >
+                  <Text style={styles.emptyActionText}>
+                    {l("Xem tất cả lớp", "Show all classes")}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : null
         }
@@ -701,6 +927,33 @@ const styles = StyleSheet.create({
   bookPtText: {
     color: "#4f46e5",
     fontSize: 12,
+    fontWeight: "700",
+  },
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 40,
+    marginBottom: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  emptyActionBtn: {
+    marginTop: 16,
+    backgroundColor: "#4f46e5",
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 20,
+  },
+  emptyActionText: {
+    color: "#ffffff",
+    fontSize: 14,
     fontWeight: "700",
   },
   dateStrip: {

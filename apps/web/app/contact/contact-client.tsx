@@ -96,9 +96,9 @@ export function ContactClient() {
       tagEn: 'View Pricing',
     },
     {
-      titleVi: 'Cẩm nang & Công cụ quản lý studio',
-      titleEn: 'Guides & Operational Playbooks',
-      href: '/blog/category/guides-tools',
+      titleVi: 'Hướng dẫn STUVIN & Cẩm nang quản lý studio',
+      titleEn: 'STUVIN Guides & Operational Playbooks',
+      href: '/blog/category/huong-dan-stuvin',
       tagVi: 'Đọc hướng dẫn',
       tagEn: 'Read Guides',
     },
@@ -213,7 +213,7 @@ export function ContactClient() {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(440px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))',
                   gap: '24px',
                 }}
               >
@@ -656,7 +656,7 @@ export function ContactClient() {
                       textDecoration: 'none',
                     }}
                   >
-                    <span>{isVi ? 'Bắt đầu dùng thử miễn phí' : 'Start your free trial'}</span>
+                    <span>{isVi ? 'Bắt đầu miễn phí' : 'Get started free'}</span>
                     <ArrowRight size={14} weight="bold" />
                   </Link>
                 </div>

@@ -14,6 +14,10 @@ export const APPROVED_TRIGGERS = [
   'lead.converted',
   'customer.created',
   'customer.tag_added',
+  'customer.at_risk',
+  'customer.churn_risk',
+  'entitlement.low_credits',
+  'attendance.milestone',
   'membership.started',
   'membership.expiring',
   'class.booking_created',
@@ -72,6 +76,18 @@ export const SendEmailActionSchema = z.object({
   format: z.enum(['HTML', 'TEXT']).default('HTML').optional(),
 })
 
+export const SendSmsActionSchema = z.object({
+  actionType: z.literal('SEND_SMS'),
+  templateId: z.string().min(1).optional(),
+  content: z.string().min(1).max(1600),
+})
+
+export const SendZaloActionSchema = z.object({
+  actionType: z.literal('SEND_ZALO'),
+  templateId: z.string().min(1).optional(),
+  content: z.string().min(1).max(2000),
+})
+
 export const AddCustomerTagActionSchema = z.object({
   actionType: z.literal('ADD_CUSTOMER_TAG'),
   tag: z.string().min(1).max(50),
@@ -94,6 +110,8 @@ export const StepActionSchema = z.discriminatedUnion('actionType', [
   WaitDurationActionSchema,
   WaitUntilLocalTimeActionSchema,
   SendEmailActionSchema,
+  SendSmsActionSchema,
+  SendZaloActionSchema,
   AddCustomerTagActionSchema,
   RemoveCustomerTagActionSchema,
   CreateStaffTaskActionSchema,

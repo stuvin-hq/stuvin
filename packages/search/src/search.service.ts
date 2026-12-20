@@ -18,6 +18,7 @@ export class SearchService {
     }
 
     const limit = options.limit ?? 20
+    const locale = options.locale ?? 'vi'
     const requestedTypes: SearchEntityType[] = options.types && options.types.length > 0
       ? options.types
       : ['customer', 'class', 'teacher', 'lead', 'invoice']
@@ -30,16 +31,16 @@ export class SearchService {
       promises.push(this.repo.searchCustomers(organizationId, trimmed, perTypeLimit))
     }
     if (requestedTypes.includes('class')) {
-      promises.push(this.repo.searchClasses(organizationId, trimmed, perTypeLimit))
+      promises.push(this.repo.searchClasses(organizationId, trimmed, perTypeLimit, locale))
     }
     if (requestedTypes.includes('teacher')) {
       promises.push(this.repo.searchTeachers(organizationId, trimmed, perTypeLimit))
     }
     if (requestedTypes.includes('lead')) {
-      promises.push(this.repo.searchLeads(organizationId, trimmed, perTypeLimit))
+      promises.push(this.repo.searchLeads(organizationId, trimmed, perTypeLimit, locale))
     }
     if (requestedTypes.includes('invoice')) {
-      promises.push(this.repo.searchInvoices(organizationId, trimmed, perTypeLimit))
+      promises.push(this.repo.searchInvoices(organizationId, trimmed, perTypeLimit, locale))
     }
 
     const results = await Promise.all(promises)

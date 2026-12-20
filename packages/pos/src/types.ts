@@ -247,9 +247,18 @@ export interface RefundPosOrderInput {
     provider: PaymentProvider
     amount: number
     giftCardId?: string
+    referenceCode?: string
     notes?: string
   }[]
   reason: string
+  idempotencyKey?: string
+}
+
+export interface CollectOpenPosOrderInput {
+  orderId: string
+  expectedVersion: number
+  tenders: TenderPaymentInput[]
+  notes?: string
   idempotencyKey?: string
 }
 
@@ -274,7 +283,18 @@ export interface ListPosOrdersFilter {
 // Direct POS Checkout DTOs (STUVIN Checkout Engine)
 // ----------------------------------------------------------------
 
-export type PosPaymentMethod = 'CASH' | 'CREDIT_CARD' | 'VIETQR' | 'PAY_LATER' | 'SEPAY' | 'MANUAL' | 'CARD'
+export type PosPaymentMethod =
+  | 'CASH'
+  | 'CREDIT_CARD'
+  | 'CARD'
+  | 'CARD_TERMINAL'
+  | 'VIETQR'
+  | 'VNPAY'
+  | 'GIFT_CARD'
+  | 'SPLIT'
+  | 'PAY_LATER'
+  | 'SEPAY'
+  | 'MANUAL'
 
 export interface PosCartItem {
   itemId: string
@@ -305,6 +325,14 @@ export interface PosCheckoutPayload {
   staffNotes?: string
   currency?: string
   idempotencyKey?: string
+  /** Approval / batch slip reference for external Card Terminal (EDC / mPOS) */
+  terminalReference?: string
+  terminalName?: string
+  cardLast4?: string
+  /** Existing Gift Card code when paying with GIFT_CARD */
+  giftCardCode?: string
+  /** Multi-tender breakdown when paying with SPLIT or explicit tenders */
+  tenders?: TenderPaymentInput[]
 }
 
 export interface PosCheckoutResult {
@@ -313,6 +341,7 @@ export interface PosCheckoutResult {
   order: unknown
   invoice: unknown
   payment: unknown | null
+  payments?: unknown[]
   provisionedEntitlements: Array<{
     entitlementId: string
     offeringId: string
@@ -321,6 +350,7 @@ export interface PosCheckoutResult {
     validUntil: Date | null
   }>
   issuedGiftCards?: Array<{ giftCardId: string; code: string; initialBalance: number }>
+  taxAmount?: number
   finalTotal: number
   amountPaid: number
   changeDue: number

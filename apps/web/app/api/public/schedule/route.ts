@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma, withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
+import { isPublicStripeCheckoutAvailable } from '@/lib/public-stripe-availability'
 
 export const dynamic = 'force-dynamic'
 
@@ -68,6 +69,7 @@ export async function GET(request: NextRequest) {
         locale: true,
         currency: true,
         country: true,
+        planTier: true,
         settings: true,
       },
     })
@@ -79,10 +81,27 @@ export async function GET(request: NextRequest) {
     const orgSettings = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>
     const businessInfo = (typeof orgSettings.business === 'object' && orgSettings.business !== null ? orgSettings.business : {}) as Record<string, unknown>
     const brandInfo = (typeof orgSettings.brand === 'object' && orgSettings.brand !== null ? orgSettings.brand : {}) as Record<string, unknown>
+    const storefrontInfo = (typeof orgSettings.storefront === 'object' && orgSettings.storefront !== null ? orgSettings.storefront : {}) as Record<string, unknown>
+    const policiesInfo = (typeof orgSettings.policies === 'object' && orgSettings.policies !== null ? orgSettings.policies : {}) as Record<string, unknown>
+    const waiversInfo = (typeof orgSettings.waivers === 'object' && orgSettings.waivers !== null ? orgSettings.waivers : {}) as Record<string, unknown>
+    const taxInfo = (typeof orgSettings.taxAndTipping === 'object' && orgSettings.taxAndTipping !== null ? orgSettings.taxAndTipping : {}) as Record<string, unknown>
+    const offeringsCfg = (typeof orgSettings.offerings === 'object' && orgSettings.offerings !== null ? orgSettings.offerings : {}) as Record<string, unknown>
+    const showShopProducts = storefrontInfo.showShopProducts === true
     const orgTimezone = org.timezone || 'Asia/Ho_Chi_Minh'
 
     const todayInStudioTz = getLocalDateInTimezone(new Date(), orgTimezone)
+    if (dateParam && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      return NextResponse.json({ error: 'Invalid date parameter (expected YYYY-MM-DD)' }, { status: 400 })
+    }
     const targetDateStr = dateParam || todayInStudioTz
+    const targetMidCheck = new Date(`${targetDateStr}T12:00:00.000Z`)
+    if (Number.isNaN(targetMidCheck.getTime())) {
+      return NextResponse.json({ error: 'Invalid calendar date' }, { status: 400 })
+    }
+    const nowForPrices = new Date()
+    const hideBranding =
+      brandInfo.removeBranding === true &&
+      ['PRO', 'SCALE', 'PROFESSIONAL', 'ENTERPRISE'].includes(org.planTier)
 
     // 2. Query all schedule data under tenant transaction context (RLS compliant)
     const payload = await withTenantContext(orgId, async (tx) => {
@@ -95,7 +114,7 @@ export async function GET(request: NextRequest) {
       const todayStartUtc = new Date(`${todayInStudioTz}T00:00:00.000Z`)
       const upcomingWindowStart = new Date(todayStartUtc.getTime() - 14 * 3600 * 1000)
 
-      const [rawInstructors, locations, candidateSessions, upcomingRaw, monthDotsRaw, rawOfferings, allStudioSchedules, customerTags] = await Promise.all([
+      const [rawInstructors, locations, candidateSessions, upcomingRaw, monthDotsRaw, rawOfferings, allStudioSchedules] = await Promise.all([
         tx.instructorProfile.findMany({
           where: { organizationId: orgId, deletedAt: null },
           include: { staffProfile: true },
@@ -166,17 +185,22 @@ export async function GET(request: NextRequest) {
             deletedAt: null,
             status: { not: 'CANCELLED' },
             startsAt: {
-              gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-              lte: new Date(new Date().getFullYear(), new Date().getMonth() + 3, 0),
+              gte: new Date(targetMid.getTime() - 45 * 24 * 3600 * 1000),
+              lte: new Date(targetMid.getTime() + 90 * 24 * 3600 * 1000),
             },
           },
-          select: { startsAt: true },
+          select: { startsAt: true, classScheduleId: true },
         }),
         tx.offering.findMany({
           where: { organizationId: orgId, status: 'ACTIVE', deletedAt: null },
           include: {
             prices: {
-              where: { status: 'ACTIVE', deletedAt: null },
+              where: {
+                status: 'ACTIVE',
+                deletedAt: null,
+                effectiveFrom: { lte: nowForPrices },
+                OR: [{ effectiveTo: null }, { effectiveTo: { gt: nowForPrices } }],
+              },
               orderBy: { effectiveFrom: 'desc' },
               take: 1,
             },
@@ -192,11 +216,9 @@ export async function GET(request: NextRequest) {
           },
           select: { id: true, classType: true, tags: true },
         }),
-        tx.customerTagDefinition.findMany({
-          where: { organizationId: orgId, status: 'ACTIVE', deletedAt: null },
-          select: { name: true },
-        }),
       ])
+
+      const publicScheduleIdSet = new Set(allStudioSchedules.map((s) => s.id))
 
       const availableClassTypes = Array.from(
         new Set(allStudioSchedules.map((s) => s.classType || 'CLASS')),
@@ -204,10 +226,9 @@ export async function GET(request: NextRequest) {
 
       const allTags = Array.from(
         new Set(
-          [
-            ...customerTags.map((t) => t.name.trim()),
-            ...allStudioSchedules.flatMap((s) => (Array.isArray(s.tags) ? s.tags : []).map((t) => t.trim())),
-          ].filter(Boolean),
+          allStudioSchedules
+            .flatMap((s) => (Array.isArray(s.tags) ? s.tags : []).map((t) => t.trim()))
+            .filter(Boolean),
         ),
       )
 
@@ -241,6 +262,7 @@ export async function GET(request: NextRequest) {
         fullName: i.staffProfile?.fullName ?? (isVi ? 'Huấn luyện viên' : 'Instructor'),
         avatarUrl: i.staffProfile?.avatarUrl ?? null,
         specialties: i.specialties,
+        bio: i.bio ?? null,
       }))
       const teacherMap = new Map(teachers.map((t) => [t.id, t]))
 
@@ -291,7 +313,7 @@ export async function GET(request: NextRequest) {
           teacherId,
           teacherName,
           teacherAvatar,
-          teacherBio: (teacher as any)?.bio || null,
+          teacherBio: teacher?.bio || null,
           locationId: schedule.locationId || null,
           locationName: schedule.location?.name || (isVi ? 'Studio chính' : 'Main Studio'),
           locationAddress: schedule.location?.address || (businessInfo.address as string | undefined) || '',
@@ -314,7 +336,11 @@ export async function GET(request: NextRequest) {
       const formattedUpcoming = upcomingFiltered.map(formatSession).filter(Boolean)
 
       const datesWithSessions = Array.from(
-        new Set(monthDotsRaw.map((s) => getLocalDateInTimezone(s.startsAt, orgTimezone))),
+        new Set(
+          monthDotsRaw
+            .filter((s) => !s.classScheduleId || publicScheduleIdSet.has(s.classScheduleId))
+            .map((s) => getLocalDateInTimezone(s.startsAt, orgTimezone)),
+        ),
       )
 
       const offerings = rawOfferings.map((off) => ({
@@ -396,6 +422,23 @@ export async function GET(request: NextRequest) {
         timezone: orgTimezone,
         locale: org.locale || 'vi-VN',
         currency: org.currency || 'VND',
+        hideBranding,
+        showShopProducts,
+        stripeEnabled: isPublicStripeCheckoutAvailable(orgSettings).enabled,
+        advanceBookingDays: typeof offeringsCfg.advanceBookingDays === 'number' && offeringsCfg.advanceBookingDays > 0
+          ? offeringsCfg.advanceBookingDays
+          : 14,
+        waiver: {
+          required: waiversInfo.required === true || policiesInfo.waiverRequired === true,
+          title: typeof waiversInfo.title === 'string' && waiversInfo.title.trim() ? waiversInfo.title.trim() : '',
+          text: typeof waiversInfo.waiverText === 'string' && waiversInfo.waiverText.trim() ? waiversInfo.waiverText.trim() : '',
+        },
+        taxConfig: {
+          salesTaxIncluded: taxInfo.salesTaxIncluded !== false,
+          defaultTaxRatePercent: typeof taxInfo.defaultTaxRatePercent === 'number' && Number.isFinite(taxInfo.defaultTaxRatePercent)
+            ? Math.max(0, Math.min(100, taxInfo.defaultTaxRatePercent))
+            : 0,
+        },
       },
       selectedDate: targetDateStr,
       teachers: payload.teachers,

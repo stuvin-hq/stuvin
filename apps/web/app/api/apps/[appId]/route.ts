@@ -1,6 +1,6 @@
 /** App activation changes require current tenant authority and an atomic audit. */
 import { type NextRequest } from 'next/server'
-import { auth, ForbiddenError, requirePermission, requireSubscriptionPermission, resolvePlatformPermissions } from '@stuvin/auth'
+import { auth, ForbiddenError, isCommunityEdition, normalizePlanTier, requirePermission, requireSubscriptionPermission, resolveEffectivePlanTier, resolvePlatformPermissions } from '@stuvin/auth'
 import { withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
@@ -61,15 +61,41 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<Respo
       }
       const organization = await tx.organization.findFirst({
         where: { id: organizationId, deletedAt: null },
-        select: { planTier: true },
+        select: {
+          planTier: true,
+          platformSubscription: {
+            select: {
+              planTier: true,
+              status: true,
+              currentPeriodEnd: true,
+            },
+          },
+        },
       })
       if (!organization) throw new AppActivationError(404, 'Studio không tồn tại.')
+      const effectivePlanTier = normalizePlanTier(
+        resolveEffectivePlanTier({
+          organizationId,
+          planTier: organization.planTier,
+          platformSubscription: organization.platformSubscription
+            ? {
+                planTier: organization.platformSubscription.planTier,
+                status: organization.platformSubscription.status,
+                currentPeriodEnd: organization.platformSubscription.currentPeriodEnd,
+              }
+            : null,
+        }),
+      )
       if (active && app.comingSoon) {
         throw new AppActivationError(400, `Ứng dụng ${app.name} đang trong lộ trình phát triển.`)
       }
-      if (active && APPLICATION_PLAN_RANK[organization.planTier] < APPLICATION_PLAN_RANK[app.requiredPlan]) {
+      if (
+        active &&
+        !isCommunityEdition() &&
+        APPLICATION_PLAN_RANK[effectivePlanTier] < APPLICATION_PLAN_RANK[app.requiredPlan]
+      ) {
         throw new AppActivationError(402, `Ứng dụng yêu cầu gói ${app.requiredPlan}.`, {
-          requiredPlan: app.requiredPlan, currentPlan: organization.planTier,
+          requiredPlan: app.requiredPlan, currentPlan: effectivePlanTier,
         })
       }
       const existing = await tx.appActivation.findUnique({

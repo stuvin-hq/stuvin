@@ -4,6 +4,7 @@ import React, { useState, useTransition, useRef, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CustomerDocumentsPanel } from './customer-documents-panel'
+import { MemberQrPassModal } from '@/components/attendance/member-qr-pass-modal'
 import {
   ArrowLeft,
   User,
@@ -39,6 +40,8 @@ import {
   UserCircleGear,
   PaperPlaneRight,
   Sparkle,
+  Camera,
+  SpinnerGap,
 } from '@phosphor-icons/react'
 
 export interface SerializedCustomer {
@@ -157,6 +160,7 @@ export interface SerializedAttendance {
   status: string
   checkInTime: string | null
   createdAt: string
+  className?: string | null
   classSession?: {
     id: string
     startsAt: string
@@ -164,18 +168,59 @@ export interface SerializedAttendance {
   } | null
 }
 
+export interface SerializedRenewal {
+  id: string
+  name: string
+  status: string
+  autoRenew: boolean
+  renewalDate: string | null
+  interval: string | null
+  createdAt: string
+}
+
+export interface SerializedTuitionRecord {
+  id: string
+  ledgerId: string | null
+  ledgerName: string
+  className: string | null
+  amount: number
+  currency: string
+  status: string
+  createdAt: string
+}
+
 export interface SerializedEnrollment {
   id: string
+  status?: string
   createdAt: string
   classSchedule?: {
     id: string
     name: string
+    instructorName?: string | null
+    locationName?: string | null
   } | null
   classSession?: {
     id: string
     startsAt: string
     endsAt: string
   } | null
+}
+
+export interface CustomerHealthProfile {
+  score: number | null
+  segment: string | null
+  attendanceFrequency: number
+  daysSinceLastVisit: number | null
+  ltvTotal: number
+  noShowCount: number
+  giftCardBalance: number
+  openInsights: Array<{
+    id: string
+    riskLevel: string
+    reason: string
+    recommendation: string
+    suggestedAction: string
+  }>
 }
 
 export interface StaffMember {
@@ -200,7 +245,11 @@ export interface StudentOption {
 
 interface CustomerDetailClientProps {
   customer: SerializedCustomer
+  organizationId: string
+  initialReferralCode?: string | null
   entitlements: SerializedEntitlement[]
+  renewals?: SerializedRenewal[]
+  tuitionRecords?: SerializedTuitionRecord[]
   invoices: SerializedInvoice[]
   appointments: SerializedAppointment[]
   attendances: SerializedAttendance[]
@@ -208,7 +257,22 @@ interface CustomerDetailClientProps {
   staffMembers: StaffMember[]
   allTags: TagDefinition[]
   allStudents: StudentOption[]
+  healthProfile?: CustomerHealthProfile
+  initialAssignedStaff?: { staffProfileId: string; staffName: string } | null
   isEn: boolean
+}
+
+interface CustomerDirectMessage {
+  id: string
+  conversationId: string
+  channel: string
+  direction: string
+  senderType: string
+  senderName: string | null
+  subject: string | null
+  body: string
+  sentAt: string
+  deliveryStatus: string
 }
 
 type MainTab = 'overview' | 'activity' | 'messages' | 'notes' | 'tasks' | 'children' | 'referrals'
@@ -216,7 +280,11 @@ type ActivitySubTab = 'upcoming' | 'history' | 'renewals' | 'payments' | 'tuitio
 
 export function CustomerDetailClient({
   customer: initialCustomer,
+  organizationId,
+  initialReferralCode = null,
   entitlements,
+  renewals = [],
+  tuitionRecords = [],
   invoices,
   appointments,
   attendances,
@@ -224,6 +292,8 @@ export function CustomerDetailClient({
   staffMembers,
   allTags,
   allStudents,
+  healthProfile,
+  initialAssignedStaff = null,
   isEn,
 }: CustomerDetailClientProps) {
   const router = useRouter()
@@ -232,6 +302,19 @@ export function CustomerDetailClient({
   // State
   const [customer, setCustomer] = useState(initialCustomer)
   const [activeTab, setActiveTab] = useState<MainTab>('overview')
+
+  useEffect(() => {
+    setCustomer(initialCustomer)
+    setSelectedTagNames(initialCustomer.tagAssignments.map((ta) => ta.tag.name))
+    setEditFormData({
+      fullName: initialCustomer.fullName,
+      preferredName: initialCustomer.preferredName || '',
+      email: initialCustomer.email || '',
+      phone: initialCustomer.phone || '',
+      gender: initialCustomer.gender || '',
+      dateOfBirth: initialCustomer.dateOfBirth ? initialCustomer.dateOfBirth.slice(0, 10) : '',
+    })
+  }, [initialCustomer])
   const [activitySubTab, setActivitySubTab] = useState<ActivitySubTab>('upcoming')
   const [showActionDropdown, setShowActionDropdown] = useState(false)
   const [showOverflowDropdown, setShowOverflowDropdown] = useState(false)
@@ -264,15 +347,27 @@ export function CustomerDetailClient({
   const [notesSearch, setNotesSearch] = useState('')
   const [notesFilterMode, setNotesFilterMode] = useState<'all' | 'internal' | 'regular'>('all')
   const [referralsSearch, setReferralsSearch] = useState('')
-  const [messageFilter, setMessageFilter] = useState<'all' | 'email' | 'sms' | 'in-app'>('all')
+  const [referralCode, setReferralCode] = useState<string | null>(initialReferralCode)
+  const [copyingReferral, setCopyingReferral] = useState(false)
+  const [messageFilter, setMessageFilter] = useState<'all' | 'email' | 'sms' | 'zalo' | 'in-app'>('all')
+  const [messageDirectionFilter, setMessageDirectionFilter] = useState<'all' | 'outbound' | 'inbound'>('all')
+  const [messagesList, setMessagesList] = useState<CustomerDirectMessage[]>([])
+  const [messagesLoading, setMessagesLoading] = useState(false)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
+  const [avatarUploading, setAvatarUploading] = useState(false)
 
   // Feedback banner
   const [feedback, setFeedback] = useState<{ type: 'SUCCESS' | 'ERROR'; message: string } | null>(null)
 
   // Modals state
   const [showAssignStaffModal, setShowAssignStaffModal] = useState(false)
-  const [selectedStaffId, setSelectedStaffId] = useState('')
-  const [assignedStaffName, setAssignedStaffName] = useState<string | null>(null)
+  const [selectedStaffId, setSelectedStaffId] = useState(initialAssignedStaff?.staffProfileId || '')
+  const [assignedStaffName, setAssignedStaffName] = useState<string | null>(initialAssignedStaff?.staffName || null)
+
+  useEffect(() => {
+    setSelectedStaffId(initialAssignedStaff?.staffProfileId || '')
+    setAssignedStaffName(initialAssignedStaff?.staffName || null)
+  }, [initialAssignedStaff?.staffProfileId, initialAssignedStaff?.staffName])
 
   const [showEditCustomerModal, setShowEditCustomerModal] = useState(false)
   const [editFormData, setEditFormData] = useState({
@@ -298,18 +393,173 @@ export function CustomerDetailClient({
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [newTaskDue, setNewTaskDue] = useState('')
   const [tasksList, setTasksList] = useState<Array<{ id: string; title: string; due: string; done: boolean }>>([])
+  const [customerReferrals, setCustomerReferrals] = useState<Array<{ id: string; refereeName: string; refereeEmail: string; status: string; createdAt: string }>>([])
+
+  // Load real DB tasks & referrals for this customer
+  useEffect(() => {
+    let active = true
+    void fetch(`/api/tasks?customerProfileId=${encodeURIComponent(customer.id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json?.tasks) return
+        setTasksList(
+          (json.tasks as Array<{ id: string; title: string; dueDate?: string | null; status?: string }>).map((t) => ({
+            id: t.id,
+            title: t.title,
+            due: t.dueDate ? new Date(t.dueDate).toISOString().slice(0, 10) : '',
+            done: t.status === 'DONE' || t.status === 'COMPLETED',
+          })),
+        )
+      })
+      .catch(() => {})
+
+    void fetch('/api/customer-referrals')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active) return
+        const events = (json?.data?.events || json?.events || []) as Array<{
+          id: string
+          referrerId?: string
+          referee?: { fullName?: string; email?: string }
+          refereeName?: string
+          refereeEmail?: string
+          status: string
+          createdAt: string
+        }>
+        const mine = events
+          .filter((ev) => ev.referrerId === customer.id)
+          .map((ev) => ({
+            id: ev.id,
+            refereeName: ev.referee?.fullName || ev.refereeName || '—',
+            refereeEmail: ev.referee?.email || ev.refereeEmail || '',
+            status: ev.status,
+            createdAt: ev.createdAt,
+          }))
+        setCustomerReferrals(mine)
+      })
+      .catch(() => {})
+
+    setMessagesLoading(true)
+    void fetch(`/api/customers/${encodeURIComponent(customer.id)}/messages`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active) return
+        if (Array.isArray(json?.messages)) {
+          setMessagesList(json.messages as CustomerDirectMessage[])
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setMessagesLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [customer.id])
 
   const [showAddChildModal, setShowAddChildModal] = useState(false)
   const [selectedChildStudentId, setSelectedChildStudentId] = useState('')
   const [childRelType, setChildRelType] = useState('PARENT')
+  const [childSearchQuery, setChildSearchQuery] = useState('')
+  const [childSearchResults, setChildSearchResults] = useState<StudentOption[]>(allStudents)
+
+  useEffect(() => {
+    const q = childSearchQuery.trim()
+    if (!q) {
+      setChildSearchResults(allStudents)
+      return
+    }
+    let active = true
+    const timer = setTimeout(() => {
+      void fetch(`/api/customers?search=${encodeURIComponent(q)}&limit=50`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (!active) return
+          const rows = (json?.items || json?.data || json?.customers || []) as Array<{
+            id: string
+            fullName: string
+            email?: string | null
+            phone?: string | null
+          }>
+          if (Array.isArray(rows)) {
+            setChildSearchResults(
+              rows
+                .filter((r) => r.id !== customer.id)
+                .map((r) => ({
+                  id: r.id,
+                  fullName: r.fullName,
+                  email: r.email ?? null,
+                  phone: r.phone ?? null,
+                })),
+            )
+          } else {
+            const lower = q.toLowerCase()
+            setChildSearchResults(
+              allStudents.filter(
+                (st) =>
+                  st.fullName.toLowerCase().includes(lower) ||
+                  (st.phone && st.phone.toLowerCase().includes(lower)) ||
+                  (st.email && st.email.toLowerCase().includes(lower)),
+              ),
+            )
+          }
+        })
+        .catch(() => {})
+    }, 250)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [childSearchQuery, allStudents, customer.id])
 
   const [showCheckinKeyModal, setShowCheckinKeyModal] = useState(false)
   const [showUploadDocModal, setShowUploadDocModal] = useState(false)
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  // Close open modals & dropdowns on Escape
+  useEffect(() => {
+    const anyOpen =
+      showActionDropdown ||
+      showOverflowDropdown ||
+      showAssignStaffModal ||
+      showEditCustomerModal ||
+      showTagsModal ||
+      showAddNoteModal ||
+      showAddTaskModal ||
+      showAddChildModal ||
+      showDeleteConfirmModal
+    if (!anyOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowActionDropdown(false)
+        setShowOverflowDropdown(false)
+        setShowAssignStaffModal(false)
+        setShowEditCustomerModal(false)
+        setShowTagsModal(false)
+        setShowAddNoteModal(false)
+        setShowAddTaskModal(false)
+        setShowAddChildModal(false)
+        setShowDeleteConfirmModal(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    showActionDropdown,
+    showOverflowDropdown,
+    showAssignStaffModal,
+    showEditCustomerModal,
+    showTagsModal,
+    showAddNoteModal,
+    showAddTaskModal,
+    showAddChildModal,
+    showDeleteConfirmModal,
+  ])
+
   // Message composer state
-  const [messageChannel, setMessageChannel] = useState<'email' | 'sms' | 'in-app'>('email')
+  const [messageChannel, setMessageChannel] = useState<'email' | 'sms' | 'zalo' | 'in-app'>('email')
   const [messageSubject, setMessageSubject] = useState('')
   const [messageBody, setMessageBody] = useState('')
 
@@ -371,33 +621,217 @@ export function CustomerDetailClient({
     }
   }
 
-  // ── Handlers ──────────────────────────────────────────────
+  const formatOfferingType = (type: string) => {
+    const map: Record<string, string> = isEn
+      ? {
+          MEMBERSHIP: 'Membership',
+          FAMILY_MEMBERSHIP: 'Family Membership',
+          CORPORATE_MEMBERSHIP: 'Corporate Membership',
+          GIFT_MEMBERSHIP: 'Gift Membership',
+          CREDIT_PACK: 'Credit Pack',
+          BUNDLE_PACKAGE: 'Bundle Package',
+          INTRO_OFFER: 'Intro Offer',
+        }
+      : {
+          MEMBERSHIP: 'Gói hội viên',
+          FAMILY_MEMBERSHIP: 'Gói gia đình',
+          CORPORATE_MEMBERSHIP: 'Gói doanh nghiệp',
+          GIFT_MEMBERSHIP: 'Gói quà tặng',
+          CREDIT_PACK: 'Thẻ buổi',
+          BUNDLE_PACKAGE: 'Gói combo',
+          INTRO_OFFER: 'Gói trải nghiệm',
+        }
+    return map[type] || type.replace(/_/g, ' ')
+  }
 
-  const handleAssignStaff = async () => {
-    if (!selectedStaffId) return
-    const staff = staffMembers.find((s) => s.id === selectedStaffId)
-    const name = staff?.fullName || 'Staff'
-    setIsSubmitting(true)
-    try {
-      await fetch(`/api/customers/${customer.id}/notes`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          note: isEn ? `Assigned staff member: ${name}` : `Phân công nhân sự phụ trách: ${name}`,
-          isSensitive: true,
-        }),
+  const formatInvoiceStatus = (status: string) => {
+    const map: Record<string, string> = isEn
+      ? { PAID: 'Paid', PENDING: 'Pending', REFUNDED: 'Refunded', CANCELLED: 'Cancelled', OPEN: 'Open', ACTIVE: 'Active' }
+      : { PAID: 'Đã thanh toán', PENDING: 'Chờ thanh toán', REFUNDED: 'Đã hoàn tiền', CANCELLED: 'Đã hủy', OPEN: 'Chờ thanh toán', ACTIVE: 'Đang hoạt động' }
+    return map[status.toUpperCase()] || status
+  }
+
+  const formatAttendanceStatus = (status: string) => {
+    const map: Record<string, string> = isEn
+      ? { PRESENT: 'Present', LATE: 'Late', ABSENT: 'Absent', EXCUSED: 'Excused', PENDING: 'Pending', NO_SHOW: 'No-show' }
+      : { PRESENT: 'Có mặt', LATE: 'Đi muộn', ABSENT: 'Vắng mặt', EXCUSED: 'Có phép', PENDING: 'Chờ điểm danh', NO_SHOW: 'Vắng mặt' }
+    return map[status.toUpperCase()] || status
+  }
+
+  const formatRenewalStatus = (status: string) => {
+    const map: Record<string, string> = isEn
+      ? { ACTIVE: 'Active', TRIAL: 'Trial', TRIALING: 'Trial', PAST_DUE: 'Past due', PAUSED: 'Paused', FROZEN: 'Frozen', CANCELLED: 'Cancelled', EXPIRED: 'Expired' }
+      : { ACTIVE: 'Đang hoạt động', TRIAL: 'Dùng thử', TRIALING: 'Dùng thử', PAST_DUE: 'Quá hạn', PAUSED: 'Tạm dừng', FROZEN: 'Bảo lưu', CANCELLED: 'Đã hủy', EXPIRED: 'Đã hết hạn' }
+    return map[status.toUpperCase()] || status
+  }
+
+  const formatReferralStatus = (status: string) => {
+    const map: Record<string, string> = isEn
+      ? { REWARD_GRANTED: 'Reward Granted', QUALIFIED: 'Qualified', PENDING: 'Pending', EXPIRED: 'Expired' }
+      : { REWARD_GRANTED: 'Đã trao thưởng', QUALIFIED: 'Đạt điều kiện', PENDING: 'Chờ hoàn thành', EXPIRED: 'Hết hạn' }
+    return map[status.toUpperCase()] || status
+  }
+
+  const formatTimelineTitle = (eventType: string, payload: Record<string, unknown>) => {
+    const rawTitle = typeof payload.title === 'string' ? payload.title : ''
+    if (!isEn) return rawTitle || eventType.replace(/_/g, ' ')
+    if (eventType === 'NOTE_CREATED') return 'New note added'
+    if (eventType === 'STAFF_ASSIGNED') {
+      const staffName = typeof payload.staffName === 'string' ? payload.staffName : ''
+      return staffName ? `Assigned staff: ${staffName}` : 'Staff assignment removed'
+    }
+    if (eventType === 'STUDENT_LINKED') {
+      const studentName = typeof payload.studentName === 'string' ? payload.studentName : ''
+      return studentName ? `Linked dependent: ${studentName}` : 'Dependent linked'
+    }
+    if (eventType === 'TAG_ASSIGNED') return 'Tags updated'
+    return rawTitle || eventType.replace(/_/g, ' ')
+  }
+
+  const handleAvatarUpload = async (file: File) => {
+    if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      setFeedback({
+        type: 'ERROR',
+        message: isEn ? 'Avatar image must be 5 MB or smaller.' : 'Ảnh đại diện tối đa 5MB.',
       })
-      setAssignedStaffName(name)
+      return
+    }
+    setAvatarUploading(true)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch(`/api/customers/${encodeURIComponent(customer.id)}/avatar`, {
+        method: 'POST',
+        body: form,
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json.error || (isEn ? 'Failed to upload avatar.' : 'Không thể tải ảnh đại diện.'))
+      }
+      setCustomer((prev) => ({
+        ...prev,
+        avatarUrl: json.avatarUrl ?? prev.avatarUrl,
+        version: typeof json.version === 'number' ? json.version : prev.version + 1,
+      }))
       setFeedback({
         type: 'SUCCESS',
-        message: isEn ? `Assigned to ${name} successfully.` : `Đã phân công cho ${name} thành công.`,
+        message: isEn ? 'Customer avatar updated successfully.' : 'Đã cập nhật ảnh đại diện thành công.',
+      })
+      startTransition(() => router.refresh())
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'ERROR',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to upload avatar.' : 'Lỗi tải ảnh đại diện.'),
+      })
+    } finally {
+      setAvatarUploading(false)
+    }
+  }
+
+  const handleRemoveAvatar = async () => {
+    setAvatarUploading(true)
+    try {
+      const res = await fetch(`/api/customers/${encodeURIComponent(customer.id)}/avatar`, {
+        method: 'DELETE',
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json.error || (isEn ? 'Failed to remove avatar.' : 'Không thể xóa ảnh đại diện.'))
+      }
+      setCustomer((prev) => ({
+        ...prev,
+        avatarUrl: null,
+        version: typeof json.version === 'number' ? json.version : prev.version + 1,
+      }))
+      setFeedback({
+        type: 'SUCCESS',
+        message: isEn ? 'Avatar removed.' : 'Đã xóa ảnh đại diện.',
+      })
+      startTransition(() => router.refresh())
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'ERROR',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to remove avatar.' : 'Lỗi xóa ảnh đại diện.'),
+      })
+    } finally {
+      setAvatarUploading(false)
+    }
+  }
+
+  const handleCopyReferralLink = async () => {
+    setCopyingReferral(true)
+    try {
+      let code = referralCode
+      let link = code
+        ? `${window.location.origin}/sign-up/member?hostId=${encodeURIComponent(organizationId)}&ref=${encodeURIComponent(code)}`
+        : ''
+      if (!code) {
+        const res = await fetch(`/api/customers/${encodeURIComponent(customer.id)}/referral-code`, {
+          method: 'POST',
+        })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok || !json.code) {
+          throw new Error(json.error || (isEn ? 'Unable to generate referral link.' : 'Không thể tạo liên kết giới thiệu.'))
+        }
+        code = json.code as string
+        setReferralCode(code)
+        link = (json.referralLink as string) || `${window.location.origin}/sign-up/member?hostId=${encodeURIComponent(organizationId)}&ref=${encodeURIComponent(code)}`
+      }
+      try {
+        await navigator.clipboard.writeText(link)
+      } catch {
+        /* clipboard may be restricted in non-HTTPS contexts; still display link in banner */
+      }
+      setFeedback({
+        type: 'SUCCESS',
+        message: isEn ? `Public referral link copied: ${link}` : `Đã sao chép liên kết giới thiệu công khai: ${link}`,
+      })
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'ERROR',
+        message: err instanceof Error ? err.message : (isEn ? 'Unable to copy referral link.' : 'Không thể sao chép liên kết giới thiệu.'),
+      })
+    } finally {
+      setCopyingReferral(false)
+    }
+  }
+
+  // ── Handlers ──────────────────────────────────────────────
+
+  const handleAssignStaff = async (unassign = false) => {
+    const targetStaffId = unassign ? null : selectedStaffId || null
+    if (!unassign && !targetStaffId) return
+    setIsSubmitting(true)
+    try {
+      const res = await fetch(`/api/customers/${customer.id}/assign-staff`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ staffProfileId: targetStaffId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || (isEn ? 'Failed to assign staff.' : 'Không thể phân công nhân sự.'))
+      }
+      const assignedName = data.assignment?.staffName ?? null
+      setAssignedStaffName(assignedName)
+      if (!assignedName) setSelectedStaffId('')
+      setFeedback({
+        type: 'SUCCESS',
+        message: assignedName
+          ? isEn
+            ? `Assigned to ${assignedName} successfully.`
+            : `Đã phân công cho ${assignedName} thành công.`
+          : isEn
+            ? 'Staff assignment removed.'
+            : 'Đã gỡ phân công nhân sự phụ trách.',
       })
       setShowAssignStaffModal(false)
       startTransition(() => router.refresh())
-    } catch {
+    } catch (err: unknown) {
       setFeedback({
         type: 'ERROR',
-        message: isEn ? 'Failed to assign staff.' : 'Có lỗi xảy ra khi phân công nhân sự.',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to assign staff.' : 'Có lỗi xảy ra khi phân công nhân sự.'),
       })
     } finally {
       setIsSubmitting(false)
@@ -416,12 +850,17 @@ export function CustomerDetailClient({
           ...editFormData,
         }),
       })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Update failed')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || (isEn ? 'Update failed' : 'Cập nhật thất bại'))
       setCustomer((prev) => ({
         ...prev,
-        ...editFormData,
-        version: (prev.version || 1) + 1,
+        fullName: data.fullName ?? editFormData.fullName,
+        preferredName: data.preferredName ?? (editFormData.preferredName || null),
+        email: data.email ?? (editFormData.email || null),
+        phone: data.phone ?? (editFormData.phone || null),
+        gender: data.gender ?? (editFormData.gender || null),
+        dateOfBirth: data.dateOfBirth ?? (editFormData.dateOfBirth || null),
+        version: typeof data.version === 'number' ? data.version : (prev.version || 1) + 1,
       }))
       setFeedback({
         type: 'SUCCESS',
@@ -432,7 +871,7 @@ export function CustomerDetailClient({
     } catch (err: unknown) {
       setFeedback({
         type: 'ERROR',
-        message: err instanceof Error ? err.message : 'Error updating customer',
+        message: err instanceof Error ? err.message : (isEn ? 'Error updating customer' : 'Lỗi cập nhật khách hàng'),
       })
     } finally {
       setIsSubmitting(false)
@@ -447,7 +886,7 @@ export function CustomerDetailClient({
       const toRemove = currentTags.filter((t) => !selectedTagNames.includes(t))
 
       if (toAdd.length > 0) {
-        await fetch('/api/customers/bulk-tags', {
+        const res = await fetch('/api/customers/bulk-tags', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -456,9 +895,13 @@ export function CustomerDetailClient({
             action: 'ASSIGN',
           }),
         })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(json.error || (isEn ? 'Failed to assign tags.' : 'Không thể gán nhãn.'))
+        }
       }
       if (toRemove.length > 0) {
-        await fetch('/api/customers/bulk-tags', {
+        const res = await fetch('/api/customers/bulk-tags', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -467,7 +910,30 @@ export function CustomerDetailClient({
             action: 'REMOVE',
           }),
         })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(json.error || (isEn ? 'Failed to remove tags.' : 'Không thể gỡ nhãn.'))
+        }
       }
+
+      const tagByName = new Map(allTags.map((t) => [t.name, t]))
+      setCustomer((prev) => ({
+        ...prev,
+        tagAssignments: selectedTagNames.map((name) => {
+          const existing = prev.tagAssignments.find((ta) => ta.tag.name === name)
+          if (existing) return existing
+          const def = tagByName.get(name)
+          return {
+            id: `temp-${name}`,
+            tagId: def?.id ?? `temp-tag-${name}`,
+            tag: {
+              id: def?.id ?? `temp-tag-${name}`,
+              name,
+              color: def?.color ?? '#64748B',
+            },
+          }
+        }),
+      }))
 
       setFeedback({
         type: 'SUCCESS',
@@ -475,10 +941,10 @@ export function CustomerDetailClient({
       })
       setShowTagsModal(false)
       startTransition(() => router.refresh())
-    } catch {
+    } catch (err: unknown) {
       setFeedback({
         type: 'ERROR',
-        message: isEn ? 'Failed to update tags.' : 'Không thể cập nhật nhãn.',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to update tags.' : 'Không thể cập nhật nhãn.'),
       })
     } finally {
       setIsSubmitting(false)
@@ -494,20 +960,21 @@ export function CustomerDetailClient({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          note: newNoteBody.trim(),
+          body: newNoteBody.trim(),
           isSensitive: newNoteSensitive,
         }),
       })
-      if (!res.ok) throw new Error('Failed to create note')
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || 'Failed to create note')
       setCustomer((prev) => ({
         ...prev,
         notes: [
           {
-            id: `note-${Date.now()}`,
-            body: newNoteBody.trim(),
-            authorName: 'Current User',
-            isSensitive: newNoteSensitive,
-            createdAt: new Date().toISOString(),
+            id: json.id || `note-${Date.now()}`,
+            body: json.body || newNoteBody.trim(),
+            authorName: json.authorName || 'Staff',
+            isSensitive: Boolean(json.isSensitive ?? newNoteSensitive),
+            createdAt: json.createdAt || new Date().toISOString(),
           },
           ...prev.notes,
         ],
@@ -519,10 +986,10 @@ export function CustomerDetailClient({
         message: isEn ? 'Note added successfully.' : 'Đã thêm ghi chú thành công.',
       })
       startTransition(() => router.refresh())
-    } catch {
+    } catch (err: unknown) {
       setFeedback({
         type: 'ERROR',
-        message: isEn ? 'Failed to add note.' : 'Lỗi khi thêm ghi chú.',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to add note.' : 'Lỗi khi thêm ghi chú.'),
       })
     } finally {
       setIsSubmitting(false)
@@ -543,20 +1010,100 @@ export function CustomerDetailClient({
           isFinancialContact: true,
         }),
       })
-      if (!res.ok) throw new Error('Failed to link child')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || (isEn ? 'Failed to link child account.' : 'Lỗi khi liên kết tài khoản con.'))
+      }
+      const linkedStudent =
+        childSearchResults.find((st) => st.id === selectedChildStudentId) ||
+        allStudents.find((st) => st.id === selectedChildStudentId)
+      if (linkedStudent) {
+        setCustomer((prev) => ({
+          ...prev,
+          studentRelationships: [
+            ...prev.studentRelationships,
+            {
+              id: data.id || `rel-${Date.now()}`,
+              relationshipType: childRelType,
+              isPrimaryContact: true,
+              isFinancialContact: true,
+              student: {
+                id: linkedStudent.id,
+                fullName: linkedStudent.fullName,
+                email: linkedStudent.email,
+                phone: linkedStudent.phone,
+                status: 'ACTIVE',
+              },
+            },
+          ],
+        }))
+      }
+      setSelectedChildStudentId('')
+      setChildSearchQuery('')
       setShowAddChildModal(false)
       setFeedback({
         type: 'SUCCESS',
         message: isEn ? 'Child account linked successfully.' : 'Đã liên kết hồ sơ con/phụ thuộc thành công.',
       })
       startTransition(() => router.refresh())
-    } catch {
+    } catch (err: unknown) {
       setFeedback({
         type: 'ERROR',
-        message: isEn ? 'Failed to link child account.' : 'Lỗi khi liên kết tài khoản con.',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to link child account.' : 'Lỗi khi liên kết tài khoản con.'),
       })
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  const handleRemoveChild = async (relId: string) => {
+    setIsSubmitting(true)
+    try {
+      const res = await fetch(`/api/customers/${customer.id}/relationships/${encodeURIComponent(relId)}`, {
+        method: 'DELETE',
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || (isEn ? 'Failed to unlink relationship.' : 'Không thể hủy liên kết.'))
+      }
+      setCustomer((prev) => ({
+        ...prev,
+        studentRelationships: prev.studentRelationships.filter((r) => r.id !== relId),
+      }))
+      setFeedback({
+        type: 'SUCCESS',
+        message: isEn ? 'Relationship unlinked.' : 'Đã hủy liên kết tài khoản con.',
+      })
+      startTransition(() => router.refresh())
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'ERROR',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to unlink relationship.' : 'Lỗi khi hủy liên kết.'),
+      })
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleToggleTask = async (taskId: string, nextDone: boolean) => {
+    setTasksList((prev) => prev.map((t) => (t.id === taskId ? { ...t, done: nextDone } : t)))
+    try {
+      const res = await fetch('/api/tasks', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: taskId, status: nextDone ? 'DONE' : 'TODO' }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json.error || (isEn ? 'Failed to update task' : 'Không thể cập nhật trạng thái nhiệm vụ'))
+      }
+    } catch (err: unknown) {
+      // Rollback optimistic toggle
+      setTasksList((prev) => prev.map((t) => (t.id === taskId ? { ...t, done: !nextDone } : t)))
+      setFeedback({
+        type: 'ERROR',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to update task.' : 'Lỗi cập nhật nhiệm vụ.'),
+      })
     }
   }
 
@@ -564,28 +1111,44 @@ export function CustomerDetailClient({
     if (!messageBody.trim()) return
     setIsSubmitting(true)
     try {
-      // Record to notes/timeline
-      await fetch(`/api/customers/${customer.id}/notes`, {
+      const apiChannel =
+        messageChannel === 'in-app' ? 'IN_APP' : messageChannel.toUpperCase()
+      const res = await fetch(`/api/customers/${customer.id}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          note: `[${messageChannel.toUpperCase()} SENT] Subject: ${messageSubject || '(No subject)'} — ${messageBody}`,
-          isSensitive: false,
+          channel: apiChannel,
+          subject: messageSubject.trim() || undefined,
+          content: messageBody.trim(),
         }),
       })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        if (data.code === 'CUSTOMER_NO_PORTAL_ACCOUNT') {
+          throw new Error(
+            isEn
+              ? 'This customer does not have an active STUVIN member portal account yet to receive In-App messages. Send an email or password reset invite first.'
+              : data.error || 'Khách hàng chưa có tài khoản cổng hội viên STUVIN để nhận thông báo In-App.',
+          )
+        }
+        throw new Error(data.error || (isEn ? 'Failed to send message.' : 'Không thể gửi tin nhắn.'))
+      }
+      if (data.message) {
+        setMessagesList((prev) => [...prev, data.message as CustomerDirectMessage])
+      }
       setMessageSubject('')
       setMessageBody('')
       setFeedback({
         type: 'SUCCESS',
         message: isEn
-          ? `Message sent via ${messageChannel.toUpperCase()} successfully.`
-          : `Đã gửi tin nhắn qua kênh ${messageChannel.toUpperCase()} thành công.`,
+          ? `Message sent via ${apiChannel} successfully.`
+          : `Đã gửi tin nhắn qua kênh ${apiChannel} thành công.`,
       })
       startTransition(() => router.refresh())
-    } catch {
+    } catch (err: unknown) {
       setFeedback({
         type: 'ERROR',
-        message: isEn ? 'Failed to send message.' : 'Lỗi khi gửi tin nhắn.',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to send message.' : 'Lỗi khi gửi tin nhắn.'),
       })
     } finally {
       setIsSubmitting(false)
@@ -596,12 +1159,14 @@ export function CustomerDetailClient({
     setIsSubmitting(true)
     try {
       const res = await fetch(`/api/customers/${customer.id}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('Failed to archive customer')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || (isEn ? 'Failed to delete customer' : 'Không thể xóa khách hàng'))
       router.push('/customers')
-    } catch {
+      router.refresh()
+    } catch (err: unknown) {
       setFeedback({
         type: 'ERROR',
-        message: isEn ? 'Failed to delete customer.' : 'Lỗi khi xóa khách hàng.',
+        message: err instanceof Error ? err.message : (isEn ? 'Failed to delete customer.' : 'Lỗi khi xóa khách hàng.'),
       })
       setIsSubmitting(false)
       setShowDeleteConfirmModal(false)
@@ -622,16 +1187,31 @@ export function CustomerDetailClient({
     .concat(
       enrollments
         .filter((enr) => enr.classSession && new Date(enr.classSession.startsAt).getTime() >= Date.now())
-        .map((enr) => ({
-          id: enr.id,
-          status: 'SCHEDULED',
-          startAt: enr.classSession!.startsAt,
-          endAt: enr.classSession!.endsAt,
-          durationMinutes: 60,
-          offering: { id: enr.id, name: enr.classSchedule?.name || 'Class Session' },
-          teacher: { id: 't1', fullName: 'Instructor' },
-          location: { id: 'loc1', name: 'Main Studio' },
-        }))
+        .map((enr) => {
+          const durationMinutes = Math.max(
+            15,
+            Math.round(
+              (new Date(enr.classSession!.endsAt).getTime() - new Date(enr.classSession!.startsAt).getTime()) /
+                60_000,
+            ),
+          )
+          return {
+            id: enr.id,
+            status: enr.status || 'SCHEDULED',
+            startAt: enr.classSession!.startsAt,
+            endAt: enr.classSession!.endsAt,
+            durationMinutes,
+            offering: { id: enr.classSchedule?.id || enr.id, name: enr.classSchedule?.name || 'Class Session' },
+            teacher: {
+              id: enr.classSchedule?.id || '',
+              fullName: enr.classSchedule?.instructorName || (isEn ? 'Unassigned' : 'Chưa phân công'),
+            },
+            location: {
+              id: enr.classSchedule?.id || '',
+              name: enr.classSchedule?.locationName || (isEn ? 'Studio' : 'Phòng tập'),
+            },
+          }
+        })
     )
     .filter((item) =>
       activitySearch ? item.offering.name.toLowerCase().includes(activitySearch.toLowerCase()) : true
@@ -685,7 +1265,11 @@ export function CustomerDetailClient({
                   className="fixed inset-0 z-40"
                   onClick={() => setShowActionDropdown(false)}
                 />
-                <div className="absolute right-0 mt-2 w-56 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl shadow-xl z-50 py-1.5 text-xs text-[var(--text-secondary)]">
+                <div
+                  role="menu"
+                  aria-label={isEn ? 'Customer actions' : 'Thao tác khách hàng'}
+                  className="absolute right-0 mt-2 w-56 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl shadow-xl z-50 py-1.5 text-xs text-[var(--text-secondary)]"
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -772,16 +1356,50 @@ export function CustomerDetailClient({
 
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={isSubmitting}
+                    onClick={async () => {
                       setShowActionDropdown(false)
-                      setFeedback({
-                        type: 'SUCCESS',
-                        message: isEn
-                          ? `Password reset link sent to ${customer.email || 'customer email'}.`
-                          : `Đã gửi liên kết đặt lại mật khẩu tới ${customer.email || 'email khách hàng'}.`,
-                      })
+                      setIsSubmitting(true)
+                      try {
+                        const res = await fetch(`/api/customers/${customer.id}/reset-password`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                        })
+                        const json = await res.json().catch(() => ({}))
+                        if (!res.ok) {
+                          const enFallbackByCode: Record<string, string> = {
+                            CUSTOMER_NO_EMAIL: 'This customer does not have a valid email address. Please add an email before sending a password reset link.',
+                            ACCOUNT_UNAVAILABLE: 'The customer login account is unavailable or disabled.',
+                            RESET_RATE_LIMITED: 'Too many reset requests. Please try again later.',
+                            RESET_PROVIDER_NOT_CONFIGURED: 'Email delivery service is not configured for password reset emails.',
+                            RESET_ORIGIN_FORBIDDEN: 'Request origin was rejected. Please reload the page and try again.',
+                          }
+                          throw new Error(
+                            (isEn && json.code && enFallbackByCode[json.code]) ||
+                              (isEn ? 'Failed to send password reset email.' : json.error || json.message || 'Không thể gửi email đặt lại mật khẩu'),
+                          )
+                        }
+                        setFeedback({
+                          type: 'SUCCESS',
+                          message:
+                            json.outcome === 'SUPPRESSED'
+                              ? isEn
+                                ? 'A password reset email was already sent recently. Please wait 60 seconds before trying again.'
+                                : json.message || 'Yêu cầu đặt lại mật khẩu vừa được gửi gần đây. Vui lòng đợi 60 giây.'
+                              : isEn
+                                ? `Password reset link sent to ${customer.email || 'the customer account'}.`
+                                : `Đã gửi liên kết đặt lại mật khẩu tới ${customer.email || 'tài khoản khách hàng'}.`,
+                        })
+                      } catch (err: unknown) {
+                        setFeedback({
+                          type: 'ERROR',
+                          message: err instanceof Error ? err.message : (isEn ? 'Failed to request password reset.' : 'Lỗi khi yêu cầu đặt lại mật khẩu.'),
+                        })
+                      } finally {
+                        setIsSubmitting(false)
+                      }
                     }}
-                    className="w-full px-4 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] font-medium cursor-pointer"
+                    className="w-full px-4 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Key size={15} className="text-[var(--text-muted)]" />
                     <span>{isEn ? 'Request password reset' : 'Yêu cầu đặt lại mật khẩu'}</span>
@@ -801,20 +1419,57 @@ export function CustomerDetailClient({
 
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={isSubmitting}
+                    onClick={async () => {
                       setShowActionDropdown(false)
-                      const jsonBlob = new Blob([JSON.stringify(customer, null, 2)], { type: 'application/json' })
-                      const url = URL.createObjectURL(jsonBlob)
-                      const a = document.createElement('a')
-                      a.href = url
-                      a.download = `customer-${customer.id}-export.json`
-                      a.click()
-                      setFeedback({
-                        type: 'SUCCESS',
-                        message: isEn ? 'Customer data exported successfully.' : 'Đã xuất dữ liệu khách hàng thành công.',
-                      })
+                      setIsSubmitting(true)
+                      try {
+                        const res = await fetch(`/api/customers/${customer.id}/export-data`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ sendEmail: Boolean(customer.email) }),
+                        })
+                        const json = await res.json().catch(() => ({}))
+                        if (!res.ok) {
+                          throw new Error(
+                            json.error || (isEn ? 'Failed to export personal data.' : 'Không thể xuất dữ liệu cá nhân.'),
+                          )
+                        }
+                        const jsonBlob = new Blob([JSON.stringify(json.data, null, 2)], { type: 'application/json' })
+                        const url = URL.createObjectURL(jsonBlob)
+                        const a = document.createElement('a')
+                        a.href = url
+                        a.download = `customer-${customer.id}-personal-data.json`
+                        document.body.appendChild(a)
+                        a.click()
+                        document.body.removeChild(a)
+                        setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+                        setFeedback({
+                          type: 'SUCCESS',
+                          message: json.emailed
+                            ? isEn
+                              ? `GDPR personal data exported and emailed to ${customer.email}.`
+                              : `Đã xuất và gửi bản sao dữ liệu cá nhân (GDPR) tới ${customer.email}.`
+                            : isEn
+                              ? 'Sanitized GDPR personal data JSON downloaded (sensitive internal notes excluded).'
+                              : 'Đã tải xuống bản sao dữ liệu cá nhân chuẩn GDPR (đã loại bỏ ghi chú nội bộ nhạy cảm).',
+                        })
+                      } catch (err: unknown) {
+                        setFeedback({
+                          type: 'ERROR',
+                          message:
+                            err instanceof Error
+                              ? err.message
+                              : isEn
+                                ? 'Failed to export personal data.'
+                                : 'Lỗi khi xuất dữ liệu cá nhân.',
+                        })
+                      } finally {
+                        setIsSubmitting(false)
+                      }
                     }}
-                    className="w-full px-4 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] font-medium border-b border-[var(--border-subtle)] cursor-pointer"
+                    className="w-full px-4 py-2 text-left flex items-center gap-2.5 hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] font-medium border-b border-[var(--border-subtle)] cursor-pointer disabled:opacity-50"
                   >
                     <PaperPlaneRight size={15} className="text-[var(--text-muted)]" />
                     <span>{isEn ? 'Send personal data' : 'Gửi dữ liệu cá nhân (GDPR)'}</span>
@@ -876,6 +1531,17 @@ export function CustomerDetailClient({
 
             {/* Avatar with Upload button */}
             <div className="flex flex-col items-center text-center">
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) void handleAvatarUpload(file)
+                }}
+              />
               <div className="relative group mb-3 inline-block">
                 {customer.avatarUrl ? (
                   <img
@@ -893,7 +1559,31 @@ export function CustomerDetailClient({
                       .toUpperCase()}
                   </div>
                 )}
+                <button
+                  type="button"
+                  disabled={avatarUploading}
+                  onClick={() => avatarInputRef.current?.click()}
+                  aria-label={isEn ? 'Upload customer avatar' : 'Cập nhật ảnh đại diện'}
+                  title={isEn ? 'Upload photo' : 'Cập nhật ảnh đại diện'}
+                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white border-2 border-[var(--bg-surface)] flex items-center justify-center shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {avatarUploading ? (
+                    <SpinnerGap size={14} className="animate-spin" />
+                  ) : (
+                    <Camera size={14} weight="bold" />
+                  )}
+                </button>
               </div>
+              {customer.avatarUrl && (
+                <button
+                  type="button"
+                  disabled={avatarUploading}
+                  onClick={() => void handleRemoveAvatar()}
+                  className="mb-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--state-danger-text)] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isEn ? 'Remove photo' : 'Xóa ảnh đại diện'}
+                </button>
+              )}
 
               <h2 className="text-base font-bold text-[var(--text-primary)] font-manrope">{customer.fullName}</h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">{customer.email || '—'}</p>
@@ -924,7 +1614,13 @@ export function CustomerDetailClient({
                   <span>{isEn ? 'Last visit' : 'Buổi tập gần nhất'}</span>
                 </div>
                 <span className="font-semibold text-[var(--text-secondary)]">
-                  {attendances[0]?.checkInTime ? formatDate(attendances[0].checkInTime) : '—'}
+                  {(() => {
+                    const lastVisitDate =
+                      attendances[0]?.checkInTime ||
+                      attendances[0]?.classSession?.startsAt ||
+                      attendances[0]?.createdAt
+                    return lastVisitDate ? formatDate(lastVisitDate) : '—'
+                  })()}
                 </span>
               </div>
 
@@ -956,7 +1652,9 @@ export function CustomerDetailClient({
                   <span>{isEn ? 'Marketing emails' : 'Email tiếp thị'}</span>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]">
-                  {isEn ? 'Subscribed ✕' : 'Đã đăng ký ✕'}
+                  {customer.communicationPrefs.find((p) => p.channel === 'EMAIL')?.consentState === 'OPT_OUT'
+                    ? (isEn ? 'Unsubscribed' : 'Đã hủy đăng ký')
+                    : (isEn ? 'Subscribed' : 'Đang nhận')}
                 </span>
               </div>
 
@@ -968,7 +1666,7 @@ export function CustomerDetailClient({
                   <span>{isEn ? 'Transactional emails' : 'Email giao dịch'}</span>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]">
-                  {isEn ? 'Subscribed ✕' : 'Đã đăng ký ✕'}
+                  {customer.email ? (isEn ? 'Active' : 'Đang nhận') : (isEn ? 'No email' : 'Chưa có email')}
                 </span>
               </div>
 
@@ -977,10 +1675,14 @@ export function CustomerDetailClient({
                   <div className="w-6 h-6 rounded-md bg-[var(--brand-surface)] text-[var(--brand-text)] flex items-center justify-center">
                     <ChatText size={14} />
                   </div>
-                  <span>{isEn ? 'Marketing SMS' : 'SMS tiếp thị'}</span>
+                  <span>{isEn ? 'Zalo / Marketing SMS' : 'Zalo / SMS tiếp thị'}</span>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]">
-                  {isEn ? 'Subscribed ✕' : 'Đã đăng ký ✕'}
+                  {customer.communicationPrefs.find((p) => p.channel === 'SMS' || p.channel === 'ZALO')?.consentState === 'OPT_OUT'
+                    ? (isEn ? 'Opted out' : 'Từ chối nhận')
+                    : customer.phone
+                      ? (isEn ? 'Subscribed' : 'Đang nhận')
+                      : (isEn ? 'No phone' : 'Chưa có SĐT')}
                 </span>
               </div>
 
@@ -1000,6 +1702,87 @@ export function CustomerDetailClient({
             </div>
           </div>
 
+          {/* Card 1.5: 360° Health Score, LTV & Proactive Retention */}
+          {healthProfile && (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl p-4 shadow-xs space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[var(--text-primary)]">
+                  {isEn ? '360° Health & Retention' : 'Chỉ số gắn kết 360°'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    healthProfile.segment === 'CHURN_RISK'
+                      ? 'bg-rose-500/15 text-rose-600'
+                      : healthProfile.segment === 'AT_RISK'
+                        ? 'bg-amber-500/15 text-amber-600'
+                        : 'bg-emerald-500/15 text-emerald-600'
+                  }`}
+                >
+                  {healthProfile.segment === 'CHURN_RISK'
+                    ? (isEn ? 'Churn Risk' : 'Nguy cơ rời bỏ')
+                    : healthProfile.segment === 'AT_RISK'
+                      ? (isEn ? 'At Risk' : 'Cần chăm sóc')
+                      : healthProfile.segment === 'HEALTHY'
+                        ? (isEn ? 'Healthy' : 'Ổn định')
+                        : healthProfile.segment === 'CHAMPION'
+                          ? (isEn ? 'Champion' : 'Trung thành')
+                          : healthProfile.segment
+                            ? healthProfile.segment.replace(/_/g, ' ')
+                            : (isEn ? 'Unscored' : 'Chưa chấm điểm')}{' '}
+                  {healthProfile.score !== null ? `• ${healthProfile.score}/100` : ''}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="p-2 rounded-xl bg-[var(--bg-surface-muted)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">{isEn ? 'Lifetime Value (LTV)' : 'Tổng chi tiêu (LTV)'}</div>
+                  <div className="font-bold text-[var(--text-primary)]">{healthProfile.ltvTotal.toLocaleString('vi-VN')} ₫</div>
+                </div>
+                <div className="p-2 rounded-xl bg-[var(--bg-surface-muted)]">
+                  <div className="text-[10px] text-[var(--text-muted)]">{isEn ? 'Freq / No-shows' : 'Tần suất / Vắng'}</div>
+                  <div className="font-bold text-[var(--text-primary)]">
+                    {isEn
+                      ? `${healthProfile.attendanceFrequency}/wk · ${healthProfile.noShowCount} NS`
+                      : `${healthProfile.attendanceFrequency} buổi/tuần · ${healthProfile.noShowCount} vắng`}
+                  </div>
+                </div>
+              </div>
+              {healthProfile.openInsights.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                    {healthProfile.openInsights[0]!.reason}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    {healthProfile.openInsights[0]!.recommendation}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch('/api/retention/actions', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          customerId: customer.id,
+                          insightId: healthProfile.openInsights[0]!.id,
+                          actionType: 'SEND_VOUCHER',
+                          discountPercent: 10,
+                        }),
+                      })
+                      const json = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+                      setFeedback({
+                        type: res.ok ? 'SUCCESS' : 'ERROR',
+                        message: json.message || json.error || (isEn ? 'Action submitted' : 'Đã xử lý'),
+                      })
+                      if (res.ok) router.refresh()
+                    }}
+                    className="w-full py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    {isEn ? 'Send 10% Renewal Voucher' : 'Gửi Voucher gia hạn (-10%)'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Card 2: Balances & Subscriptions */}
           <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl p-4 shadow-xs space-y-3 text-xs">
             <div className="flex items-center justify-between">
@@ -1008,17 +1791,18 @@ export function CustomerDetailClient({
                   <Money size={16} weight="bold" />
                 </div>
                 <div>
-                  <div className="text-[11px] text-[var(--text-muted)]">{isEn ? 'Money credits' : 'Số dư tiền mặt'}</div>
-                  <div className="font-bold text-[var(--text-primary)] text-sm">$0.00</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">{isEn ? 'Gift card balance' : 'Số dư thẻ quà tặng'}</div>
+                  <div className="font-bold text-[var(--text-primary)] text-sm">
+                    {(healthProfile?.giftCardBalance ?? 0).toLocaleString('vi-VN')} ₫
+                  </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setFeedback({ type: 'SUCCESS', message: isEn ? 'Money credits adjustment modal' : 'Điều chỉnh số dư' })}
-                className="text-[var(--text-muted)] hover:text-[var(--text-secondary)] p-1 cursor-pointer"
+              <Link
+                href={`/pos?customerId=${encodeURIComponent(customer.id)}`}
+                className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
               >
-                <PencilSimple size={14} />
-              </button>
+                {isEn ? 'POS →' : 'Mở POS →'}
+              </Link>
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
@@ -1031,13 +1815,12 @@ export function CustomerDetailClient({
                   <div className="font-bold text-[var(--text-primary)] text-sm">{totalRemainingCredits}</div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setFeedback({ type: 'SUCCESS', message: isEn ? 'Credits adjustment modal' : 'Điều chỉnh buổi tập' })}
-                className="text-[var(--text-muted)] hover:text-[var(--text-secondary)] p-1 cursor-pointer"
+              <Link
+                href={`/pos?customerId=${encodeURIComponent(customer.id)}`}
+                className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
               >
-                <PencilSimple size={14} />
-              </button>
+                {isEn ? '+ Add Pack' : '+ Bán gói'}
+              </Link>
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
@@ -1314,8 +2097,8 @@ export function CustomerDetailClient({
                     {activeSubscriptions.map((sub) => (
                       <div key={sub.id} className="py-2.5 flex items-center justify-between text-xs">
                         <div>
-                          <span className="font-semibold text-[var(--text-primary)]">{sub.offering.name}</span>
-                          <span className="ml-2 text-[var(--text-muted)]">({sub.offering.type})</span>
+                          <span className="font-semibold text-[var(--text-primary)]">{sub.offering.name}</span>{' '}
+                          <span className="ml-1 text-[var(--text-muted)]">({formatOfferingType(sub.offering.type)})</span>
                           {sub.remainingCredits !== null && (
                             <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
                               {isEn ? `Remaining credits: ${sub.remainingCredits}` : `Số lượt còn: ${sub.remainingCredits}`}
@@ -1391,11 +2174,35 @@ export function CustomerDetailClient({
                     {isEn ? 'See past' : 'Xem lịch sử'}
                   </button>
                 </div>
-                <p className="text-xs text-[var(--text-muted)] py-3">
-                  {isEn
-                    ? "This customer doesn't have any active tuition ledgers yet."
-                    : 'Khách hàng này chưa có sổ học phí nào đang hoạt động.'}
-                </p>
+                {tuitionRecords.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)] py-3">
+                    {isEn
+                      ? "This customer doesn't have any active tuition ledgers yet."
+                      : 'Khách hàng này chưa có sổ học phí nào đang hoạt động.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--border-subtle)]">
+                    {tuitionRecords.slice(0, 3).map((rec) => (
+                      <div key={rec.id} className="py-2.5 flex items-center justify-between text-xs gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--text-primary)] truncate">{rec.ledgerName}</div>
+                          <div className="text-[11px] text-[var(--text-muted)]">
+                            {rec.className ? `${rec.className} • ` : ''}
+                            {formatDate(rec.createdAt)}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          {rec.amount > 0 && (
+                            <div className="font-bold text-[var(--text-primary)]">{formatVND(rec.amount)}</div>
+                          )}
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--brand-surface)] text-[var(--brand-text)]">
+                            {formatInvoiceStatus(rec.status)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Recent Activity Card */}
@@ -1444,7 +2251,7 @@ export function CustomerDetailClient({
                           </div>
                           <div className="flex-1">
                             <div className="font-semibold text-[var(--text-primary)]">
-                              {(payload.title as string) || ev.eventType}
+                              {formatTimelineTitle(ev.eventType, payload)}
                             </div>
                             {Boolean(payload.description) && (
                               <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
@@ -1529,7 +2336,15 @@ export function CustomerDetailClient({
                     }`}
                   >
                     <Funnel size={14} />
-                    <span>{isEn ? 'Filters' : 'Bộ lọc'}</span>
+                    <span>
+                      {activityFilterActiveOnly
+                        ? activitySubTab === 'payments'
+                          ? (isEn ? 'Filter: Paid' : 'Lọc: Đã thanh toán')
+                          : activitySubTab === 'history'
+                            ? (isEn ? 'Filter: Present' : 'Lọc: Có mặt')
+                            : (isEn ? 'Filter: Active' : 'Lọc: Hoạt động')
+                        : (isEn ? 'Filters' : 'Bộ lọc')}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1567,76 +2382,207 @@ export function CustomerDetailClient({
                   </div>
                 )}
 
-                {activitySubTab === 'payments' && (
-                  <div>
-                    {invoices.length === 0 ? (
-                      <p className="text-xs text-[var(--text-muted)] py-8 text-center">{isEn ? 'No payments recorded.' : 'Chưa có thanh toán nào.'}</p>
-                    ) : (
-                      <div className="divide-y divide-[var(--border-subtle)]">
-                        {invoices.map((inv) => (
-                          <div key={inv.id} className="py-3 flex items-center justify-between text-xs">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-lg bg-[var(--state-success-bg)] text-[var(--state-success-text)] flex items-center justify-center">
-                                <Receipt size={16} />
-                              </div>
-                              <div>
-                                <div className="font-semibold text-[var(--text-primary)]">
-                                  {isEn ? 'Invoice #' : 'Hóa đơn #'}{inv.id.slice(-8).toUpperCase()}
+                {activitySubTab === 'payments' && (() => {
+                  const q = activitySearch.trim().toLowerCase()
+                  const filteredPayments = [...invoices]
+                    .filter((inv) =>
+                      !q ||
+                      inv.id.toLowerCase().includes(q) ||
+                      (inv.description && inv.description.toLowerCase().includes(q)) ||
+                      inv.status.toLowerCase().includes(q),
+                    )
+                    .filter((inv) => (activityFilterActiveOnly ? inv.status === 'PAID' : true))
+                    .sort((a, b) => {
+                      const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+                      return activitySortAsc ? diff : -diff
+                    })
+                  return (
+                    <div>
+                      {filteredPayments.length === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)] py-8 text-center">{isEn ? 'No payments recorded.' : 'Chưa có thanh toán nào.'}</p>
+                      ) : (
+                        <div className="divide-y divide-[var(--border-subtle)]">
+                          {filteredPayments.map((inv) => (
+                            <div key={inv.id} className="py-3 flex items-center justify-between text-xs">
+                              <div className="flex items-center gap-3">
+                                <div className="w-8 h-8 rounded-lg bg-[var(--state-success-bg)] text-[var(--state-success-text)] flex items-center justify-center">
+                                  <Receipt size={16} />
                                 </div>
-                                <div className="text-[11px] text-[var(--text-muted)]">{formatDate(inv.createdAt)}</div>
+                                <div>
+                                  <div className="font-semibold text-[var(--text-primary)]">
+                                    {inv.description || `${isEn ? 'Invoice #' : 'Hóa đơn #'}${inv.id.slice(-8).toUpperCase()}`}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--text-muted)]">{formatDate(inv.createdAt)}</div>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <div className="font-bold text-[var(--text-primary)]">{formatVND(inv.amount)}</div>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--state-success-bg)] text-[var(--state-success-text)]">
+                                  {formatInvoiceStatus(inv.status)}
+                                </span>
                               </div>
                             </div>
-                            <div className="text-right">
-                              <div className="font-bold text-[var(--text-primary)]">{formatVND(inv.amount)}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
+
+                {activitySubTab === 'renewals' && (() => {
+                  const q = activitySearch.trim().toLowerCase()
+                  const filteredRenewals = [...renewals]
+                    .filter((r) => !q || r.name.toLowerCase().includes(q) || r.status.toLowerCase().includes(q))
+                    .filter((r) => (activityFilterActiveOnly ? r.status === 'ACTIVE' : true))
+                    .sort((a, b) => {
+                      const da = new Date(a.renewalDate || a.createdAt).getTime()
+                      const db = new Date(b.renewalDate || b.createdAt).getTime()
+                      return activitySortAsc ? da - db : db - da
+                    })
+                  return (
+                    <div>
+                      {filteredRenewals.length === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)] py-8 text-center">
+                          {isEn ? 'No upcoming renewals found.' : 'Không có thông tin gia hạn sắp tới.'}
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-[var(--border-subtle)]">
+                          {filteredRenewals.map((ren) => (
+                            <div key={ren.id} className="py-3 flex items-center justify-between text-xs gap-3">
+                              <div className="flex items-center gap-3">
+                                <div className="w-8 h-8 rounded-lg bg-[var(--brand-surface)] text-[var(--brand-text)] flex items-center justify-center">
+                                  <Repeat size={16} />
+                                </div>
+                                <div>
+                                  <div className="font-semibold text-[var(--text-primary)]">{ren.name}</div>
+                                  <div className="text-[11px] text-[var(--text-muted)]">
+                                    {ren.renewalDate
+                                      ? (isEn
+                                          ? `${ren.autoRenew ? 'Renews' : 'Expires'} on ${formatDate(ren.renewalDate)}`
+                                          : `${ren.autoRenew ? 'Gia hạn' : 'Hết hạn'} ngày ${formatDate(ren.renewalDate)}`)
+                                      : (isEn ? 'Ongoing subscription' : 'Gói duy trì')}
+                                    {ren.interval ? ` • ${ren.interval}` : ''}
+                                  </div>
+                                </div>
+                              </div>
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--state-success-bg)] text-[var(--state-success-text)]">
-                                {inv.status}
+                                {formatRenewalStatus(ren.status)}
                               </span>
                             </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
 
-                {activitySubTab === 'renewals' && (
-                  <p className="text-xs text-[var(--text-muted)] py-8 text-center">
-                    {isEn ? 'No upcoming renewals found.' : 'Không có thông tin gia hạn sắp tới.'}
-                  </p>
-                )}
-
-                {activitySubTab === 'history' && (
-                  <div>
-                    {attendances.length === 0 ? (
-                      <p className="text-xs text-[var(--text-muted)] py-8 text-center">{isEn ? 'No past visits recorded.' : 'Chưa có lịch sử tham gia lớp nào.'}</p>
-                    ) : (
-                      <div className="divide-y divide-[var(--border-subtle)]">
-                        {attendances.map((att) => (
-                          <div key={att.id} className="py-3 flex items-center justify-between text-xs">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] flex items-center justify-center">
-                                <CheckSquare size={16} />
+                {activitySubTab === 'history' && (() => {
+                  const q = activitySearch.trim().toLowerCase()
+                  const filteredHistory = [...attendances]
+                    .filter((att) =>
+                      !q ||
+                      (att.className && att.className.toLowerCase().includes(q)) ||
+                      att.status.toLowerCase().includes(q),
+                    )
+                    .filter((att) => (activityFilterActiveOnly ? att.status === 'PRESENT' : true))
+                    .sort((a, b) => {
+                      const da = new Date(a.checkInTime || a.classSession?.startsAt || a.createdAt).getTime()
+                      const db = new Date(b.checkInTime || b.classSession?.startsAt || b.createdAt).getTime()
+                      return activitySortAsc ? da - db : db - da
+                    })
+                  return (
+                    <div>
+                      {filteredHistory.length === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)] py-8 text-center">{isEn ? 'No past visits recorded.' : 'Chưa có lịch sử tham gia lớp nào.'}</p>
+                      ) : (
+                        <div className="divide-y divide-[var(--border-subtle)]">
+                          {filteredHistory.map((att) => (
+                            <div key={att.id} className="py-3 flex items-center justify-between text-xs">
+                              <div className="flex items-center gap-3">
+                                <div className="w-8 h-8 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] flex items-center justify-center">
+                                  <CheckSquare size={16} />
+                                </div>
+                                <div>
+                                  <div className="font-semibold text-[var(--text-primary)]">
+                                    {att.className || (isEn ? 'Class Check-in' : 'Điểm danh buổi tập')}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--text-muted)]">
+                                    {formatDate(att.checkInTime || att.classSession?.startsAt || att.createdAt)}
+                                  </div>
+                                </div>
                               </div>
-                              <div>
-                                <div className="font-semibold text-[var(--text-primary)]">{isEn ? 'Class Check-in' : 'Điểm danh buổi tập'}</div>
-                                <div className="text-[11px] text-[var(--text-muted)]">{formatDate(att.checkInTime || att.createdAt)}</div>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  att.status === 'PRESENT'
+                                    ? 'bg-[var(--state-success-bg)] text-[var(--state-success-text)]'
+                                    : att.status === 'ABSENT' || att.status === 'NO_SHOW'
+                                      ? 'bg-[var(--state-danger-bg)] text-[var(--state-danger-text)]'
+                                      : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {formatAttendanceStatus(att.status)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
+
+                {activitySubTab === 'tuition' && (() => {
+                  const q = activitySearch.trim().toLowerCase()
+                  const filteredTuition = [...tuitionRecords]
+                    .filter((t) =>
+                      !q ||
+                      t.ledgerName.toLowerCase().includes(q) ||
+                      (t.className && t.className.toLowerCase().includes(q)) ||
+                      t.status.toLowerCase().includes(q),
+                    )
+                    .filter((t) => (activityFilterActiveOnly ? t.status !== 'CANCELLED' : true))
+                    .sort((a, b) => {
+                      const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+                      return activitySortAsc ? diff : -diff
+                    })
+                  return (
+                    <div>
+                      {filteredTuition.length === 0 ? (
+                        <p className="text-xs text-[var(--text-muted)] py-8 text-center">
+                          {isEn ? 'No tuition ledger records found.' : 'Chưa có bản ghi sổ học phí nào.'}
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-[var(--border-subtle)]">
+                          {filteredTuition.map((rec) => (
+                            <div key={rec.id} className="py-3 flex items-center justify-between text-xs gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-8 h-8 rounded-lg bg-[var(--brand-surface)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+                                  <Receipt size={16} />
+                                </div>
+                                <div className="min-w-0">
+                                  <Link href="/tuition-ledgers" className="font-semibold text-[var(--text-primary)] hover:underline truncate block">
+                                    {rec.ledgerName}
+                                  </Link>
+                                  <div className="text-[11px] text-[var(--text-muted)]">
+                                    {rec.className ? `${rec.className} • ` : ''}
+                                    {formatDate(rec.createdAt)}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                {rec.amount > 0 && (
+                                  <div className="font-bold text-[var(--text-primary)]">{formatVND(rec.amount)}</div>
+                                )}
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--brand-surface)] text-[var(--brand-text)]">
+                                  {formatInvoiceStatus(rec.status)}
+                                </span>
                               </div>
                             </div>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--state-success-bg)] text-[var(--state-success-text)]">
-                              {att.status}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {activitySubTab === 'tuition' && (
-                  <p className="text-xs text-[var(--text-muted)] py-8 text-center">
-                    {isEn ? 'No tuition ledger records found.' : 'Chưa có bản ghi sổ học phí nào.'}
-                  </p>
-                )}
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
             </div>
           )}
@@ -1690,6 +2636,16 @@ export function CustomerDetailClient({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setMessageFilter('zalo')}
+                    className={`flex items-center gap-1 px-3 py-1 rounded-lg transition-colors cursor-pointer ${
+                      messageFilter === 'zalo' ? 'bg-indigo-600 text-white' : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]'
+                    }`}
+                  >
+                    <ChatText size={14} />
+                    <span>Zalo</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setMessageFilter('in-app')}
                     className={`flex items-center gap-1 px-3 py-1 rounded-lg transition-colors cursor-pointer ${
                       messageFilter === 'in-app' ? 'bg-indigo-600 text-white' : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]'
@@ -1703,22 +2659,95 @@ export function CustomerDetailClient({
                 <button
                   type="button"
                   onClick={() =>
-                    setMessageFilter((prev) =>
-                      prev === 'all' ? 'email' : prev === 'email' ? 'sms' : prev === 'sms' ? 'in-app' : 'all'
+                    setMessageDirectionFilter((prev) =>
+                      prev === 'all' ? 'outbound' : prev === 'outbound' ? 'inbound' : 'all',
                     )
                   }
-                  className="flex items-center gap-1 px-3 py-1 rounded-lg border border-[var(--border-default)] text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  className={`flex items-center gap-1 px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                    messageDirectionFilter !== 'all'
+                      ? 'border-[var(--brand-primary)]/40 bg-[var(--brand-surface)] text-[var(--brand-text)]'
+                      : 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]'
+                  }`}
                 >
                   <Funnel size={13} />
-                  <span>{isEn ? 'Filters' : 'Bộ lọc'}</span>
+                  <span>
+                    {messageDirectionFilter === 'outbound'
+                      ? (isEn ? 'Filter: Sent' : 'Lọc: Đã gửi')
+                      : messageDirectionFilter === 'inbound'
+                        ? (isEn ? 'Filter: Received' : 'Lọc: Đã nhận')
+                        : (isEn ? 'Filters' : 'Bộ lọc')}
+                  </span>
                 </button>
               </div>
 
-              {/* Message thread display */}
-              <div className="py-8 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border-default)] rounded-xl bg-[var(--bg-surface-muted)]">
-                <p className="font-medium text-[var(--text-secondary)] mb-1">{isEn ? 'No messages yet' : 'Chưa có tin nhắn nào'}</p>
-                <p className="text-[11px] text-[var(--text-muted)]">{isEn ? 'Start the conversation below.' : 'Bắt đầu cuộc trò chuyện ở biểu mẫu bên dưới.'}</p>
-              </div>
+              {/* Real Message Thread Display */}
+              {(() => {
+                const filteredMsgs = messagesList
+                  .filter((m) => {
+                    if (messageFilter === 'all') return true
+                    if (messageFilter === 'email') return m.channel === 'EMAIL'
+                    if (messageFilter === 'sms') return m.channel === 'SMS' || m.channel === 'ANDROID_GW'
+                    if (messageFilter === 'zalo') return m.channel === 'ZALO'
+                    return m.channel === 'IN_APP'
+                  })
+                  .filter((m) => {
+                    if (messageDirectionFilter === 'outbound') return m.direction === 'OUTBOUND'
+                    if (messageDirectionFilter === 'inbound') return m.direction === 'INBOUND'
+                    return true
+                  })
+
+                if (messagesLoading) {
+                  return (
+                    <div className="py-8 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border-default)] rounded-xl bg-[var(--bg-surface-muted)]">
+                      {isEn ? 'Loading conversation history...' : 'Đang tải lịch sử tin nhắn...'}
+                    </div>
+                  )
+                }
+
+                if (filteredMsgs.length === 0) {
+                  return (
+                    <div className="py-8 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border-default)] rounded-xl bg-[var(--bg-surface-muted)]">
+                      <p className="font-medium text-[var(--text-secondary)] mb-1">{isEn ? 'No messages yet' : 'Chưa có tin nhắn nào'}</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">{isEn ? 'Start the conversation below.' : 'Bắt đầu cuộc trò chuyện ở biểu mẫu bên dưới.'}</p>
+                    </div>
+                  )
+                }
+
+                return (
+                  <div className="space-y-2.5 max-h-80 overflow-y-auto p-3 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-default)]">
+                    {filteredMsgs.map((msg) => {
+                      const isOutbound = msg.direction === 'OUTBOUND'
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`flex flex-col ${isOutbound ? 'items-end' : 'items-start'}`}
+                        >
+                          <div
+                            className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs border ${
+                              isOutbound
+                                ? 'bg-indigo-600/10 border-indigo-500/25 text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-default)] text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 text-[10px] font-semibold text-[var(--text-muted)] mb-1">
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] uppercase">
+                                {msg.channel}
+                              </span>
+                              <span>{msg.senderName || (isOutbound ? 'Staff' : customer.fullName)}</span>
+                              <span>•</span>
+                              <span>{getRelativeTime(msg.sentAt)}</span>
+                            </div>
+                            {msg.subject && (
+                              <p className="font-semibold text-[var(--text-primary)] mb-1">{msg.subject}</p>
+                            )}
+                            <p className="whitespace-pre-line leading-relaxed text-[var(--text-secondary)]">{msg.body}</p>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })()}
 
               {/* Message Composer Form */}
               <div className="border border-[var(--border-default)] rounded-xl p-4 bg-[var(--bg-surface)] shadow-2xs space-y-3">
@@ -1745,6 +2774,16 @@ export function CustomerDetailClient({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setMessageChannel('zalo')}
+                    className={`flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                      messageChannel === 'zalo' ? 'bg-[var(--brand-surface)] text-[var(--brand-text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]'
+                    }`}
+                  >
+                    <ChatText size={14} />
+                    <span>Zalo</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setMessageChannel('in-app')}
                     className={`flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                       messageChannel === 'in-app' ? 'bg-[var(--brand-surface)] text-[var(--brand-text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]'
@@ -1755,12 +2794,12 @@ export function CustomerDetailClient({
                   </button>
                 </div>
 
-                {messageChannel === 'email' && (
+                {(messageChannel === 'email' || messageChannel === 'in-app') && (
                   <input
                     type="text"
                     value={messageSubject}
                     onChange={(e) => setMessageSubject(e.target.value)}
-                    placeholder={isEn ? 'Subject' : 'Tiêu đề thư'}
+                    placeholder={isEn ? 'Subject' : 'Tiêu đề tin nhắn'}
                     className="w-full px-3 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
                   />
                 )}
@@ -1896,11 +2935,7 @@ export function CustomerDetailClient({
                       <input
                         type="checkbox"
                         checked={task.done}
-                        onChange={() => {
-                          setTasksList((prev) =>
-                            prev.map((t) => (t.id === task.id ? { ...t, done: !t.done } : t))
-                          )
-                        }}
+                        onChange={() => void handleToggleTask(task.id, !task.done)}
                         className="rounded text-[var(--brand-primary)] w-4 h-4 cursor-pointer"
                       />
                       <span className={task.done ? 'line-through text-[var(--text-muted)]' : 'font-medium text-[var(--text-primary)]'}>
@@ -1939,24 +2974,49 @@ export function CustomerDetailClient({
                       <tr className="border-b border-[var(--border-default)] text-[var(--text-muted)] font-semibold">
                         <th className="pb-2.5">{isEn ? 'Child name' : 'Tên học viên con'}</th>
                         <th className="pb-2.5">{isEn ? 'Child email' : 'Email học viên'}</th>
-                        <th className="pb-2.5">{isEn ? 'Fwd' : 'Chuyển tiếp'}</th>
-                        <th className="pb-2.5">{isEn ? 'SMS' : 'Nhận SMS'}</th>
+                        <th className="pb-2.5">{isEn ? 'Role' : 'Vai trò'}</th>
+                        <th className="pb-2.5">{isEn ? 'Primary / Billing' : 'Liên hệ chính'}</th>
+                        <th className="pb-2.5 text-right">{isEn ? 'Action' : 'Thao tác'}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-subtle)]">
                       {customer.studentRelationships.map((rel) => (
                         <tr key={rel.id} className="hover:bg-[var(--bg-surface-hover)]">
-                          <td className="py-3 font-semibold text-[var(--brand-text)]">{rel.student.fullName}</td>
-                          <td className="py-3 text-[var(--text-secondary)]">{rel.student.email || '—'}</td>
-                          <td className="py-3 text-[var(--state-success-text)] font-bold">✓</td>
+                          <td className="py-3 font-semibold text-[var(--brand-text)]">
+                            {rel.student.id ? (
+                              <Link href={`/customers/${rel.student.id}`} className="hover:underline">
+                                {rel.student.fullName}
+                              </Link>
+                            ) : (
+                              rel.student.fullName
+                            )}
+                          </td>
+                          <td className="py-3 text-[var(--text-secondary)]">{rel.student.email || rel.student.phone || '—'}</td>
+                          <td className="py-3 text-[var(--text-secondary)] font-medium">{rel.relationshipType}</td>
                           <td className="py-3">
-                            <select
-                              defaultValue={customer.fullName}
-                              className="px-2.5 py-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                            <div className="flex items-center gap-1.5">
+                              {rel.isPrimaryContact && (
+                                <span className="px-2 py-0.5 rounded bg-[var(--state-success-bg)] text-[var(--state-success-text)] text-[10px] font-semibold">
+                                  {isEn ? 'Primary' : 'Chính'}
+                                </span>
+                              )}
+                              {rel.isFinancialContact && (
+                                <span className="px-2 py-0.5 rounded bg-[var(--brand-surface)] text-[var(--brand-text)] text-[10px] font-semibold">
+                                  {isEn ? 'Billing' : 'Thanh toán'}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 text-right">
+                            <button
+                              type="button"
+                              disabled={isSubmitting}
+                              onClick={() => void handleRemoveChild(rel.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--state-danger-border)] text-[var(--state-danger-text)] hover:bg-[var(--state-danger-bg)] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                             >
-                              <option value={customer.fullName}>{customer.fullName}</option>
-                              <option value={rel.student.fullName}>{rel.student.fullName}</option>
-                            </select>
+                              <Trash size={12} />
+                              <span>{isEn ? 'Unlink' : 'Gỡ'}</span>
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -1971,27 +3031,24 @@ export function CustomerDetailClient({
           {activeTab === 'referrals' && (
             <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl p-5 shadow-xs space-y-4">
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFeedback({ type: 'SUCCESS', message: isEn ? 'Add referral modal' : 'Thêm người giới thiệu' })}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--brand-surface)] text-[var(--brand-text)] text-xs font-bold hover:bg-[var(--brand-primary)]/20 transition-colors cursor-pointer"
+                <Link
+                  href="/customer-referrals"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--brand-surface)] text-[var(--brand-text)] text-xs font-bold hover:bg-[var(--brand-primary)]/20 transition-colors cursor-pointer no-underline"
                 >
                   <Plus size={14} weight="bold" />
-                  <span>{isEn ? 'Add new referral' : 'Thêm giới thiệu mới'}</span>
-                </button>
+                  <span>{isEn ? 'Manage Referral Program' : 'Quản lý Chương trình Giới thiệu'}</span>
+                </Link>
                 <button
                   type="button"
-                  onClick={() => {
-                    const link = `${window.location.origin}/portal?ref=${customer.code || customer.id}`
-                    navigator.clipboard.writeText(link)
-                    setFeedback({
-                      type: 'SUCCESS',
-                      message: isEn ? `Referral link copied: ${link}` : `Đã sao chép link giới thiệu: ${link}`,
-                    })
-                  }}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[var(--border-default)] text-[var(--text-secondary)] text-xs font-semibold hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                  disabled={copyingReferral}
+                  onClick={() => void handleCopyReferralLink()}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[var(--border-default)] text-[var(--text-secondary)] text-xs font-semibold hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  <Sparkle size={14} className="text-[var(--brand-text)]" />
+                  {copyingReferral ? (
+                    <SpinnerGap size={14} className="animate-spin text-[var(--brand-text)]" />
+                  ) : (
+                    <Sparkle size={14} className="text-[var(--brand-text)]" />
+                  )}
                   <span>{isEn ? 'Copy referral link' : 'Sao chép link giới thiệu'}</span>
                 </button>
               </div>
@@ -2012,9 +3069,38 @@ export function CustomerDetailClient({
                     className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-[var(--border-default)] text-xs bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
                   />
                 </div>
-                <p className="text-xs text-[var(--text-muted)] py-6 text-center">
-                  {isEn ? 'No referrals yet.' : 'Chưa có lượt giới thiệu nào.'}
-                </p>
+                {(() => {
+                  const filtered = customerReferrals.filter((r) => {
+                    const q = referralsSearch.trim().toLowerCase()
+                    if (!q) return true
+                    return r.refereeName.toLowerCase().includes(q) || r.refereeEmail.toLowerCase().includes(q)
+                  })
+                  if (filtered.length === 0) {
+                    return (
+                      <p className="text-xs text-[var(--text-muted)] py-6 text-center">
+                        {isEn ? 'No referrals yet.' : 'Chưa có lượt giới thiệu nào.'}
+                      </p>
+                    )
+                  }
+                  return (
+                    <div className="divide-y divide-[var(--border-default)] border border-[var(--border-default)] rounded-xl overflow-hidden">
+                      {filtered.map((r) => (
+                        <div key={r.id} className="flex items-center justify-between px-4 py-3 text-xs">
+                          <div>
+                            <div className="font-semibold text-[var(--text-primary)]">{r.refereeName}</div>
+                            {r.refereeEmail && <div className="text-[var(--text-muted)]">{r.refereeEmail}</div>}
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-[var(--text-muted)]">{new Date(r.createdAt).toLocaleDateString(isEn ? 'en-US' : 'vi-VN')}</span>
+                            <span className="px-2 py-0.5 rounded-full font-bold bg-[var(--brand-surface)] text-[var(--brand-text)]">
+                              {formatReferralStatus(r.status)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })()}
               </div>
             </div>
           )}
@@ -2025,13 +3111,18 @@ export function CustomerDetailClient({
 
       {/* Modal: Assign Staff */}
       {showAssignStaffModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Assign Staff Member' : 'Phân công nhân sự'}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="font-bold text-base text-[var(--text-primary)] font-manrope">
                 {isEn ? 'Assign Staff Member' : 'Phân công nhân sự'}
               </h3>
-              <button type="button" onClick={() => setShowAssignStaffModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+              <button type="button" aria-label={isEn ? 'Close' : 'Đóng'} onClick={() => setShowAssignStaffModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <X size={18} />
               </button>
             </div>
@@ -2054,22 +3145,36 @@ export function CustomerDetailClient({
               </select>
             </div>
 
-            <div className="flex justify-end gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
-              <button
-                type="button"
-                onClick={() => setShowAssignStaffModal(false)}
-                className="px-4 py-2 text-xs font-semibold rounded-xl border border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              >
-                {isEn ? 'Cancel' : 'Hủy'}
-              </button>
-              <button
-                type="button"
-                disabled={!selectedStaffId || isSubmitting}
-                onClick={handleAssignStaff}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer shadow-xs"
-              >
-                {isSubmitting ? (isEn ? 'Saving...' : 'Đang lưu...') : (isEn ? 'Confirm Assignment' : 'Xác nhận phân công')}
-              </button>
+            <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
+              <div>
+                {assignedStaffName && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleAssignStaff(true)}
+                    className="px-3 py-2 text-xs font-semibold rounded-xl border border-[var(--state-danger-border)] text-[var(--state-danger-text)] hover:bg-[var(--state-danger-bg)] cursor-pointer disabled:opacity-50"
+                  >
+                    {isEn ? 'Unassign' : 'Gỡ phân công'}
+                  </button>
+                )}
+              </div>
+              <div className="flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAssignStaffModal(false)}
+                  className="px-4 py-2 text-xs font-semibold rounded-xl border border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                >
+                  {isEn ? 'Cancel' : 'Hủy'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedStaffId || isSubmitting}
+                  onClick={() => void handleAssignStaff(false)}
+                  className="px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer shadow-xs"
+                >
+                  {isSubmitting ? (isEn ? 'Saving...' : 'Đang lưu...') : (isEn ? 'Confirm Assignment' : 'Xác nhận phân công')}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2077,18 +3182,68 @@ export function CustomerDetailClient({
 
       {/* Modal: Edit Customer Info */}
       {showEditCustomerModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Edit Customer Info' : 'Sửa thông tin khách hàng'}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-lg w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="font-bold text-base text-[var(--text-primary)] font-manrope">
                 {isEn ? 'Edit Customer Info' : 'Sửa thông tin khách hàng'}
               </h3>
-              <button type="button" onClick={() => setShowEditCustomerModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+              <button type="button" aria-label={isEn ? 'Close' : 'Đóng'} onClick={() => setShowEditCustomerModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <X size={18} />
               </button>
             </div>
 
             <form onSubmit={handleUpdateCustomer} className="space-y-3.5 text-xs">
+              {/* Avatar editor inside Edit Customer modal */}
+              <div className="flex items-center gap-4 pb-3 border-b border-[var(--border-subtle)]">
+                {customer.avatarUrl ? (
+                  <img
+                    src={customer.avatarUrl}
+                    alt={customer.fullName}
+                    className="w-14 h-14 rounded-full object-cover border border-[var(--border-default)] shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-full bg-[var(--brand-surface)] text-[var(--brand-text)] font-bold text-lg flex items-center justify-center font-manrope shrink-0">
+                    {customer.fullName
+                      .split(' ')
+                      .map((n) => n[0])
+                      .slice(0, 2)
+                      .join('')
+                      .toUpperCase()}
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    {isEn ? 'Profile Photo' : 'Ảnh đại diện'}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={avatarUploading}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface-muted)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {avatarUploading ? <SpinnerGap size={13} className="animate-spin" /> : <Camera size={13} />}
+                      <span>{customer.avatarUrl ? (isEn ? 'Change photo' : 'Đổi ảnh') : (isEn ? 'Upload photo' : 'Tải ảnh lên')}</span>
+                    </button>
+                    {customer.avatarUrl && (
+                      <button
+                        type="button"
+                        disabled={avatarUploading}
+                        onClick={() => void handleRemoveAvatar()}
+                        className="px-2.5 py-1.5 rounded-lg border border-[var(--state-danger-border)] text-[var(--state-danger-text)] hover:bg-[var(--state-danger-bg)] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {isEn ? 'Remove' : 'Xóa ảnh'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
               <div>
                 <label className="font-semibold block text-[var(--text-secondary)] mb-1">
                   {isEn ? 'Full Name *' : 'Họ và tên *'}
@@ -2177,13 +3332,18 @@ export function CustomerDetailClient({
 
       {/* Modal: Customer Tags */}
       {showTagsModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? "Edit Customer's Tags" : 'Chỉnh sửa nhãn khách hàng'}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="font-bold text-base text-[var(--text-primary)] font-manrope">
                 {isEn ? "Edit Customer's Tags" : 'Chỉnh sửa nhãn khách hàng'}
               </h3>
-              <button type="button" onClick={() => setShowTagsModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+              <button type="button" aria-label={isEn ? 'Close' : 'Đóng'} onClick={() => setShowTagsModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <X size={18} />
               </button>
             </div>
@@ -2193,15 +3353,17 @@ export function CustomerDetailClient({
                 {isEn ? 'Select studio tags' : 'Chọn nhãn phân loại'}
               </label>
               <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto p-2 bg-[var(--bg-surface-muted)] rounded-xl border border-[var(--border-default)]">
-                {allTags.map((tag) => {
-                  const isChecked = selectedTagNames.includes(tag.name)
+                {Array.from(
+                  new Set([...allTags.map((t) => t.name), ...selectedTagNames]),
+                ).map((tagName) => {
+                  const isChecked = selectedTagNames.includes(tagName)
                   return (
                     <button
-                      key={tag.id}
+                      key={tagName}
                       type="button"
                       onClick={() => {
                         setSelectedTagNames((prev) =>
-                          isChecked ? prev.filter((t) => t !== tag.name) : [...prev, tag.name]
+                          isChecked ? prev.filter((t) => t !== tagName) : [...prev, tagName]
                         )
                       }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer border ${
@@ -2211,7 +3373,7 @@ export function CustomerDetailClient({
                       }`}
                     >
                       {isChecked && <Check size={12} weight="bold" />}
-                      <span>{tag.name}</span>
+                      <span>{tagName}</span>
                     </button>
                   )
                 })}
@@ -2268,13 +3430,18 @@ export function CustomerDetailClient({
 
       {/* Modal: Add Regular Note */}
       {showAddNoteModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Add Note' : 'Thêm ghi chú khách hàng'}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="font-bold text-base text-[var(--text-primary)] font-manrope">
                 {isEn ? 'Add Note' : 'Thêm ghi chú khách hàng'}
               </h3>
-              <button type="button" onClick={() => setShowAddNoteModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+              <button type="button" aria-label={isEn ? 'Close' : 'Đóng'} onClick={() => setShowAddNoteModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <X size={18} />
               </button>
             </div>
@@ -2333,13 +3500,18 @@ export function CustomerDetailClient({
 
       {/* Modal: Add Task */}
       {showAddTaskModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Add Task' : 'Thêm nhiệm vụ cho khách hàng'}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="font-bold text-base text-[var(--text-primary)] font-manrope">
                 {isEn ? 'Add Task' : 'Thêm nhiệm vụ cho khách hàng'}
               </h3>
-              <button type="button" onClick={() => setShowAddTaskModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+              <button type="button" aria-label={isEn ? 'Close' : 'Đóng'} onClick={() => setShowAddTaskModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <X size={18} />
               </button>
             </div>
@@ -2382,26 +3554,50 @@ export function CustomerDetailClient({
               </button>
               <button
                 type="button"
-                disabled={!newTaskTitle.trim()}
-                onClick={() => {
-                  setTasksList([
-                    ...tasksList,
-                    {
-                      id: `t-${Date.now()}`,
-                      title: newTaskTitle.trim(),
-                      due: newTaskDue || '2026-09-15',
-                      done: false,
-                    },
-                  ])
-                  setNewTaskTitle('')
-                  setNewTaskDue('')
-                  setShowAddTaskModal(false)
-                  setFeedback({
-                    type: 'SUCCESS',
-                    message: isEn ? 'Task created.' : 'Đã tạo nhiệm vụ thành công.',
-                  })
+                disabled={!newTaskTitle.trim() || isSubmitting}
+                onClick={async () => {
+                  setIsSubmitting(true)
+                  try {
+                    const res = await fetch('/api/tasks', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        title: newTaskTitle.trim(),
+                        dueDate: newTaskDue || null,
+                        customerProfileId: customer.id,
+                      }),
+                    })
+                    const json = await res.json().catch(() => ({}))
+                    if (!res.ok) {
+                      throw new Error(json.error || (isEn ? 'Failed to create task' : 'Không thể tạo nhiệm vụ'))
+                    }
+                    const created = json.task || json.data || json
+                    setTasksList((prev) => [
+                      ...prev,
+                      {
+                        id: created?.id || `t-${Date.now()}`,
+                        title: newTaskTitle.trim(),
+                        due: newTaskDue || '',
+                        done: false,
+                      },
+                    ])
+                    setNewTaskTitle('')
+                    setNewTaskDue('')
+                    setShowAddTaskModal(false)
+                    setFeedback({
+                      type: 'SUCCESS',
+                      message: isEn ? 'Task saved to database.' : 'Đã lưu nhiệm vụ vào hệ thống.',
+                    })
+                  } catch (err: unknown) {
+                    setFeedback({
+                      type: 'ERROR',
+                      message: err instanceof Error ? err.message : (isEn ? 'Failed to create task.' : 'Lỗi khi tạo nhiệm vụ.'),
+                    })
+                  } finally {
+                    setIsSubmitting(false)
+                  }
                 }}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer shadow-xs"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer shadow-xs disabled:opacity-50"
               >
                 {isEn ? 'Create Task' : 'Tạo nhiệm vụ'}
               </button>
@@ -2412,19 +3608,34 @@ export function CustomerDetailClient({
 
       {/* Modal: Add Child */}
       {showAddChildModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Add Child / Dependent' : 'Liên kết học viên con / phụ thuộc'}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="font-bold text-base text-[var(--text-primary)] font-manrope">
                 {isEn ? 'Add Child / Dependent' : 'Liên kết học viên con / phụ thuộc'}
               </h3>
-              <button type="button" onClick={() => setShowAddChildModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+              <button type="button" aria-label={isEn ? 'Close' : 'Đóng'} onClick={() => setShowAddChildModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <X size={18} />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
               <div>
+                <label className="font-semibold block text-[var(--text-secondary)] mb-1">
+                  {isEn ? 'Search Student' : 'Tìm kiếm học viên'}
+                </label>
+                <input
+                  type="text"
+                  value={childSearchQuery}
+                  onChange={(e) => setChildSearchQuery(e.target.value)}
+                  placeholder={isEn ? 'Search by name, email, or phone...' : 'Tìm theo tên, email hoặc số điện thoại...'}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-default)] text-xs bg-[var(--bg-surface)] text-[var(--text-primary)] mb-2"
+                />
                 <label className="font-semibold block text-[var(--text-secondary)] mb-1">
                   {isEn ? 'Select Student *' : 'Chọn học viên *'}
                 </label>
@@ -2434,9 +3645,9 @@ export function CustomerDetailClient({
                   className="w-full px-3 py-2 rounded-xl border border-[var(--border-default)] text-xs bg-[var(--bg-surface)] text-[var(--text-primary)]"
                 >
                   <option value="">{isEn ? '-- Select student --' : '-- Chọn học viên --'}</option>
-                  {allStudents.map((st) => (
+                  {childSearchResults.map((st) => (
                     <option key={st.id} value={st.id}>
-                      {st.fullName} {st.phone ? `(${st.phone})` : ''}
+                      {st.fullName} {st.phone ? `(${st.phone})` : st.email ? `(${st.email})` : ''}
                     </option>
                   ))}
                 </select>
@@ -2479,55 +3690,28 @@ export function CustomerDetailClient({
         </div>
       )}
 
-      {/* Modal: Self Check-in Keys (QR / Barcode) */}
-      {showCheckinKeyModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-sm w-full shadow-2xl space-y-4 text-center">
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
-              <h3 className="font-bold text-base text-[var(--text-primary)] font-manrope">
-                {isEn ? 'Self Check-in Keys' : 'Mã tự check-in'}
-              </h3>
-              <button type="button" onClick={() => setShowCheckinKeyModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="py-3 flex flex-col items-center">
-              <div className="w-44 h-44 border-2 border-[var(--brand-primary)]/30 rounded-2xl p-3 bg-[var(--brand-surface)] flex flex-col items-center justify-center shadow-inner">
-                <QrCode size={110} className="text-[var(--brand-text)]" weight="bold" />
-                <span className="font-mono text-xs font-extrabold text-[var(--brand-text)] mt-2 tracking-wider">
-                  {customer.code || customer.id.slice(0, 10).toUpperCase()}
-                </span>
-              </div>
-              <p className="text-xs text-[var(--text-muted)] mt-3">
-                {isEn
-                  ? 'Scan at reception tablet / kiosk to check-in for scheduled classes.'
-                  : 'Quét tại máy tính bảng / Kiosk lễ tân để điểm danh tự động.'}
-              </p>
-            </div>
-
-            <div className="pt-2 border-t border-[var(--border-subtle)]">
-              <button
-                type="button"
-                onClick={() => setShowCheckinKeyModal(false)}
-                className="w-full py-2 text-xs font-bold rounded-xl bg-[var(--bg-surface-muted)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] cursor-pointer"
-              >
-                {isEn ? 'Close' : 'Đóng'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal: Real Signed Self Check-in QR Pass */}
+      <MemberQrPassModal
+        customerId={customer.id}
+        customerCode={customer.code || customer.id.slice(0, 10).toUpperCase()}
+        isOpen={showCheckinKeyModal}
+        onClose={() => setShowCheckinKeyModal(false)}
+      />
 
       {/* Modal: Delete Customer Confirmation */}
       {showDeleteConfirmModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Confirm Delete Customer' : 'Xác nhận xóa khách hàng'}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <h3 className="font-bold text-base text-[var(--state-danger-text)] font-manrope">
                 {isEn ? 'Confirm Delete Customer' : 'Xác nhận xóa khách hàng'}
               </h3>
-              <button type="button" onClick={() => setShowDeleteConfirmModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+              <button type="button" aria-label={isEn ? 'Close' : 'Đóng'} onClick={() => setShowDeleteConfirmModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <X size={18} />
               </button>
             </div>

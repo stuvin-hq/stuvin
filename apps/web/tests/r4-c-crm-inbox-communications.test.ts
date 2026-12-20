@@ -835,7 +835,7 @@ describe('STUVIN R4-C: CRM / Inbox / Communications Production Closure Certifica
     )
     expect(customerRes.status).toBe(403)
 
-    // 3. Authorized staff cannot claim an unconfigured voucher was sent.
+    // 3. Authorized staff issues a real tenant-scoped retention voucher
     mockSession = { user: { id: userStaffAdminA.id, email: userStaffAdminA.email } }
     const validRes = await retentionActionsPOST(
       new NextRequest('http://localhost:3000/api/retention/actions', {
@@ -847,9 +847,11 @@ describe('STUVIN R4-C: CRM / Inbox / Communications Production Closure Certifica
         }),
       }),
     )
-    expect(validRes.status).toBe(501)
+    expect(validRes.status).toBe(200)
     const validData = await validRes.json()
-    expect(validData.code).toBe('RETENTION_ACTION_NOT_CONFIGURED')
+    expect(validData.success).toBe(true)
+    expect(validData.data?.discountId).toBeTruthy()
+    expect(validData.data?.voucherCode).toMatch(/^WINBACK/)
   })
 
   // =========================================================================

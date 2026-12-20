@@ -37,7 +37,7 @@ describe.skipIf(!isolatedDatabase)('Spotfiller configuration with real PostgreSQ
 
   beforeAll(async () => {
     currentOrganizationId = orgId
-    await admin.organization.create({ data: { id: orgId, slug: orgId, name: 'Spotfiller Config' } })
+    await admin.organization.create({ data: { id: orgId, slug: orgId, name: 'Spotfiller Config', planTier: 'PRO' } })
     await admin.discount.create({ data: {
       organizationId: orgId, code, type: 'PERCENTAGE', value: 25,
       isActive: true, eligibleCustomerIds: [], eligibleOfferingIds: [], eligibleLocationIds: [],

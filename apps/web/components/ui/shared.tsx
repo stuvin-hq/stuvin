@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { useLocale } from 'next-intl'
 import { MagnifyingGlass } from '@phosphor-icons/react'
 
 export { PageHeader, Toolbar, FilterBar } from '@/components/ui/layout-primitives'
@@ -97,9 +98,10 @@ const AVATAR_PALETTE = [
 ]
 
 function getInitials(name: string): string {
-  const safeName = (name ?? '').trim()
+  const cleaned = (name ?? '').replace(/\s*\([^)]*\)\s*/g, ' ').trim()
+  const safeName = cleaned || (name ?? '').trim()
   if (!safeName) return '?'
-  const parts = safeName.split(/\s+/)
+  const parts = safeName.split(/\s+/).filter(Boolean)
   if (parts.length === 1) return (parts[0]?.slice(0, 2) ?? '').toUpperCase()
   return ((parts[0]?.[0] ?? '') + (parts[parts.length - 1]?.[0] ?? '')).toUpperCase()
 }
@@ -145,6 +147,8 @@ export function SpecialtyTagInput({
 }: SpecialtyTagInputProps) {
   const [inputValue, setInputValue] = React.useState('')
 
+  const locale = useLocale()
+  const isEn = locale === 'en'
   const addTag = (text: string) => {
     const trimmed = text.trim()
     if (!trimmed) return
@@ -212,7 +216,9 @@ export function SpecialtyTagInput({
         />
       </div>
       <span className="text-[11px] text-[var(--text-muted)]">
-        Nhấn phím Enter hoặc phẩy (,) để thêm từng chuyên môn
+        {isEn
+          ? 'Press Enter or comma (,) to add each specialty'
+          : 'Nhấn phím Enter hoặc phẩy (,) để thêm từng chuyên môn'}
       </span>
     </div>
   )

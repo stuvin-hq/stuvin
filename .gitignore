@@ -88,6 +88,13 @@ backups/
 # Scratch ephemeral artifacts
 scratch/
 **/scratch/
---header
---output
+
+# Mobile signing & Firebase credentials (never commit)
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+*.p8
+*.jks
+*.keystore
+
 

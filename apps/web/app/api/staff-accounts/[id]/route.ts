@@ -18,9 +18,10 @@ import {
   getUserPermissions,
   ALL_STUDIO_PERMISSIONS,
 } from '@stuvin/auth'
-import { Prisma, prisma, withTenantContext } from '@stuvin/db'
+import { Prisma, withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
 import { getRoleDisplay, PERMISSION_GROUPS } from '@/lib/config/roles'
+import { handleApiError } from '@/lib/api-response'
 import { z } from 'zod'
 
 import { createPasswordResetIssuer } from '@/lib/password-reset-issuer'
@@ -70,16 +71,13 @@ export async function GET(
     const organizationId = tenant.organizationId
     await requirePermission(session.user.id, organizationId, 'team.read')
 
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { settings: true },
-    })
-    const settings = asRecord(org?.settings)
-    const customRolesList = getCustomRoles(settings)
-    const staffSettings = asRecord(settings.staffSettings)
-
-    const membership = await withTenantContext(organizationId, async (tx) => {
-      return tx.membership.findFirst({
+    const { org, membership } = await withTenantContext(organizationId, async (tx) => {
+      const [tenantOrg, tenantMembership] = await Promise.all([
+        tx.organization.findUnique({
+          where: { id: organizationId },
+          select: { settings: true },
+        }),
+        tx.membership.findFirst({
         where: { id: membershipId, organizationId, deletedAt: null },
         select: {
           id: true,
@@ -108,7 +106,7 @@ export async function GET(
                     select: {
                       id: true,
                       payRates: {
-                        where: { organizationId, deletedAt: null, type: 'HOURLY' },
+                        where: { organizationId, deletedAt: null, effectiveTo: null, type: 'HOURLY' },
                         orderBy: { effectiveFrom: 'desc' },
                         take: 1,
                         select: { amount: true },
@@ -121,21 +119,32 @@ export async function GET(
             },
           },
         },
-      })
+        }),
+      ])
+      return { org: tenantOrg, membership: tenantMembership }
     })
 
     if (!membership) {
       return Response.json({ error: 'Staff member not found' }, { status: 404 })
     }
 
+    const settings = asRecord(org?.settings)
+    const customRolesList = getCustomRoles(settings)
+    const staffSettings = asRecord(settings.staffSettings)
+
     const cr = membership.customRoleId
       ? customRolesList.find((r) => r.id === membership.customRoleId || r.key === membership.customRoleId)
       : null
     const sMeta = asRecord(staffSettings[membership.id])
 
-    // Resolve hourly rate & locations
+    // Resolve hourly rate & locations (respect explicit null clear in staffSettings)
     const dbHourlyRate = membership.user.staffProfiles[0]?.instructorProfile?.payRates[0]?.amount
-    const hourlyRate = typeof sMeta.hourlyRate === 'number' ? sMeta.hourlyRate : dbHourlyRate ?? null
+    const hourlyRate =
+      'hourlyRate' in sMeta
+        ? typeof sMeta.hourlyRate === 'number' && sMeta.hourlyRate > 0
+          ? sMeta.hourlyRate
+          : null
+        : dbHourlyRate ?? null
     const prefilteredLocations = Array.isArray(sMeta.prefilteredLocations)
       && sMeta.prefilteredLocations.every((location): location is string => typeof location === 'string')
       ? sMeta.prefilteredLocations
@@ -206,10 +215,14 @@ export async function GET(
         twoFactorEnabled: membership.user.twoFactorEnabled,
         permissionCategories: permissionsBreakdown,
       },
+      customRoles: customRolesList.map((r) => ({
+        id: r.id,
+        key: r.key ?? r.id,
+        label: r.label ?? r.key ?? r.id,
+      })),
     })
   } catch (err) {
-    console.error('[API /api/staff-accounts/[id] GET] Error:', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return handleApiError(err)
   }
 }
 
@@ -218,9 +231,9 @@ export async function GET(
 const UpdateStaffSchema = z.object({
   role: z.string().optional(),
   roles: z.never().optional(),
-  name: z.string().optional(),
-  email: z.string().email().optional(),
-  hourlyRate: z.coerce.number().nullable().optional(),
+  name: z.string().trim().min(1, 'Họ tên không được để trống').max(200).optional(),
+  email: z.string().trim().email('Địa chỉ email không hợp lệ').optional(),
+  hourlyRate: z.coerce.number().min(0, 'Mức lương theo giờ phải lớn hơn hoặc bằng 0').nullable().optional(),
   prefilteredLocations: z.array(z.string()).nullable().optional(),
   customRoleId: z.string().nullable().optional(),
 })
@@ -245,6 +258,8 @@ export async function PATCH(
 
     const organizationId = tenant.organizationId
     await requirePermission(session.user.id, organizationId, 'org.members.manage')
+    const actorPermissions = await getUserPermissions(session.user.id, organizationId)
+    const isActorAdmin = actorPermissions.includes('*') || actorPermissions.includes('org.admin')
 
     const body = await req.json()
     const parsed = UpdateStaffSchema.safeParse(body)
@@ -306,31 +321,51 @@ export async function PATCH(
 
       const current = await tx.membership.findFirst({
         where: { id: membershipId, organizationId, deletedAt: null },
-        select: { id: true, userId: true, role: true, customRoleId: true },
+        select: {
+          id: true,
+          userId: true,
+          role: true,
+          customRoleId: true,
+          user: { select: { name: true, email: true } },
+        },
       })
 
       if (!current) return { error: 'Staff member not found', status: 404 }
 
-      // Prevent admin demoting themselves
+      const nextRole = targetBuiltInRole ?? current.role
+      const nextCustomRoleId =
+        targetCustomRoleId !== undefined ? targetCustomRoleId : current.customRoleId
+      const currentIsEffectiveAdmin = current.role === 'ADMIN' && !current.customRoleId
+      const nextIsEffectiveAdmin = nextRole === 'ADMIN' && !nextCustomRoleId
+      const isChangingRole =
+        (targetBuiltInRole !== undefined && targetBuiltInRole !== current.role) ||
+        (targetCustomRoleId !== undefined && targetCustomRoleId !== current.customRoleId)
+
+      // Privilege escalation guard: only ADMIN / org.admin may grant, revoke, or alter an ADMIN role
+      if (isChangingRole && (currentIsEffectiveAdmin || nextIsEffectiveAdmin) && !isActorAdmin) {
+        return {
+          error: 'FORBIDDEN_ADMIN_ROLE_CHANGE',
+          message: 'Chỉ Quản trị viên (ADMIN) mới có quyền cấp hoặc chỉnh sửa vai trò Quản trị viên.',
+          status: 403,
+        }
+      }
+
+      // Prevent admin demoting themselves (including via switching to a custom role)
       if (
         current.userId === session.user.id &&
-        current.role === 'ADMIN' &&
-        targetBuiltInRole !== undefined &&
-        targetBuiltInRole !== 'ADMIN'
+        currentIsEffectiveAdmin &&
+        !nextIsEffectiveAdmin
       ) {
         return { error: 'Cannot change your own admin role', status: 400 }
       }
 
-      // Prevent demoting the only admin
-      if (
-        current.role === 'ADMIN' &&
-        targetBuiltInRole !== undefined &&
-        targetBuiltInRole !== 'ADMIN'
-      ) {
+      // Prevent demoting the only effective admin (including via switching to a custom role)
+      if (currentIsEffectiveAdmin && !nextIsEffectiveAdmin) {
         const effectiveAdminsCount = await tx.membership.count({
           where: {
             organizationId,
             role: 'ADMIN',
+            customRoleId: null,
             deletedAt: null,
             user: { disabledAt: null },
           },
@@ -345,29 +380,159 @@ export async function PATCH(
         }
       }
 
+      // Check duplicate email before mutating User
+      const normalizedEmail = email ? email.trim().toLowerCase() : undefined
+      if (normalizedEmail && normalizedEmail !== (current.user.email || '').toLowerCase()) {
+        const duplicateUser = await tx.user.findUnique({
+          where: { email: normalizedEmail },
+          select: { id: true },
+        })
+        if (duplicateUser && duplicateUser.id !== current.userId) {
+          return {
+            error: 'EMAIL_ALREADY_EXISTS',
+            message: 'Địa chỉ email này đã được sử dụng bởi một tài khoản khác.',
+            status: 409,
+          }
+        }
+      }
+
       const updateData: { role?: (typeof ALLOWED_ROLES)[number]; customRoleId?: string | null } = {}
       if (targetBuiltInRole !== undefined) updateData.role = targetBuiltInRole
       if (targetCustomRoleId !== undefined) updateData.customRoleId = targetCustomRoleId
 
       let updated = current
       if (Object.keys(updateData).length > 0) {
-        updated = await tx.membership.update({
+        const res = await tx.membership.update({
           where: { id: membershipId },
           data: updateData,
           select: { id: true, role: true, customRoleId: true, userId: true },
         })
+        updated = { ...current, ...res }
       }
 
-      // Update user name or email if provided
-      if (name || email) {
-        const userUpdate: { name?: string; email?: string } = {}
-        if (name) userUpdate.name = name.trim()
-        if (email) userUpdate.email = email.trim().toLowerCase()
+      const trimmedName = name ? name.trim() : undefined
+
+      // Update user name or email AND keep StaffProfile + InstructorProfile in sync
+      if (trimmedName || normalizedEmail) {
+        const emailChanged = Boolean(
+          normalizedEmail && normalizedEmail !== (current.user.email || '').toLowerCase(),
+        )
+        const userUpdate: { name?: string; email?: string; emailVerified?: boolean } = {}
+        if (trimmedName) userUpdate.name = trimmedName
+        if (normalizedEmail) {
+          userUpdate.email = normalizedEmail
+          if (emailChanged) userUpdate.emailVerified = false
+        }
 
         await tx.user.update({
           where: { id: current.userId },
           data: userUpdate,
         })
+
+        const staffProfileUpdate: { fullName?: string; email?: string } = {}
+        if (trimmedName) staffProfileUpdate.fullName = trimmedName
+        if (normalizedEmail) staffProfileUpdate.email = normalizedEmail
+
+        if (Object.keys(staffProfileUpdate).length > 0) {
+          await tx.staffProfile.updateMany({
+            where: { organizationId, userId: current.userId, deletedAt: null },
+            data: staffProfileUpdate,
+          })
+        }
+        if (trimmedName) {
+          await tx.instructorProfile.updateMany({
+            where: { organizationId, userId: current.userId, deletedAt: null },
+            data: { fullName: trimmedName },
+          })
+        }
+      }
+
+      // Ensure StaffProfile + InstructorProfile exist when promoted to INSTRUCTOR
+      if (targetBuiltInRole === 'INSTRUCTOR') {
+        const displayName = trimmedName || current.user.name || current.user.email || 'Instructor'
+        const displayEmail = normalizedEmail || current.user.email || null
+        let staffProfile = await tx.staffProfile.findFirst({
+          where: { organizationId, userId: current.userId, deletedAt: null },
+        })
+        if (!staffProfile) {
+          staffProfile = await tx.staffProfile.create({
+            data: {
+              organizationId,
+              userId: current.userId,
+              fullName: displayName,
+              email: displayEmail,
+              status: 'ACTIVE',
+            },
+          })
+        }
+        const existingInstructor = await tx.instructorProfile.findFirst({
+          where: {
+            organizationId,
+            OR: [{ staffProfileId: staffProfile.id }, { userId: current.userId }],
+          },
+        })
+        if (!existingInstructor) {
+          await tx.instructorProfile.create({
+            data: {
+              organizationId,
+              staffProfileId: staffProfile.id,
+              userId: current.userId,
+              fullName: displayName,
+              status: 'ACTIVE',
+            },
+          })
+        } else if (existingInstructor.deletedAt) {
+          await tx.instructorProfile.update({
+            where: { id: existingInstructor.id },
+            data: {
+              deletedAt: null,
+              deletedBy: null,
+              status: 'ACTIVE',
+              staffProfileId: staffProfile.id,
+              fullName: displayName,
+            },
+          })
+        }
+      }
+
+      // Sync hourlyRate with PayRate table so payroll uses updated rate and clearing persists
+      const normalizedHourlyRate =
+        hourlyRate !== undefined
+          ? hourlyRate !== null && hourlyRate > 0
+            ? Math.round(hourlyRate)
+            : null
+          : undefined
+
+      if (normalizedHourlyRate !== undefined) {
+        const now = new Date()
+        const staffProfile = await tx.staffProfile.findFirst({
+          where: { organizationId, userId: current.userId, deletedAt: null },
+          include: { instructorProfile: true },
+        })
+        const instructorProfileId = staffProfile?.instructorProfile?.id
+        if (instructorProfileId) {
+          await tx.payRate.updateMany({
+            where: {
+              organizationId,
+              instructorProfileId,
+              type: 'HOURLY',
+              effectiveTo: null,
+              deletedAt: null,
+            },
+            data: { effectiveTo: now },
+          })
+          if (normalizedHourlyRate !== null) {
+            await tx.payRate.create({
+              data: {
+                organizationId,
+                instructorProfileId,
+                type: 'HOURLY',
+                amount: normalizedHourlyRate,
+                effectiveFrom: now,
+              },
+            })
+          }
+        }
       }
 
       // Update staffSettings in org.settings
@@ -376,7 +541,7 @@ export async function PATCH(
       const existingMeta = asRecord(currentStaffSettings[membershipId])
       currentStaffSettings[membershipId] = {
         ...existingMeta,
-        ...(hourlyRate !== undefined ? { hourlyRate } : {}),
+        ...(normalizedHourlyRate !== undefined ? { hourlyRate: normalizedHourlyRate } : {}),
         ...(prefilteredLocations !== undefined ? { prefilteredLocations } : {}),
       }
 
@@ -387,6 +552,25 @@ export async function PATCH(
             ...settings,
             staffSettings: currentStaffSettings,
           } as Prisma.InputJsonValue,
+        },
+      })
+
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: session.user.id,
+          entity: 'StaffAccount',
+          entityId: membershipId,
+          action: 'STAFF_ACCOUNT_UPDATED',
+          metadata: {
+            targetUserId: current.userId,
+            roleChanged: isChangingRole,
+            newRole: updated.role,
+            newCustomRoleId: updated.customRoleId,
+            hourlyRateUpdated: normalizedHourlyRate !== undefined,
+            prefilteredLocationsUpdated: prefilteredLocations !== undefined,
+            contactUpdated: Boolean(trimmedName || normalizedEmail),
+          },
         },
       })
 
@@ -407,8 +591,7 @@ export async function PATCH(
       membership: result.membership,
     })
   } catch (err) {
-    console.error('[API /api/staff-accounts/[id] PATCH] Error:', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return handleApiError(err)
   }
 }
 
@@ -468,26 +651,43 @@ export async function DELETE(
 
     const organizationId = tenant.organizationId
     await requirePermission(session.user.id, organizationId, 'org.members.manage')
+    const actorPermissions = await getUserPermissions(session.user.id, organizationId)
+    const isActorAdmin = actorPermissions.includes('*') || actorPermissions.includes('org.admin')
 
     const deleteResult = await withTenantContext(organizationId, async (tx) => {
       await tx.$executeRawUnsafe('SELECT id FROM "organizations" WHERE id = $1 FOR UPDATE', organizationId)
 
       const target = await tx.membership.findFirst({
         where: { id: membershipId, organizationId, deletedAt: null },
-        select: { id: true, userId: true, role: true },
+        select: { id: true, userId: true, role: true, customRoleId: true },
       })
 
       if (!target) return { error: 'Staff member not found', status: 404 }
 
       if (target.userId === session.user.id) {
-        return { error: 'Cannot remove yourself', status: 400 }
+        return {
+          error: 'Cannot remove yourself',
+          message:
+            'Bạn không thể tự xóa chính mình khỏi Studio. Hãy đăng nhập bằng một tài khoản Quản trị viên (Admin) khác để gỡ tài khoản này.',
+          status: 400,
+        }
       }
 
-      if (target.role === 'ADMIN') {
+      const targetIsEffectiveAdmin = target.role === 'ADMIN' && !target.customRoleId
+      if (targetIsEffectiveAdmin && !isActorAdmin) {
+        return {
+          error: 'FORBIDDEN_ADMIN_DELETE',
+          message: 'Chỉ Quản trị viên (ADMIN) mới có quyền xóa tài khoản Quản trị viên khác.',
+          status: 403,
+        }
+      }
+
+      if (targetIsEffectiveAdmin) {
         const effectiveAdminsCount = await tx.membership.count({
           where: {
             organizationId,
             role: 'ADMIN',
+            customRoleId: null,
             deletedAt: null,
             user: { disabledAt: null },
           },
@@ -502,21 +702,64 @@ export async function DELETE(
         }
       }
 
+      const now = new Date()
       await tx.membership.update({
         where: { id: membershipId },
-        data: { deletedAt: new Date(), deletedBy: session.user.id },
+        data: { deletedAt: now, deletedBy: session.user.id },
       })
 
       await tx.staffProfile.updateMany({
-        where: { organizationId, userId: target.userId },
-        data: { deletedAt: new Date(), deletedBy: session.user.id },
+        where: { organizationId, userId: target.userId, deletedAt: null },
+        data: { deletedAt: now, deletedBy: session.user.id },
       })
 
-      // Deleting a login membership does not delete its InstructorProfile.
-      // Sync actual rows instead of blindly decrementing either resource.
+      // Also revoke any STUDIO UserWorkspace links for this organization so the removed
+      // user immediately stops seeing this studio in workspace selector / /api/auth/workspaces.
+      await tx.userWorkspace.updateMany({
+        where: {
+          userId: target.userId,
+          deletedAt: null,
+          workspace: {
+            organizationId,
+            type: 'STUDIO',
+          },
+        },
+        data: {
+          status: 'DEACTIVATED',
+          deletedAt: now,
+        },
+      })
+
+      // Clean up orphaned staffSettings metadata for this membership
+      const org = await tx.organization.findUnique({
+        where: { id: organizationId },
+        select: { settings: true },
+      })
+      const settings = asRecord(org?.settings)
+      const currentStaffSettings = { ...asRecord(settings.staffSettings) }
+      if (membershipId in currentStaffSettings) {
+        delete currentStaffSettings[membershipId]
+        await tx.organization.update({
+          where: { id: organizationId },
+          data: {
+            settings: {
+              ...settings,
+              staffSettings: currentStaffSettings,
+            } as Prisma.InputJsonValue,
+          },
+        })
+      }
+
+      // Sync usage counters against live rows
       const [staffCount, instructorCount] = await Promise.all([
         tx.staffProfile.count({ where: { organizationId, deletedAt: null } }),
-        tx.instructorProfile.count({ where: { organizationId, deletedAt: null } }),
+        tx.instructorProfile.count({
+          where: {
+            organizationId,
+            deletedAt: null,
+            OR: [{ staffProfileId: null }, { staffProfile: { deletedAt: null } }],
+          },
+        }),
       ])
       for (const [resourceKey, used] of [['instructors', instructorCount], ['staff_accounts', staffCount]] as const) {
         await tx.usageCounter.upsert({
@@ -524,6 +767,20 @@ export async function DELETE(
           create: { organizationId, resourceKey, used }, update: { used },
         })
       }
+
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: session.user.id,
+          entity: 'StaffAccount',
+          entityId: membershipId,
+          action: 'STAFF_ACCOUNT_DELETED',
+          metadata: {
+            targetUserId: target.userId,
+            targetRole: target.role,
+          },
+        },
+      })
 
       return { status: 200, success: true, targetUserId: target.userId }
     })
@@ -539,7 +796,6 @@ export async function DELETE(
 
     return Response.json({ success: true })
   } catch (err) {
-    console.error('[API /api/staff-accounts/[id] DELETE] Error:', err)
-    return Response.json({ error: 'Internal server error' }, { status: 500 })
+    return handleApiError(err)
   }
 }

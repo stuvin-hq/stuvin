@@ -648,7 +648,14 @@ function ScheduleContent() {
     setActiveMenuSessionId(null)
   }
 
-  // Export Schedule to CSV
+  // Safe CSV cell escaping + Excel formula-injection neutralization
+  const escapeCsvCell = (value: unknown): string => {
+    const raw = value == null ? '' : String(value)
+    const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+    return `"${neutralized.replace(/"/g, '""')}"`
+  }
+
+  // Export Schedule to CSV (Blob-based, safe with #, %, UTF-8 BOM, formula neutralization)
   const handleExportCsv = () => {
     if (filteredSessions.length === 0) {
       showToast(isEn ? 'No sessions to export.' : 'Không có ca dạy nào để xuất.', 'info')
@@ -658,26 +665,41 @@ function ScheduleContent() {
       ? ['Class Name', 'Date', 'Start Time', 'End Time', 'Instructor', 'Location', 'Capacity', 'Enrolled', 'Status']
       : ['Tên lớp', 'Ngày', 'Giờ bắt đầu', 'Giờ kết thúc', 'Giáo viên', 'Cơ sở', 'Sức chứa', 'Đã đăng ký', 'Trạng thái']
     const rows = filteredSessions.map((s) => [
-      `"${s.className.replace(/"/g, '""')}"`,
-      `"${toLocalDateString(new Date(s.startsAt))}"`,
-      `"${formatTime12(s.startsAt, isEn)}"`,
-      `"${formatTime12(s.endsAt, isEn)}"`,
-      `"${(s.instructorName || s.teacherName).replace(/"/g, '""')}"`,
-      `"${s.locationName.replace(/"/g, '""')}"`,
-      s.capacity,
-      s.enrolledCount,
-      s.status,
+      escapeCsvCell(s.className),
+      escapeCsvCell(toLocalDateString(new Date(s.startsAt))),
+      escapeCsvCell(formatTime12(s.startsAt, isEn)),
+      escapeCsvCell(formatTime12(s.endsAt, isEn)),
+      escapeCsvCell(s.instructorName || s.teacherName || ''),
+      escapeCsvCell(s.locationName || ''),
+      escapeCsvCell(s.capacity ?? 0),
+      escapeCsvCell(s.enrolledCount ?? 0),
+      escapeCsvCell(s.status || ''),
     ])
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
+    const csvBody = '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\r\n')
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `schedule_${viewMode}_${new Date().toISOString().slice(0, 10)}.csv`)
+    link.href = url
+    link.download = `schedule_${viewMode}_${toLocalDateString(currentDate)}.csv`
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
     showToast(isEn ? 'Schedule exported to CSV.' : 'Đã xuất lịch ra file CSV.')
     setIsActionsMenuOpen(false)
+    setIsOptionsOpen(false)
+  }
+
+  // Print Schedule cleanly after closing all open menus/popovers
+  const handlePrintSchedule = () => {
+    setIsActionsMenuOpen(false)
+    setIsOptionsOpen(false)
+    setActiveMenuSessionId(null)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.print()
+      })
+    })
   }
 
   // Close popup menus when clicking outside
@@ -711,7 +733,7 @@ function ScheduleContent() {
     <div className="space-y-4 font-inter max-w-full text-[var(--text-primary)]">
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-xl text-sm animate-fade-in border border-[var(--border-default)]">
+        <div className="print:hidden fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] shadow-xl text-sm animate-fade-in border border-[var(--border-default)]">
           {toast.type === 'error' ? (
             <WarningCircle size={18} className="text-[var(--state-danger-text)] shrink-0" />
           ) : (
@@ -740,7 +762,7 @@ function ScheduleContent() {
           {isEn ? 'Schedule' : 'Lịch học'}
         </h1>
 
-        <div className="flex items-center gap-2.5">
+        <div className="print:hidden flex items-center gap-2.5">
           <Link href="/classes?create=true" className="no-underline">
             <button
               type="button"
@@ -782,10 +804,7 @@ function ScheduleContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    window.print()
-                    setIsActionsMenuOpen(false)
-                  }}
+                  onClick={handlePrintSchedule}
                   className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] text-left cursor-pointer"
                 >
                   <Printer size={15} />
@@ -798,7 +817,7 @@ function ScheduleContent() {
       </div>
 
       {/* ── View Switcher & Timeframe Row ── */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="print:hidden flex flex-wrap items-center justify-between gap-3">
         {/* Left: 4-Tab View Switcher (List | Day | Week | Month) */}
         <div className="inline-flex items-center p-1 bg-[var(--bg-surface-muted)] rounded-xl border border-[var(--border-default)]">
           <button
@@ -1133,10 +1152,7 @@ function ScheduleContent() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsOptionsOpen(false)
-                      window.print()
-                    }}
+                    onClick={handlePrintSchedule}
                     className="w-full flex items-center gap-2 px-2.5 py-2 text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] rounded-lg cursor-pointer text-left"
                   >
                     <Printer size={14} className="text-[var(--text-muted)]" />
@@ -1410,7 +1426,7 @@ function ScheduleContent() {
 
                       {/* Date & Time with Blue Calendar Icon */}
                       <td className="py-3.5 px-3">
-                        <div className="flex items-center gap-2.5">
+                        <div className="print:hidden flex items-center gap-2.5">
                           <div className="w-8 h-8 rounded-lg bg-[var(--brand-surface)] border border-[var(--brand-primary)]/25 flex items-center justify-center shrink-0 text-[var(--brand-text)]">
                             <CalendarBlank size={16} weight="bold" />
                           </div>

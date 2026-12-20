@@ -49,7 +49,7 @@ function ConversionFunnelsContent() {
   const [rangeDays, setRangeDays] = useState<number>(30)
 
   // Fetch live Conversion Funnels data from real DB
-  const { data: funnelsResponse, isLoading, isRefetching, refetch } = useQuery<FunnelsApiResponse>({
+  const { data: funnelsResponse, isLoading, isError, isRefetching, refetch } = useQuery<FunnelsApiResponse>({
     queryKey: ['analytics-funnels', rangeDays],
     queryFn: async () => {
       const res = await fetch(`/api/analytics/funnels?days=${rangeDays}`)
@@ -77,6 +77,32 @@ function ConversionFunnelsContent() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', fontFamily: 'var(--font-inter)' }}>
       {/* ── Page Header ── */}
+      {isError && (
+        <div
+          role="alert"
+          style={{
+            padding: '12px 16px',
+            borderRadius: '10px',
+            backgroundColor: 'var(--state-danger-bg)',
+            color: 'var(--state-danger-text)',
+            border: '1px solid var(--state-danger-border)',
+            fontSize: '13px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+          }}
+        >
+          <span>{isEn ? 'Unable to load conversion funnels right now.' : 'Không thể tải dữ liệu phễu chuyển đổi lúc này.'}</span>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            style={{ background: 'none', border: 'none', textDecoration: 'underline', fontWeight: 700, cursor: 'pointer', color: 'inherit' }}
+          >
+            {isEn ? 'Retry' : 'Thử lại'}
+          </button>
+        </div>
+      )}
       <PageHeader
         title={isEn ? 'Conversion Funnels' : 'Phễu Chuyển đổi Khách hàng (Conversion Funnels)'}
         subtitle={
@@ -178,7 +204,9 @@ function ConversionFunnelsContent() {
                 {topChannel ? `${topChannel.convPct}%` : '—'}
               </div>
               <p className="text-xs text-[var(--color-text-muted)] mt-1">
-                {topChannel?.channel || (isEn ? 'No channel data' : 'Chưa có dữ liệu kênh')}
+                {topChannel?.channel
+                  ? topChannel.channel.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\B\w+/g, (s) => s.toLowerCase())
+                  : (isEn ? 'No channel data' : 'Chưa có dữ liệu kênh')}
               </p>
             </div>
           </div>
@@ -258,7 +286,9 @@ function ConversionFunnelsContent() {
                   {funnelsData?.channels && funnelsData.channels.length > 0 ? (
                     funnelsData.channels.map((ch, idx) => (
                       <tr key={idx} className="hover:bg-[var(--bg-surface-muted)]/50">
-                        <td className="p-3 font-bold text-[var(--color-text-primary)]">{ch.channel}</td>
+                        <td className="p-3 font-bold text-[var(--color-text-primary)]">
+                          {ch.channel.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\B\w+/g, (s) => s.toLowerCase())}
+                        </td>
                         <td className="p-3 font-mono font-semibold">{ch.count}</td>
                         <td className="p-3 font-extrabold text-[var(--brand-primary)] font-manrope">{ch.convPct}%</td>
                         <td className="p-3 text-right">

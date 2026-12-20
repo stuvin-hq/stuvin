@@ -4,17 +4,20 @@ import {
   type TenantContext,
   type CreatePosOrderInput,
   type CheckoutPosOrderInput,
+  type CollectOpenPosOrderInput,
   type RefundPosOrderInput,
   type VoidPosOrderInput,
   type ListPosOrdersFilter,
   type PosCheckoutPayload,
   type PosCheckoutResult,
+  type TenderPaymentInput,
   type PaymentProvider,
   PosNotFoundError,
   PosConcurrencyError,
   PosStatusError,
   PosDomainError,
   InsufficientStockError,
+  GiftCardInsufficientBalanceError,
   GiftCardPolicyError,
 } from './types.ts'
 import { PosPolicies } from './policies.ts'
@@ -56,6 +59,102 @@ function normalizeGiftCardCode(raw: string | undefined): string | null {
 
 export class PosOrderService {
   constructor(private readonly db: TenantPrismaClient) {}
+
+  private async recordCashDrawerMovementIfOpenShift(
+    tx: Parameters<Parameters<TenantPrismaClient['$transaction']>[0]>[0],
+    organizationId: string,
+    locationId: string | null | undefined,
+    type: 'CASH_SALE' | 'CASH_REFUND',
+    amount: number,
+    reason: string,
+    actorUserId: string,
+  ) {
+    if (!Number.isSafeInteger(amount) || amount <= 0) return
+    if (!tx.posShift || typeof tx.posShift.findFirst !== 'function') return
+    const shift = await tx.posShift.findFirst({
+      where: {
+        organizationId,
+        status: 'OPEN',
+        ...(locationId
+          ? { OR: [{ locationId }, { locationId: null }] }
+          : {}),
+      },
+      orderBy: { openedAt: 'desc' },
+      select: { id: true },
+    })
+    if (!shift) return
+    await tx.cashDrawerMovement.create({
+      data: {
+        organizationId,
+        shiftId: shift.id,
+        type,
+        amount: new Prisma.Decimal(amount),
+        reason,
+        actorUserId,
+      },
+    })
+  }
+
+  private async redeemGiftCardTender(
+    tx: Parameters<Parameters<TenantPrismaClient['$transaction']>[0]>[0],
+    organizationId: string,
+    rawCode: string | undefined,
+    amount: number,
+    orderId: string,
+    performedBy: string,
+  ) {
+    const code = normalizeGiftCardCode(rawCode)
+    if (!code) {
+      throw new PosDomainError('Gift card code is required for gift card payment', 'GIFT_CARD_CODE_REQUIRED', 400)
+    }
+    const card = await tx.giftCard.findFirst({
+      where: { organizationId, code, deletedAt: null },
+    })
+    if (!card) {
+      throw new PosNotFoundError('GiftCard', code)
+    }
+    if (card.status !== 'ACTIVE') {
+      throw new GiftCardPolicyError(`Gift card "${code}" is ${card.status} and cannot be redeemed`)
+    }
+    if (card.expiresAt && card.expiresAt <= new Date()) {
+      throw new GiftCardPolicyError(`Gift card "${code}" has expired`)
+    }
+    const available = Number(card.currentBalance)
+    if (available < amount) {
+      throw new GiftCardInsufficientBalanceError(code, amount, available)
+    }
+    const nextBalance = available - amount
+    const updated = await tx.giftCard.updateMany({
+      where: {
+        id: card.id,
+        organizationId,
+        version: card.version,
+        status: 'ACTIVE',
+        currentBalance: { gte: amount },
+      },
+      data: {
+        currentBalance: nextBalance,
+        status: nextBalance === 0 ? 'REDEEMED' : 'ACTIVE',
+        version: { increment: 1 },
+      },
+    })
+    if (updated.count !== 1) {
+      throw new PosConcurrencyError(`Gift card "${code}" was modified concurrently; retry checkout`)
+    }
+    await tx.giftCardLedgerEntry.create({
+      data: {
+        organizationId,
+        giftCardId: card.id,
+        movementType: 'REDEMPTION',
+        amountChange: -amount,
+        balanceAfter: nextBalance,
+        referenceType: 'POS_ORDER',
+        referenceId: orderId,
+        performedBy,
+      },
+    })
+    return { giftCardId: card.id, code: card.code, balanceAfter: nextBalance }
+  }
 
   private async releaseInventoryReservations(
     tx: Parameters<Parameters<TenantPrismaClient['$transaction']>[0]>[0],
@@ -664,8 +763,17 @@ export class PosOrderService {
     if (new Set(input.refundLines.map((line) => line.orderLineId)).size !== input.refundLines.length) {
       throw new PosDomainError('An order line can be refunded only once per request', 'DUPLICATE_REFUND_LINE', 400)
     }
-    if (!input.refundTenders?.length || input.refundTenders.some((tender) => tender.provider !== 'CASH' || !Number.isSafeInteger(tender.amount) || tender.amount <= 0)) {
-      throw new PosDomainError('Only cashier-attested cash refunds are available', 'UNVERIFIED_REFUND_METHOD', 409)
+    const isValidRefundTender = (tender: RefundPosOrderInput['refundTenders'][number]) => {
+      if (!Number.isSafeInteger(tender.amount) || tender.amount <= 0) return false
+      if (tender.provider === 'CASH') return true
+      if (['CARD', 'SEPAY', 'VNPAY'].includes(tender.provider)) {
+        const ref = (tender.referenceCode ?? tender.notes ?? '').trim()
+        return ref.length >= 3
+      }
+      return false
+    }
+    if (!input.refundTenders?.length || input.refundTenders.some((tender) => !isValidRefundTender(tender))) {
+      throw new PosDomainError('Cash refunds or attested card/bank refunds with a reference code are required', 'UNVERIFIED_REFUND_METHOD', 409)
     }
 
     return await this.db.$transaction(async (tx) => {
@@ -901,18 +1009,38 @@ export class PosOrderService {
         throw new PosDomainError('Captured payments cannot cover this refund', 'REFUND_EXCEEDS_PAYMENT', 409)
       }
 
+      const primaryRefundTender = input.refundTenders[0]!
+      const refundProvider: PaymentProvider = primaryRefundTender.provider
+      const refundRefCode = (primaryRefundTender.referenceCode ?? primaryRefundTender.notes ?? '').trim() || null
+
       // Preserve the legacy cash movement with an exact canonical receipt binding.
       for (const refund of recordedRefunds) {
         await tx.payment.create({ data: {
           organizationId: ctx.organizationId, posOrderId: order.id, invoiceId: invoice.id,
-          amount: refund.amount.neg(), provider: 'CASH', externalTransactionId: `pos-refund:${refund.id}`,
+          amount: refund.amount.neg(), provider: refundProvider, externalTransactionId: `pos-refund:${refund.id}`,
           status: 'REFUNDED', receivedAt: refund.recognizedAt,
           metadata: {
             refundId: refund.id, originalPaymentId: refund.paymentId, currency: order.currency,
             orderId: order.id, reason: input.reason, orderNumber: order.orderNumber,
+            referenceCode: refundRefCode,
             refundLines: input.refundLines.map(line => ({ orderLineId: line.orderLineId, quantity: line.quantity })),
           },
         } })
+      }
+
+      const cashRefundTotal = input.refundTenders
+        .filter((t) => t.provider === 'CASH')
+        .reduce((sum, t) => sum + t.amount, 0)
+      if (cashRefundTotal > 0) {
+        await this.recordCashDrawerMovementIfOpenShift(
+          tx,
+          ctx.organizationId,
+          order.locationId,
+          'CASH_REFUND',
+          cashRefundTotal,
+          `Hoàn tiền đơn ${order.orderNumber}: ${input.reason}`.slice(0, 300),
+          ctx.userId,
+        )
       }
 
       const newRefundedAmount = Number(order.refundedAmount) + totalRefundAmount
@@ -1153,13 +1281,16 @@ export class PosOrderService {
 
       // Resolve an existing customer only. Walk-in product sales may remain anonymous.
       let effectiveCustomerId = payload.customerId?.trim() || null
+      let customerFullName: string | null = null
 
       if (payload.customerId) {
         const customer = await tx.customerProfile.findFirst({
           where: { id: payload.customerId, organizationId: ctx.organizationId, deletedAt: null },
+          select: { id: true, fullName: true },
         })
         if (!customer) throw new PosNotFoundError('CustomerProfile', payload.customerId)
         effectiveCustomerId = customer.id
+        customerFullName = customer.fullName
       }
 
       // 4. Generate Identifiers
@@ -1190,7 +1321,7 @@ export class PosOrderService {
       const dbInventory = candidateInventoryIds.length > 0
         ? await tx.inventoryItem.findMany({
             where: { id: { in: candidateInventoryIds }, organizationId: ctx.organizationId, status: 'ACTIVE', deletedAt: null },
-            select: { id: true, name: true, sku: true, retailPrice: true, locationId: true },
+            select: { id: true, name: true, sku: true, retailPrice: true, locationId: true, taxRate: true },
           })
         : []
       const validInventoryIdSet = new Set(dbInventory.map((i) => i.id))
@@ -1240,7 +1371,9 @@ export class PosOrderService {
           if (!Number.isSafeInteger(unitPrice) || unitPrice < 0 || item.unitPrice !== unitPrice) {
             throw new PosDomainError('Product price changed; refresh the cart', 'CATALOG_PRICE_CHANGED', 409)
           }
-          return { ...item, unitPrice, itemName: product.name, sku: product.sku, inventoryItemId: product.id }
+          const taxRatePercent = Number(product.taxRate ?? 0)
+          const lineTax = taxRatePercent > 0 ? Math.round(unitPrice * item.quantity * taxRatePercent / 100) : 0
+          return { ...item, unitPrice, itemName: product.name, sku: product.sku, inventoryItemId: product.id, serverTaxAmount: lineTax }
         }
         if (item.itemType === 'GIFT_CARD') {
           if (validGiftCardIdSet.has(item.itemId)) {
@@ -1322,12 +1455,25 @@ export class PosOrderService {
         throw new PosDomainError('A configured discount code is required', 'UNVERIFIED_DISCOUNT', 409)
       }
 
-      const finalTotal = subTotal - discountAmount
+      const rawTaxTotal = cartItems.reduce((sum, item) => sum + ((item as { serverTaxAmount?: number }).serverTaxAmount ?? 0), 0)
+      const totalTax = discountAmount > 0 && subTotal > 0
+        ? Math.round(rawTaxTotal * (subTotal - discountAmount) / subTotal)
+        : rawTaxTotal
+      const finalTotal = subTotal - discountAmount + totalTax
       const isCash = payload.paymentMethod === 'CASH'
-      const isPendingPayment = ['PAY_LATER', 'VIETQR', 'SEPAY'].includes(payload.paymentMethod)
-      if (!isCash && !isPendingPayment) {
+      const isCardTerminal = ['CARD_TERMINAL', 'CARD', 'CREDIT_CARD'].includes(payload.paymentMethod)
+      const isGiftCardMethod = payload.paymentMethod === 'GIFT_CARD'
+      const isSplitMethod = payload.paymentMethod === 'SPLIT'
+      const isPendingPayment = ['PAY_LATER', 'VIETQR', 'SEPAY', 'VNPAY'].includes(payload.paymentMethod)
+
+      const trimmedTerminalRef = payload.terminalReference?.trim() ?? ''
+      if (isCardTerminal && trimmedTerminalRef.length < 3) {
+        throw new PosDomainError('External card terminal requires a valid approval/reference code', 'UNVERIFIED_PAYMENT_METHOD', 409)
+      }
+      if (!isCash && !isCardTerminal && !isGiftCardMethod && !isSplitMethod && !isPendingPayment) {
         throw new PosDomainError('This payment method has no verified settlement integration', 'UNVERIFIED_PAYMENT_METHOD', 409)
       }
+
       if (payload.paymentMethod === 'VIETQR' || payload.paymentMethod === 'SEPAY') {
         const account = await tx.paymentProviderAccount.findFirst({
           where: {
@@ -1344,14 +1490,86 @@ export class PosOrderService {
           throw new PosDomainError('Configure a verified bank webhook account before offering VietQR', 'PAYMENT_ACCOUNT_NOT_CONFIGURED', 409)
         }
       }
-      const cashGiven = payload.amountPaid ?? 0
-      if (isCash && (!Number.isSafeInteger(cashGiven) || cashGiven < finalTotal)) {
-        throw new PosDomainError('Cash tendered is below the order total', 'INSUFFICIENT_CASH', 400)
+
+      if (payload.paymentMethod === 'VNPAY') {
+        const orgVnpay = await tx.paymentProviderAccount.findFirst({
+          where: {
+            organizationId: ctx.organizationId,
+            provider: 'VNPAY',
+            isActive: true,
+            encryptedSecret: { not: null },
+          },
+          select: { id: true },
+        })
+        const hasEnvVnpay = Boolean(process.env.VNPAY_TMN_CODE?.trim() && process.env.VNPAY_HASH_SECRET?.trim())
+        if (!orgVnpay && !hasEnvVnpay) {
+          throw new PosDomainError('Configure VNPay merchant credentials before offering VNPay at POS', 'PAYMENT_ACCOUNT_NOT_CONFIGURED', 409)
+        }
       }
-      const isPaidInFull = finalTotal === 0 || isCash
-      const actualPaidForOrder = isCash ? finalTotal : 0
-      const amountPaid = isCash ? cashGiven : 0
-      const changeDue = isCash ? cashGiven - finalTotal : 0
+
+      // Normalize immediate tenders for CASH / CARD_TERMINAL / GIFT_CARD / SPLIT
+      const normalizedImmediateTenders: TenderPaymentInput[] = []
+      if (isSplitMethod) {
+        if (!payload.tenders || payload.tenders.length < 1) {
+          throw new PosDomainError('Split payment requires at least one tender', 'EMPTY_TENDERS', 400)
+        }
+        for (const t of payload.tenders) {
+          if (!Number.isSafeInteger(t.amount) || t.amount <= 0) {
+            throw new PosDomainError('Tender amount must be a positive integer', 'INVALID_TENDER_AMOUNT', 400)
+          }
+          if (t.provider === 'CARD') {
+            if (!t.referenceCode?.trim() || t.referenceCode.trim().length < 3) {
+              throw new PosDomainError('Card terminal tender requires an approval/reference code', 'UNVERIFIED_PAYMENT_METHOD', 409)
+            }
+          } else if (t.provider === 'GIFT_CARD') {
+            if (!t.giftCardCode?.trim()) {
+              throw new PosDomainError('Gift card tender requires a gift card code', 'GIFT_CARD_CODE_REQUIRED', 400)
+            }
+          } else if (t.provider !== 'CASH') {
+            throw new PosDomainError('Split POS checkout supports CASH, CARD (with terminal ref), and GIFT_CARD', 'UNVERIFIED_PAYMENT_METHOD', 409)
+          }
+          normalizedImmediateTenders.push(t)
+        }
+      } else if (isCash && finalTotal > 0) {
+        const cashGiven = payload.amountPaid ?? 0
+        if (!Number.isSafeInteger(cashGiven) || cashGiven < finalTotal) {
+          throw new PosDomainError('Cash tendered is below the order total', 'INSUFFICIENT_CASH', 400)
+        }
+        normalizedImmediateTenders.push({ provider: 'CASH', amount: cashGiven })
+      } else if (isCardTerminal && finalTotal > 0) {
+        normalizedImmediateTenders.push({
+          provider: 'CARD',
+          amount: finalTotal,
+          referenceCode: trimmedTerminalRef,
+          ...(payload.terminalName?.trim() ? { notes: payload.terminalName.trim() } : {}),
+        })
+      } else if (isGiftCardMethod && finalTotal > 0) {
+        if (!payload.giftCardCode?.trim()) {
+          throw new PosDomainError('Gift card code is required', 'GIFT_CARD_CODE_REQUIRED', 400)
+        }
+        normalizedImmediateTenders.push({
+          provider: 'GIFT_CARD',
+          amount: finalTotal,
+          giftCardCode: payload.giftCardCode.trim(),
+        })
+      }
+
+      const isImmediateMethod = isCash || isCardTerminal || isGiftCardMethod || isSplitMethod
+      const totalTendered = normalizedImmediateTenders.reduce((sum, t) => sum + t.amount, 0)
+      if (isImmediateMethod && finalTotal > 0 && totalTendered < finalTotal) {
+        throw new PosDomainError('Total tendered is below the order total', 'INSUFFICIENT_PAYMENT', 400)
+      }
+      const nonCashTendered = normalizedImmediateTenders
+        .filter((t) => t.provider !== 'CASH')
+        .reduce((sum, t) => sum + t.amount, 0)
+      if (isImmediateMethod && nonCashTendered > finalTotal) {
+        throw new PosDomainError('Non-cash tenders cannot exceed the order total', 'OVERPAYMENT_NON_CASH', 400)
+      }
+
+      const isPaidInFull = finalTotal === 0 || isImmediateMethod
+      const actualPaidForOrder = isPaidInFull ? finalTotal : 0
+      const amountPaid = isImmediateMethod ? (finalTotal === 0 ? 0 : totalTendered) : 0
+      const changeDue = isImmediateMethod && finalTotal > 0 ? Math.max(0, totalTendered - finalTotal) : 0
       const orderStatus = isPaidInFull ? 'COMPLETED' : 'OPEN'
       const invoiceStatus = isPaidInFull ? 'PAID' : 'PENDING'
       const reservationExpiresAt = !isPaidInFull
@@ -1370,7 +1588,7 @@ export class PosOrderService {
           currency: payload.currency ?? 'VND',
           subtotalAmount: subTotal,
           discountAmount: discountAmount,
-          taxAmount: 0,
+          taxAmount: totalTax,
           totalAmount: finalTotal,
           paidAmount: actualPaidForOrder,
           refundedAmount: 0,
@@ -1380,7 +1598,8 @@ export class PosOrderService {
           completedAt: isPaidInFull ? new Date() : null,
           lines: {
             create: cartItems.map((item) => {
-              const lineTotal = item.unitPrice * item.quantity - (item.discountAmount ?? 0)
+              const lineTax = (item as { serverTaxAmount?: number }).serverTaxAmount ?? 0
+              const lineTotal = item.unitPrice * item.quantity - (item.discountAmount ?? 0) + lineTax
               const rawOffId = item.offeringId ?? item.itemId
               const rawInvId = item.inventoryItemId ?? item.itemId
 
@@ -1403,7 +1622,7 @@ export class PosOrderService {
                 unitPrice: item.unitPrice,
                 quantity: item.quantity,
                 discountAmount: item.discountAmount ?? 0,
-                taxAmount: item.taxAmount ?? 0,
+                taxAmount: lineTax,
                 totalAmount: lineTotal,
                 ...(item.itemType === 'GIFT_CARD' ? { itemSnapshot: { requestItemId: item.itemId, giftCardCode: item.giftCardCode ?? null, giftCardExpiresAt: item.giftCardExpiresAt ?? null } } : {}),
                 offeringId: item.itemType === 'OFFERING' && validOfferingIdSet.has(rawOffId) ? rawOffId : null,
@@ -1439,31 +1658,81 @@ export class PosOrderService {
         },
       })
 
-      // Cash is a cashier-attested tender. Bank transfers remain pending until a verified webhook settles the invoice.
-      let paymentRecord = null
-      if (actualPaidForOrder > 0 && isCash) {
-        const provider: PaymentProvider = 'CASH'
+      // 7. Record immediate payments (CASH, CARD_TERMINAL, GIFT_CARD, SPLIT)
+      const paymentRecords: Array<Awaited<ReturnType<typeof tx.payment.create>>> = []
+      let remainingOrderBalance = actualPaidForOrder
+      let netCashCollected = 0
+      if (actualPaidForOrder > 0 && isImmediateMethod) {
+        // Process non-cash tenders first so cash change is deducted cleanly from cash tender
+        const orderedTenders = [
+          ...normalizedImmediateTenders.filter((t) => t.provider !== 'CASH'),
+          ...normalizedImmediateTenders.filter((t) => t.provider === 'CASH'),
+        ]
+        for (const tender of orderedTenders) {
+          if (remainingOrderBalance <= 0) break
+          const appliedAmount = tender.provider === 'CASH'
+            ? Math.min(tender.amount, remainingOrderBalance)
+            : tender.amount
+          if (appliedAmount <= 0) continue
 
-        const extTxId = `pos_pay_${createdOrder.id}_${Date.now()}_${crypto.randomUUID().slice(0, 4)}`
+          let giftCardMeta: { giftCardId: string; code: string; balanceAfter: number } | null = null
+          if (tender.provider === 'GIFT_CARD') {
+            giftCardMeta = await this.redeemGiftCardTender(
+              tx,
+              ctx.organizationId,
+              tender.giftCardCode,
+              appliedAmount,
+              createdOrder.id,
+              ctx.userId,
+            )
+          }
 
-        paymentRecord = await tx.payment.create({
-          data: {
-            organizationId: ctx.organizationId,
-            invoiceId: invoice.id,
-            posOrderId: createdOrder.id,
-            amount: actualPaidForOrder,
-            provider,
-            externalTransactionId: extTxId,
-            status: 'COMPLETED',
-            receivedAt: new Date(),
-            metadata: {
-              orderNumber: createdOrder.orderNumber,
-              paymentMethod: payload.paymentMethod,
-              staffId: ctx.userId,
-              changeDue,
+          const extTxId = tender.provider === 'CARD'
+            ? `pos_term_${createdOrder.id}_${(tender.referenceCode ?? '').replace(/[^A-Za-z0-9_-]/g, '')}_${crypto.randomUUID().slice(0, 4)}`
+            : `pos_pay_${createdOrder.id}_${Date.now()}_${crypto.randomUUID().slice(0, 4)}`
+
+          const rec = await tx.payment.create({
+            data: {
+              organizationId: ctx.organizationId,
+              invoiceId: invoice.id,
+              posOrderId: createdOrder.id,
+              amount: appliedAmount,
+              provider: tender.provider,
+              externalTransactionId: extTxId,
+              status: 'COMPLETED',
+              receivedAt: new Date(),
+              metadata: {
+                orderNumber: createdOrder.orderNumber,
+                paymentMethod: payload.paymentMethod,
+                staffId: ctx.userId,
+                ...(tender.provider === 'CASH' ? { cashTendered: tender.amount, changeDue } : {}),
+                ...(tender.provider === 'CARD'
+                  ? {
+                      terminalReference: tender.referenceCode ?? trimmedTerminalRef,
+                      terminalName: tender.notes ?? payload.terminalName ?? null,
+                      cardLast4: payload.cardLast4 ?? null,
+                    }
+                  : {}),
+                ...(giftCardMeta ? { giftCardId: giftCardMeta.giftCardId, giftCardCode: giftCardMeta.code, giftCardBalanceAfter: giftCardMeta.balanceAfter } : {}),
+              },
             },
-          },
-        })
+          })
+          paymentRecords.push(rec)
+          remainingOrderBalance -= appliedAmount
+          if (tender.provider === 'CASH') netCashCollected += appliedAmount
+        }
+      }
+      const paymentRecord = paymentRecords[0] ?? null
+      if (netCashCollected > 0) {
+        await this.recordCashDrawerMovementIfOpenShift(
+          tx,
+          ctx.organizationId,
+          payload.locationId,
+          'CASH_SALE',
+          netCashCollected,
+          `Thu tiền mặt đơn ${createdOrder.orderNumber}`,
+          ctx.userId,
+        )
       }
 
       // Pending sales reserve available units now; the verified payment later turns the hold into a sale.
@@ -1658,21 +1927,34 @@ export class PosOrderService {
         invoiceId: invoice.id,
         paymentCode: invoice.paymentCode,
         paymentMethod: payload.paymentMethod,
+        terminalReference: trimmedTerminalRef || null,
+        terminalName: payload.terminalName?.trim() || null,
+        cardLast4: payload.cardLast4?.trim() || null,
         reservationExpiresAt: reservationExpiresAt?.toISOString() ?? null,
         completedAt: isPaidInFull ? new Date().toISOString() : null,
-        customer: { id: effectiveCustomerId, studentId: effectiveCustomerId },
+        customer: {
+          id: effectiveCustomerId,
+          studentId: effectiveCustomerId,
+          fullName: customerFullName,
+        },
         cashierUserId: ctx.userId,
-        items: cartItems.map((item) => ({
-          itemId: item.itemId,
-          itemType: item.itemType,
-          itemName: item.itemName || `${item.itemType} - ${item.itemId}`,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          totalAmount: item.unitPrice * item.quantity - (item.discountAmount ?? 0),
-        })),
+        items: cartItems.map((item) => {
+          const lineTax = (item as { serverTaxAmount?: number }).serverTaxAmount ?? 0
+          return {
+            itemId: item.itemId,
+            itemType: item.itemType,
+            itemName: item.itemName || `${item.itemType} - ${item.itemId}`,
+            sku: item.sku ?? null,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            taxAmount: lineTax,
+            totalAmount: item.unitPrice * item.quantity - (item.discountAmount ?? 0) + lineTax,
+          }
+        }),
         totals: {
           subTotal,
           discountAmount,
+          taxAmount: totalTax,
           finalTotal,
           amountPaid,
           changeDue,
@@ -1684,6 +1966,12 @@ export class PosOrderService {
               amount: Number(paymentRecord.amount),
             }
           : null,
+        payments: paymentRecords.map((p) => ({
+          id: p.id,
+          provider: p.provider,
+          amount: Number(p.amount),
+          metadata: p.metadata,
+        })),
         provisionedEntitlements,
         issuedGiftCards,
       }
@@ -1700,14 +1988,158 @@ export class PosOrderService {
         order: finalizedOrder,
         invoice,
         payment: paymentRecord,
+        payments: paymentRecords,
         provisionedEntitlements,
         issuedGiftCards,
+        taxAmount: totalTax,
         finalTotal,
         amountPaid,
         changeDue,
         status: finalizedOrder.status,
       }
     }, POS_TRANSACTION_OPTIONS)
+  }
+
+  /** Collect payment for an OPEN POS order (PAY_LATER / VIETQR / VNPAY) at the front desk and settle/provision it atomically. */
+  async collectOpenOrder(ctx: TenantContext, input: CollectOpenPosOrderInput) {
+    PosPolicies.assertCanWritePos(ctx)
+    if (!input.tenders || input.tenders.length === 0) {
+      throw new PosDomainError('At least one payment tender is required', 'EMPTY_TENDERS', 400)
+    }
+    for (const tender of input.tenders) {
+      if (!Number.isSafeInteger(tender.amount) || tender.amount <= 0) {
+        throw new PosDomainError('Tender amount must be a positive integer', 'INVALID_TENDER_AMOUNT', 400)
+      }
+      if (tender.provider === 'CARD') {
+        if (!tender.referenceCode?.trim() || tender.referenceCode.trim().length < 3) {
+          throw new PosDomainError('Card terminal payment requires an approval/reference code', 'UNVERIFIED_PAYMENT_METHOD', 409)
+        }
+      } else if (tender.provider === 'GIFT_CARD') {
+        if (!tender.giftCardCode?.trim()) {
+          throw new PosDomainError('Gift card code is required', 'GIFT_CARD_CODE_REQUIRED', 400)
+        }
+      } else if (tender.provider !== 'CASH') {
+        throw new PosDomainError('Open POS order collection supports CASH, CARD (with terminal ref), and GIFT_CARD', 'UNVERIFIED_PAYMENT_METHOD', 409)
+      }
+    }
+
+    const settledOrderId = await this.db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SELECT set_config('app.current_organization_id', $1, true)", ctx.organizationId)
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM pos_orders WHERE id = ${input.orderId} AND "organizationId" = ${ctx.organizationId} FOR UPDATE
+      `
+      if (locked.length !== 1) throw new PosNotFoundError('PosOrder', input.orderId)
+
+      const order = await tx.posOrder.findFirst({
+        where: { id: input.orderId, organizationId: ctx.organizationId, deletedAt: null },
+      })
+      if (!order) throw new PosNotFoundError('PosOrder', input.orderId)
+      if (order.status !== 'OPEN') throw new PosStatusError(order.status, 'collect')
+      if (order.version !== input.expectedVersion) {
+        throw new PosConcurrencyError(`Version conflict for PosOrder "${order.id}". Expected ${input.expectedVersion}, found ${order.version}`)
+      }
+
+      const invoice = await tx.invoice.findFirst({
+        where: { organizationId: ctx.organizationId, sourceType: 'POS_CHECKOUT', sourceId: order.id },
+      })
+      if (!invoice || invoice.status !== 'PENDING') {
+        throw new PosDomainError('POS invoice is not pending payment', 'POS_INVOICE_NOT_PENDING', 409)
+      }
+
+      const orderTotal = Number(order.totalAmount)
+      const totalTendered = input.tenders.reduce((sum, t) => sum + t.amount, 0)
+      if (totalTendered < orderTotal) {
+        throw new PosDomainError('Total tendered is below the order total', 'INSUFFICIENT_PAYMENT', 400)
+      }
+      const nonCashTendered = input.tenders.filter((t) => t.provider !== 'CASH').reduce((sum, t) => sum + t.amount, 0)
+      if (nonCashTendered > orderTotal) {
+        throw new PosDomainError('Non-cash tenders cannot exceed the order total', 'OVERPAYMENT_NON_CASH', 400)
+      }
+
+      const orderedTenders = [
+        ...input.tenders.filter((t) => t.provider !== 'CASH'),
+        ...input.tenders.filter((t) => t.provider === 'CASH'),
+      ]
+      let remaining = orderTotal
+      let netCashCollected = 0
+      const changeDue = Math.max(0, totalTendered - orderTotal)
+
+      for (const tender of orderedTenders) {
+        if (remaining <= 0) break
+        const applied = tender.provider === 'CASH' ? Math.min(tender.amount, remaining) : tender.amount
+        if (applied <= 0) continue
+
+        let giftCardMeta: { giftCardId: string; code: string; balanceAfter: number } | null = null
+        if (tender.provider === 'GIFT_CARD') {
+          giftCardMeta = await this.redeemGiftCardTender(
+            tx,
+            ctx.organizationId,
+            tender.giftCardCode,
+            applied,
+            order.id,
+            ctx.userId,
+          )
+        }
+
+        const extTxId = tender.provider === 'CARD'
+          ? `pos_term_collect_${order.id}_${(tender.referenceCode ?? '').replace(/[^A-Za-z0-9_-]/g, '')}_${crypto.randomUUID().slice(0, 4)}`
+          : `pos_collect_${order.id}_${Date.now()}_${crypto.randomUUID().slice(0, 4)}`
+
+        await tx.payment.create({
+          data: {
+            organizationId: ctx.organizationId,
+            invoiceId: invoice.id,
+            posOrderId: order.id,
+            amount: applied,
+            provider: tender.provider,
+            externalTransactionId: extTxId,
+            status: 'COMPLETED',
+            receivedAt: new Date(),
+            metadata: {
+              orderNumber: order.orderNumber,
+              collectedBy: ctx.userId,
+              notes: input.notes?.trim() || tender.notes?.trim() || null,
+              ...(tender.provider === 'CASH' ? { cashTendered: tender.amount, changeDue } : {}),
+              ...(tender.provider === 'CARD' ? { terminalReference: tender.referenceCode?.trim() } : {}),
+              ...(giftCardMeta ? { giftCardId: giftCardMeta.giftCardId, giftCardCode: giftCardMeta.code, giftCardBalanceAfter: giftCardMeta.balanceAfter } : {}),
+            },
+          },
+        })
+        remaining -= applied
+        if (tender.provider === 'CASH') netCashCollected += applied
+      }
+
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: { status: 'PAID', paidAt: new Date() },
+      })
+
+      if (netCashCollected > 0) {
+        await this.recordCashDrawerMovementIfOpenShift(
+          tx,
+          ctx.organizationId,
+          order.locationId,
+          'CASH_SALE',
+          netCashCollected,
+          `Thu tiền mặt đơn ${order.orderNumber}`,
+          ctx.userId,
+        )
+      }
+
+      return order.id
+    }, POS_TRANSACTION_OPTIONS)
+
+    const settled = await this.settlePaidOrder(ctx.organizationId, settledOrderId)
+    if (!settled) {
+      throw new PosDomainError('Failed to finalize collected POS order', 'POS_SETTLEMENT_FAILED', 409)
+    }
+
+    return withTenantContext(ctx.organizationId, (tx) =>
+      tx.posOrder.findFirstOrThrow({
+        where: { id: settledOrderId, organizationId: ctx.organizationId },
+        include: { lines: true, payments: true, customer: true },
+      }),
+    )
   }
 
   /** Complete a pending POS order only after a settled invoice and recorded money are present. */
@@ -1738,6 +2170,12 @@ export class PosOrderService {
         _sum: { amount: true },
       })
       if (!payment || !paid._sum.amount || paid._sum.amount.lessThan(invoice.amount)) return false
+
+      // Ensure all settled invoice payments are linked to this POS order for Z-Report & order history
+      await tx.payment.updateMany({
+        where: { organizationId, invoiceId: invoice.id, posOrderId: null },
+        data: { posOrderId: order.id },
+      })
 
       const provisionedEntitlements: Array<{
         entitlementId: string

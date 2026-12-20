@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { auth, checkPermission } from '@stuvin/auth'
 import { CustomerTagService } from '@stuvin/customer'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 
 export async function GET() {
   try {
@@ -18,19 +18,21 @@ export async function GET() {
       return NextResponse.json({ error: 'Permission denied: "customer.read" required' }, { status: 403 })
     }
 
-    const tags = await prisma.customerTagDefinition.findMany({
-      where: {
-        organizationId: webCtx.organizationId,
-        status: 'ACTIVE',
-        deletedAt: null,
-      },
-      include: {
-        _count: {
-          select: { assignments: true },
+    const tags = await withTenantContext(webCtx.organizationId, (tx) =>
+      tx.customerTagDefinition.findMany({
+        where: {
+          organizationId: webCtx.organizationId,
+          status: 'ACTIVE',
+          deletedAt: null,
         },
-      },
-      orderBy: { name: 'asc' },
-    })
+        include: {
+          _count: {
+            select: { assignments: true },
+          },
+        },
+        orderBy: { name: 'asc' },
+      }),
+    )
 
     const data = tags.map((t) => ({
       id: t.id,

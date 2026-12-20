@@ -1,7 +1,7 @@
 import React from 'react'
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { cookies } from 'next/headers'
+import { getLocale } from 'next-intl/server'
 import {
   Sparkle,
   ArrowRight,
@@ -13,13 +13,12 @@ import { PublicPreFooterCTA } from '@/components/marketing/pre-footer-cta'
 import { STUDIO_SOLUTIONS } from '@/lib/marketing-data'
 
 export async function generateMetadata(): Promise<Metadata> {
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
   return {
     title: isVi
-      ? 'Giải Pháp Quản Trị Theo Mô Hình Studio | STUVIN Platform'
-      : 'Studio Management Solutions by Modality | STUVIN Platform',
+      ? 'Giải Pháp Quản Trị Theo Mô Hình Studio'
+      : 'Studio Management Solutions by Modality',
     description: isVi
       ? 'Khám phá các giải pháp phần mềm quản lý chuyên biệt theo từng bộ môn: Yoga, Pilates, Dance, Cycling, Boxing, Barre, Bootcamp, Gym & Chuỗi nhượng quyền.'
       : 'Explore specialized studio management software tailored for Yoga, Pilates, Dance, Cycling, Boxing, Barre, Bootcamp, PT, and Multi-location Franchises.',
@@ -27,9 +26,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function StudiosDirectoryPage() {
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
 
   const studios = Object.values(STUDIO_SOLUTIONS).map((studio) => {
     const localized = isVi ? studio.vi : studio.en

@@ -5,7 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
-import { prisma } from '@stuvin/db'
+import { platformPrisma } from '@stuvin/db'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,27 +15,34 @@ export async function GET(
 ) {
   try {
     const { sessionId } = await params
+    const now = new Date()
 
-    const session = await prisma.classSession.findUnique({
+    const session = await platformPrisma.classSession.findUnique({
       where: { id: sessionId, deletedAt: null },
+      include: {
+        enrollments: {
+          where: { status: { in: ['ACTIVE', 'BOOKED'] }, deletedAt: null },
+          select: { id: true },
+        },
+        checkoutSessions: {
+          where: { status: 'HELD', holdExpiresAt: { gt: now } },
+          select: { id: true },
+        },
+      },
     })
 
-    if (!session) {
+    if (!session || session.status === 'CANCELLED') {
       return NextResponse.json({ error: 'Session not found' }, { status: 404 })
     }
 
     const [schedule, org] = await Promise.all([
-      prisma.classSchedule.findUnique({
+      platformPrisma.classSchedule.findUnique({
         where: { id: session.classScheduleId, deletedAt: null },
         include: {
           location: true,
-          enrollments: {
-            where: { status: 'ACTIVE', deletedAt: null },
-            select: { id: true },
-          },
         },
       }),
-      prisma.organization.findUnique({
+      platformPrisma.organization.findUnique({
         where: { id: session.organizationId },
         select: {
           id: true,
@@ -44,18 +51,19 @@ export async function GET(
           logo: true,
           timezone: true,
           currency: true,
+          planTier: true,
           settings: true,
         },
       }),
     ])
 
-    if (!schedule || !org) {
+    if (!schedule || !org || schedule.isPrivate || schedule.classType === 'PRIVATE_CLASS') {
       return NextResponse.json({ error: 'Class or Organization not found' }, { status: 404 })
     }
 
-    const instructorId = session.overrideInstructorProfileId || schedule.instructorProfileId || (session as any).overrideTeacherId || (schedule as any).teacherId
+    const instructorId = session.overrideInstructorProfileId || schedule.instructorProfileId || null
     const instructor = instructorId
-      ? await prisma.instructorProfile.findUnique({
+      ? await platformPrisma.instructorProfile.findUnique({
           where: { id: instructorId },
           include: { staffProfile: true },
         })
@@ -72,9 +80,12 @@ export async function GET(
     const orgSettings = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>
     const businessInfo = (typeof orgSettings.business === 'object' && orgSettings.business !== null ? orgSettings.business : {}) as Record<string, unknown>
     const brandInfo = (typeof orgSettings.brand === 'object' && orgSettings.brand !== null ? orgSettings.brand : {}) as Record<string, unknown>
+    const hideBranding =
+      brandInfo.removeBranding === true &&
+      ['PRO', 'SCALE', 'PROFESSIONAL', 'ENTERPRISE'].includes(org.planTier)
 
     const maxCap = schedule.maxCapacity ?? 15
-    const enrolledCount = schedule.enrollments?.length ?? 0
+    const enrolledCount = (session.enrollments?.length ?? 0) + (session.checkoutSessions?.length ?? 0)
     const spotsLeft = Math.max(0, maxCap - enrolledCount)
 
     const startMs = new Date(session.startsAt).getTime()
@@ -83,7 +94,7 @@ export async function GET(
 
     const priceAmount = schedule.enrollmentFeeAmount
       ? Number(schedule.enrollmentFeeAmount)
-      : 150000
+      : 0
 
     return NextResponse.json({
       session: {
@@ -110,7 +121,7 @@ export async function GET(
       location: {
         id: schedule.location?.id || 'loc_main',
         name: schedule.location?.name || 'Studio chính',
-        address: schedule.location?.address || businessInfo.address || 'Hà Nội, Việt Nam',
+        address: schedule.location?.address || businessInfo.address || '',
       },
       organization: {
         id: org.id,
@@ -119,6 +130,7 @@ export async function GET(
         logo: org.logo || brandInfo.logoUrl || null,
         timezone: org.timezone || 'Asia/Ho_Chi_Minh',
         currency: org.currency || 'VND',
+        hideBranding,
       },
     })
   } catch (error) {

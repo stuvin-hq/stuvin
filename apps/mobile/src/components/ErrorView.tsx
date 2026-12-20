@@ -6,6 +6,7 @@ import {
   useColorScheme,
 } from 'react-native'
 import { StuvinIcon } from './StuvinIcon'
+import { useLanguage } from '../i18n'
 
 export interface ErrorViewProps {
   error: string
@@ -14,6 +15,7 @@ export interface ErrorViewProps {
 
 export function ErrorView({ error, onRetry }: ErrorViewProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l } = useLanguage()
 
   return (
     <View style={styles.container}>
@@ -36,7 +38,7 @@ export function ErrorView({ error, onRetry }: ErrorViewProps) {
             { opacity: pressed ? 0.8 : 1 },
           ]}
         >
-          <Text style={styles.retryText}>Thử lại</Text>
+          <Text style={styles.retryText}>{l('Thử lại', 'Retry')}</Text>
         </Pressable>
       )}
     </View>

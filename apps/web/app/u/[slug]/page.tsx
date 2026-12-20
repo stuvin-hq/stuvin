@@ -9,7 +9,9 @@ import React from 'react'
 import { notFound } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { platformPrisma, withTenantContext } from '@stuvin/db'
-import { PublicStudioPage } from '@/components/public/public-studio-page'
+import { PublicStudioPage, type PublicStudioData } from '@/components/public/public-studio-page'
+import { StudioTrackingPixels } from '@/components/marketing/studio-tracking-pixels'
+import { isPublicStripeCheckoutAvailable } from '@/lib/public-stripe-availability'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,6 +66,15 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
   const orgSettings = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>
   const businessInfo = (typeof orgSettings.business === 'object' && orgSettings.business !== null ? orgSettings.business : {}) as Record<string, unknown>
   const brandInfo = (typeof orgSettings.brand === 'object' && orgSettings.brand !== null ? orgSettings.brand : {}) as Record<string, unknown>
+  const storefrontInfo = (typeof orgSettings.storefront === 'object' && orgSettings.storefront !== null ? orgSettings.storefront : {}) as Record<string, unknown>
+  const policiesInfo = (typeof orgSettings.policies === 'object' && orgSettings.policies !== null ? orgSettings.policies : {}) as Record<string, unknown>
+  const waiversInfo = (typeof orgSettings.waivers === 'object' && orgSettings.waivers !== null ? orgSettings.waivers : {}) as Record<string, unknown>
+  const taxInfo = (typeof orgSettings.taxAndTipping === 'object' && orgSettings.taxAndTipping !== null ? orgSettings.taxAndTipping : {}) as Record<string, unknown>
+  const offeringsCfg = (typeof orgSettings.offerings === 'object' && orgSettings.offerings !== null ? orgSettings.offerings : {}) as Record<string, unknown>
+  const showShopProducts = storefrontInfo.showShopProducts === true
+  const pixelsInfo = (typeof orgSettings.pixels === 'object' && orgSettings.pixels !== null ? orgSettings.pixels : {}) as Record<string, unknown>
+  const reviewCollectorInfo = (typeof orgSettings.reviewCollector === 'object' && orgSettings.reviewCollector !== null ? orgSettings.reviewCollector : {}) as Record<string, unknown>
+  const showPublishedReviews = reviewCollectorInfo.showOnPublicPage !== false
   const removeBrandingConfigured = brandInfo.removeBranding === true
   const canRemoveBranding = org.planTier === 'SCALE' || org.planTier === 'PRO' || org.planTier === 'ENTERPRISE' || org.planTier === 'PROFESSIONAL'
   const hideBranding = Boolean(removeBrandingConfigured && canRemoveBranding)
@@ -82,7 +93,7 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
     const todayStartUtc = new Date(`${todayInStudioTz}T00:00:00.000Z`)
     const upcomingWindowStart = new Date(todayStartUtc.getTime() - 14 * 3600 * 1000)
 
-    const [rawInstructors, locations, candidateSessions, upcomingRaw, monthDotsRaw, rawOfferings, allStudioSchedules, customerTags] = await Promise.all([
+    const [rawInstructors, locations, candidateSessions, upcomingRaw, monthDotsRaw, rawOfferings, allStudioSchedules] = await Promise.all([
       tx.instructorProfile.findMany({
         where: { organizationId: org.id, deletedAt: null },
         include: { staffProfile: true },
@@ -153,17 +164,22 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
           deletedAt: null,
           status: { not: 'CANCELLED' },
           startsAt: {
-            gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-            lte: new Date(new Date().getFullYear(), new Date().getMonth() + 3, 0),
+            gte: new Date(targetMid.getTime() - 45 * 24 * 3600 * 1000),
+            lte: new Date(targetMid.getTime() + 90 * 24 * 3600 * 1000),
           },
         },
-        select: { startsAt: true },
+        select: { startsAt: true, classScheduleId: true },
       }),
       tx.offering.findMany({
         where: { organizationId: org.id, status: 'ACTIVE', deletedAt: null },
         include: {
           prices: {
-            where: { status: 'ACTIVE', deletedAt: null },
+            where: {
+              status: 'ACTIVE',
+              deletedAt: null,
+              effectiveFrom: { lte: new Date() },
+              OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }],
+            },
             orderBy: { effectiveFrom: 'desc' },
             take: 1,
           },
@@ -179,11 +195,9 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
         },
         select: { id: true, classType: true, tags: true },
       }),
-      tx.customerTagDefinition.findMany({
-        where: { organizationId: org.id, status: 'ACTIVE', deletedAt: null },
-        select: { name: true },
-      }),
     ])
+
+    const publicScheduleIdSet = new Set(allStudioSchedules.map((s) => s.id))
 
     const availableClassTypes = Array.from(
       new Set(allStudioSchedules.map((s) => s.classType || 'CLASS')),
@@ -191,10 +205,9 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
 
     const allTags = Array.from(
       new Set(
-        [
-          ...customerTags.map((t) => t.name.trim()),
-          ...allStudioSchedules.flatMap((s) => (Array.isArray(s.tags) ? s.tags : []).map((t) => t.trim())),
-        ].filter(Boolean),
+        allStudioSchedules
+          .flatMap((s) => (Array.isArray(s.tags) ? s.tags : []).map((t) => t.trim()))
+          .filter(Boolean),
       ),
     )
 
@@ -294,7 +307,11 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
     const formattedUpcoming = upcomingFiltered.map(formatSession).filter(Boolean)
 
     const datesWithSessions = Array.from(
-      new Set(monthDotsRaw.map((s) => getLocalDateInTimezone(s.startsAt, orgTimezone))),
+      new Set(
+        monthDotsRaw
+          .filter((s) => !s.classScheduleId || publicScheduleIdSet.has(s.classScheduleId))
+          .map((s) => getLocalDateInTimezone(s.startsAt, orgTimezone)),
+      ),
     )
 
     const offerings = rawOfferings.map((off) => ({
@@ -355,6 +372,17 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
       appointmentServices,
       availableClassTypes,
       allTags,
+      publishedReviews: showPublishedReviews
+        ? await tx.classReview.findMany({
+            where: { organizationId: org.id, isPublished: true },
+            include: {
+              customerProfile: { select: { fullName: true } },
+              classSchedule: { select: { name: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 6,
+          })
+        : [],
     }
   })
 
@@ -377,6 +405,22 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
       locale: org.locale || 'vi-VN',
       currency: org.currency || 'VND',
       hideBranding,
+      showShopProducts,
+      stripeEnabled: isPublicStripeCheckoutAvailable(orgSettings).enabled,
+      advanceBookingDays: typeof offeringsCfg.advanceBookingDays === 'number' && offeringsCfg.advanceBookingDays > 0
+        ? offeringsCfg.advanceBookingDays
+        : 14,
+      waiver: {
+        required: waiversInfo.required === true || policiesInfo.waiverRequired === true,
+        title: typeof waiversInfo.title === 'string' && waiversInfo.title.trim() ? waiversInfo.title.trim() : '',
+        text: typeof waiversInfo.waiverText === 'string' && waiversInfo.waiverText.trim() ? waiversInfo.waiverText.trim() : '',
+      },
+      taxConfig: {
+        salesTaxIncluded: taxInfo.salesTaxIncluded !== false,
+        defaultTaxRatePercent: typeof taxInfo.defaultTaxRatePercent === 'number' && Number.isFinite(taxInfo.defaultTaxRatePercent)
+          ? Math.max(0, Math.min(100, taxInfo.defaultTaxRatePercent))
+          : 0,
+      },
     },
     selectedDate: targetDateStr,
     teachers: payload.teachers,
@@ -390,5 +434,56 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
     allTags: payload.allTags,
   }
 
-  return <PublicStudioPage initialData={initialData as any} slug={org.slug} />
+  return (
+    <>
+      <StudioTrackingPixels
+        metaPixelId={typeof pixelsInfo.metaPixelId === 'string' ? pixelsInfo.metaPixelId : null}
+        tiktokPixelId={typeof pixelsInfo.tiktokPixelId === 'string' ? pixelsInfo.tiktokPixelId : null}
+      />
+      <PublicStudioPage initialData={initialData as unknown as PublicStudioData} slug={org.slug} />
+      {payload.publishedReviews.length > 0 && (
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-14">
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-10">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-5">
+              {isVi ? 'Đánh giá từ học viên' : 'Verified Student Reviews'}
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {payload.publishedReviews.map((review) => (
+                <div
+                  key={review.id}
+                  className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {review.customerProfile?.fullName || (isVi ? 'Học viên' : 'Student')}
+                    </span>
+                    <span className="text-amber-500 font-bold">
+                      {'★'.repeat(review.rating)}
+                      {'☆'.repeat(Math.max(0, 5 - review.rating))}
+                    </span>
+                  </div>
+                  {review.classSchedule?.name && (
+                    <div className="text-[11px] text-slate-500">{review.classSchedule.name}</div>
+                  )}
+                  {review.comment && (
+                    <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                      {review.comment}
+                    </p>
+                  )}
+                  {review.studioReply && (
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        {org.name}:{' '}
+                      </span>
+                      {review.studioReply}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+    </>
+  )
 }

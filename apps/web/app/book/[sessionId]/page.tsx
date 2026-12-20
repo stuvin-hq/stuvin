@@ -7,11 +7,13 @@
 import React from 'react'
 import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
+import { getLocale } from 'next-intl/server'
 import { platformPrisma, withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
 import { acquireSessionLock, getOccurrenceOccupancyAndCapacity } from '@stuvin/class'
 import { PublicCheckoutView } from '@/components/public/public-checkout-view'
+import { StudioTrackingPixels } from '@/components/marketing/studio-tracking-pixels'
+import { isPublicStripeCheckoutAvailable } from '@/lib/public-stripe-availability'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,16 +23,19 @@ interface BookPageProps {
 
 export async function generateMetadata({ params }: BookPageProps): Promise<Metadata> {
   const { sessionId } = await params
-  if (!sessionId) return { title: 'Đặt Chỗ Buổi Học | STUVIN' }
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
+  const fallbackTitle = isVi ? 'Đặt Chỗ Buổi Học' : 'Book Class Session'
+  if (!sessionId) return { title: fallbackTitle }
 
   const sessionMeta = await platformPrisma.classSession.findFirst({
     where: { id: sessionId, deletedAt: null, status: { notIn: ['CANCELLED', 'COMPLETED'] }, endsAt: { gt: new Date() } },
     select: { classScheduleId: true, organizationId: true },
   })
 
-  if (!sessionMeta) return { title: 'Đặt Chỗ Buổi Học | STUVIN' }
+  if (!sessionMeta) return { title: fallbackTitle }
   const tenant = await getTenantContext()
-  if (tenant?.organizationId && tenant.organizationId !== sessionMeta.organizationId) return { title: 'Đặt Chỗ Buổi Học | STUVIN' }
+  if (tenant?.organizationId && tenant.organizationId !== sessionMeta.organizationId) return { title: fallbackTitle }
 
   const [schedule, org] = await Promise.all([
     platformPrisma.classSchedule.findFirst({
@@ -43,15 +48,17 @@ export async function generateMetadata({ params }: BookPageProps): Promise<Metad
     }),
   ])
 
-  if (!schedule || !org) return { title: 'Đặt Chỗ Buổi Học | STUVIN' }
+  if (!schedule || !org) return { title: fallbackTitle }
 
   const title = schedule?.name
-    ? `Đặt chỗ: ${schedule.name}${org?.name ? ` • ${org.name}` : ''} | STUVIN`
-    : 'Đặt Chỗ Buổi Học | STUVIN'
+    ? `${isVi ? 'Đặt chỗ' : 'Book'}: ${schedule.name}${org?.name ? ` • ${org.name}` : ''}`
+    : fallbackTitle
 
   return {
     title,
-    description: `Đặt chỗ trực tuyến lớp học ${schedule?.name || ''} tại ${org?.name || 'STUVIN'}.`,
+    description: isVi
+      ? `Đặt chỗ trực tuyến lớp học ${schedule?.name || ''} tại ${org?.name || 'STUVIN'}.`
+      : `Book ${schedule?.name || 'class'} online at ${org?.name || 'STUVIN'}.`,
   }
 }
 
@@ -107,6 +114,7 @@ export default async function BookSessionPage({ params }: BookPageProps) {
           logo: true,
           timezone: true,
           currency: true,
+          planTier: true,
           settings: true,
         },
       }),
@@ -151,6 +159,10 @@ export default async function BookSessionPage({ params }: BookPageProps) {
   const orgSettings = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<string, unknown>
   const businessInfo = (typeof orgSettings.business === 'object' && orgSettings.business !== null ? orgSettings.business : {}) as Record<string, unknown>
   const brandInfo = (typeof orgSettings.brand === 'object' && orgSettings.brand !== null ? orgSettings.brand : {}) as Record<string, unknown>
+  const pixelsInfo = (typeof orgSettings.pixels === 'object' && orgSettings.pixels !== null ? orgSettings.pixels : {}) as Record<string, unknown>
+  const removeBrandingConfigured = brandInfo.removeBranding === true
+  const canRemoveBranding = org.planTier === 'SCALE' || org.planTier === 'PRO' || org.planTier === 'ENTERPRISE' || org.planTier === 'PROFESSIONAL'
+  const hideBranding = Boolean(removeBrandingConfigured && canRemoveBranding)
 
   const maxCap = capInfo.maxCapacity
   const enrolledCount = capInfo.totalOccupied
@@ -166,8 +178,7 @@ export default async function BookSessionPage({ params }: BookPageProps) {
 
   const locationName = room ? [location?.name, room.name].filter(Boolean).join(' • ') : location?.name ?? null
 
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value || cookieStore.get('NEXT_LOCALE')?.value || 'vi'
+  const locale = await getLocale()
 
   const data = {
     session: {
@@ -199,8 +210,18 @@ export default async function BookSessionPage({ params }: BookPageProps) {
       logo: org.logo || (brandInfo.logoUrl as string | undefined) || (businessInfo.logoUrl as string | undefined) || (businessInfo.logo as string | undefined) || null,
       timezone: org.timezone,
       currency: org.currency,
+      hideBranding,
+      stripeEnabled: isPublicStripeCheckoutAvailable(orgSettings).enabled,
     },
   }
 
-  return <PublicCheckoutView data={data} locale={locale} />
+  return (
+    <>
+      <StudioTrackingPixels
+        metaPixelId={typeof pixelsInfo.metaPixelId === 'string' ? pixelsInfo.metaPixelId : null}
+        tiktokPixelId={typeof pixelsInfo.tiktokPixelId === 'string' ? pixelsInfo.tiktokPixelId : null}
+      />
+      <PublicCheckoutView data={data} locale={locale} />
+    </>
+  )
 }

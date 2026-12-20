@@ -12,6 +12,7 @@ import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
 import { requirePermission, auth } from '@stuvin/auth'
 import { WebhookDeliveryService } from '@stuvin/notification'
+import { assertSafeOutboundUrl } from '@/lib/ssrf-guard'
 
 const paramsSchema = z.object({
   id: z.string().min(1),
@@ -39,6 +40,12 @@ export async function POST(
 
     const json = await req.json()
     const body = bodySchema.parse(json)
+
+    // Strict SSRF protection: reject loopback, link-local, cloud metadata, and private RFC1918 targets
+    await assertSafeOutboundUrl(body.targetUrl, {
+      allowHttp: process.env.NODE_ENV !== 'production',
+      allowPrivateLan: false,
+    })
 
     const deliveryPayload = {
       id,

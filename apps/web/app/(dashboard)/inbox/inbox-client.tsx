@@ -50,7 +50,7 @@ import { useLocale } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { authClient } from '@/lib/auth-client'
 import { useEmailTestCommand } from '@/hooks/use-email-test-command'
-import { sanitizeHtmlContent } from '@/lib/inbox-html'
+import { getSafeAnnouncementActionUrl, sanitizeHtmlContent } from '@/lib/inbox-html'
 
 // ─── Interfaces ────────────────────────────────────────────────
 interface Participant {
@@ -83,6 +83,9 @@ interface Message {
   redactionReason?: string | null
   delivery?: MessageDelivery | null
   metadata?: Record<string, unknown> | null
+  announcementTitle?: string
+  actionUrl?: string | null
+  actionLabel?: string | null
 }
 
 interface ConversationItem {
@@ -567,21 +570,19 @@ export function InboxClient() {
 
   // ─── Dynamic STUVIN System Conversation from DB ──────────────
   const systemConversation: ConversationDetail = useMemo(() => {
-    const messages: Message[] = systemAnnouncements.map((a) => {
-      const actionHtml = a.actionUrl
-        ? `<br/><br/><a href="${a.actionUrl}" target="_blank" rel="noreferrer" style="display:inline-block;padding:8px 16px;background-color:#4F46E5;color:#ffffff;border-radius:6px;text-decoration:none;font-weight:600;font-size:13px;">${a.actionLabel || (isEn ? 'Learn more →' : 'Xem chi tiết →')}</a>`
-        : ''
-      return {
-        id: a.id,
-        direction: 'INBOUND',
-        channel: 'IN_APP',
-        purpose: 'TRANSACTIONAL',
-        body: `<strong>${a.title}</strong><br/><br/>${a.body}${actionHtml}`,
-        bodyPreview: a.summary || a.title,
-        senderType: 'SYSTEM',
-        receivedAt: a.publishedAt,
-      }
-    })
+    const messages: Message[] = systemAnnouncements.map((a) => ({
+      id: a.id,
+      direction: 'INBOUND',
+      channel: 'IN_APP',
+      purpose: 'TRANSACTIONAL',
+      body: a.body,
+      bodyPreview: a.summary || a.title,
+      senderType: 'SYSTEM',
+      receivedAt: a.publishedAt,
+      announcementTitle: a.title,
+      actionUrl: getSafeAnnouncementActionUrl(a.actionUrl),
+      actionLabel: a.actionLabel,
+    }))
 
     const latest = systemAnnouncements[0]
     return {
@@ -600,7 +601,7 @@ export function InboxClient() {
       participants: [{ id: 'p_sys', participantType: 'SYSTEM', participantId: 'stuvin_team', role: 'SYSTEM', status: 'ACTIVE' }],
       messages,
     }
-  }, [systemAnnouncements, isEn])
+  }, [systemAnnouncements])
 
   // ─── Fetch conversations list ─────────────────────────────────
   const fetchConversations = useCallback(async () => {
@@ -645,10 +646,13 @@ export function InboxClient() {
           direction: 'INBOUND',
           channel: 'IN_APP',
           purpose: 'TRANSACTIONAL',
-          body: `<strong>${a.title}</strong><br/><br/>${a.body}`,
+          body: a.body,
           bodyPreview: a.summary || a.title,
           senderType: 'SYSTEM',
           receivedAt: a.publishedAt,
+          announcementTitle: a.title,
+          actionUrl: getSafeAnnouncementActionUrl(a.actionUrl),
+          actionLabel: a.actionLabel,
         })),
       }
       setConversations([sysItem, ...items])
@@ -1420,7 +1424,7 @@ export function InboxClient() {
                   const isActive = activeId === c.id
                   const isSys = !!c.isSystem
                   const displayName = isSys ? 'STUVIN' : resolveSubjectName(c.subjectId, c.subjectName)
-                  const lastMsg = c.messages?.[c.messages.length - 1]
+                  const lastMsg = isSys ? c.messages?.[0] : c.messages?.[c.messages.length - 1]
                   const preview = lastMsg?.bodyPreview || lastMsg?.body?.replace(/<[^>]+>/g, '').slice(0, 60) || (isEn ? 'No messages yet' : 'Chưa có tin nhắn')
                   const hasUnread = !isSys && (c.unreadCount || 0) > 0
                   const isHovered = hoveredConvId === c.id
@@ -1935,7 +1939,38 @@ export function InboxClient() {
                           backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-default)', borderRadius: '12px',
                           padding: '20px 22px', boxShadow: '0 1px 4px rgba(0,0,0,0.03)',
                         }}>
+                          {msg.announcementTitle && (
+                            <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '10px', overflowWrap: 'anywhere' }}>
+                              {msg.announcementTitle}
+                            </div>
+                          )}
                           <div style={{ fontSize: '13.5px', lineHeight: '1.65', color: 'var(--text-secondary)', overflowWrap: 'anywhere' }} dangerouslySetInnerHTML={{ __html: sanitizeHtmlContent(msg.body, true) }} />
+                          {(() => {
+                            const safeActionUrl = getSafeAnnouncementActionUrl(msg.actionUrl)
+                            if (!safeActionUrl) return null
+                            const isExternal = /^https:\/\//i.test(safeActionUrl)
+                            return (
+                              <div style={{ marginTop: '14px' }}>
+                                <a
+                                  href={safeActionUrl}
+                                  target={isExternal ? '_blank' : undefined}
+                                  rel={isExternal ? 'noopener noreferrer' : undefined}
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '8px 16px',
+                                    backgroundColor: '#4F46E5',
+                                    color: '#ffffff',
+                                    borderRadius: '6px',
+                                    textDecoration: 'none',
+                                    fontWeight: 600,
+                                    fontSize: '13px',
+                                  }}
+                                >
+                                  {msg.actionLabel || (isEn ? 'Learn more →' : 'Xem chi tiết →')}
+                                </a>
+                              </div>
+                            )
+                          })()}
                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', fontSize: '11.5px', color: 'var(--text-muted)' }}>
                             <EnvelopeSimple size={13} />
                             <span>{isEn ? 'Official Broadcast' : 'Thông báo chính thức'} · {new Date(msg.receivedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span>
@@ -2654,17 +2689,29 @@ export function InboxClient() {
 
         {/* ── Group Message Modal ───────────────────────────── */}
         {showGroupModal && (
-          <div style={{
-            position: 'fixed', inset: 0, zIndex: 99999,
-            backgroundColor: 'rgba(15,23,42,0.45)', backdropFilter: 'blur(3px)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
-          }}>
-            <div style={{
-              backgroundColor: 'var(--bg-surface)', borderRadius: '16px',
-              width: '100%', maxWidth: '660px', maxHeight: '92vh',
-              boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
-              display: 'flex', flexDirection: 'column', overflow: 'hidden',
-            }}>
+          <div
+            onClick={() => setShowGroupModal(false)}
+            style={{
+              position: 'fixed', inset: 0, zIndex: 99999,
+              backgroundColor: 'rgba(15,23,42,0.45)', backdropFilter: 'blur(3px)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              tabIndex={-1}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setShowGroupModal(false)
+              }}
+              style={{
+                backgroundColor: 'var(--bg-surface)', borderRadius: '16px',
+                width: '100%', maxWidth: '660px', maxHeight: '92vh',
+                boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
+                display: 'flex', flexDirection: 'column', overflow: 'hidden',
+              }}
+            >
               {/* Modal header */}
               <div style={{ padding: '18px 24px', borderBottom: '1px solid var(--border-default)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>

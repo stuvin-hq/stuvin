@@ -57,6 +57,21 @@ import {
   scheduleMemberRenewalCron,
   MEMBER_RENEWAL_QUEUE_NAME,
 } from './member-renewal.worker'
+import {
+  createStudioOperationsWorker,
+  scheduleStudioOperationsCron,
+  STUDIO_OPERATIONS_QUEUE_NAME,
+} from './studio-operations.worker'
+import {
+  createGrowthIntelligenceWorker,
+  scheduleGrowthIntelligenceCron,
+  GROWTH_INTELLIGENCE_QUEUE_NAME,
+} from './growth-intelligence.worker'
+import {
+  createDeveloperWebhookWorker,
+  scheduleDeveloperWebhookCron,
+  DEVELOPER_WEBHOOK_QUEUE_NAME,
+} from './developer-webhook.worker'
 
 export * from './queue-registry'
 export * from './outbox-poller.worker'
@@ -71,6 +86,9 @@ export * from './privacy-export-retention.worker'
 export * from './inbox-delivery-poller.worker'
 export * from './stripe-webhook.worker'
 export * from './member-renewal.worker'
+export * from './studio-operations.worker'
+export * from './growth-intelligence.worker'
+export * from './developer-webhook.worker'
 
 export interface WorkerRuntimeState {
   status: 'initializing' | 'healthy' | 'degraded' | 'shutting_down' | 'stopped'
@@ -230,6 +248,21 @@ export class WorkerRuntime {
       this.attachWorkerTelemetry(memberRenewalWorker, MEMBER_RENEWAL_QUEUE_NAME)
       this.workers.set(MEMBER_RENEWAL_QUEUE_NAME, memberRenewalWorker)
 
+      // Worker 9: Studio Operations (Class Reminders, Auto NO_SHOW, Zalo OA 25h Token Refresh)
+      const studioOpsWorker = createStudioOperationsWorker(this.prisma, redisOptions)
+      this.attachWorkerTelemetry(studioOpsWorker, STUDIO_OPERATIONS_QUEUE_NAME)
+      this.workers.set(STUDIO_OPERATIONS_QUEUE_NAME, studioOpsWorker)
+
+      // Worker 10: Growth Intelligence (Health Score, SpotFiller, Reviews, Dunning, Expiry)
+      const growthWorker = createGrowthIntelligenceWorker(this.prisma, redisOptions)
+      this.attachWorkerTelemetry(growthWorker, GROWTH_INTELLIGENCE_QUEUE_NAME)
+      this.workers.set(GROWTH_INTELLIGENCE_QUEUE_NAME, growthWorker)
+
+      // Worker 11: Developer Outbound Webhook Dispatcher (STUVIN API v1)
+      const developerWebhookWorker = createDeveloperWebhookWorker(this.prisma, redisOptions)
+      this.attachWorkerTelemetry(developerWebhookWorker, DEVELOPER_WEBHOOK_QUEUE_NAME)
+      this.workers.set(DEVELOPER_WEBHOOK_QUEUE_NAME, developerWebhookWorker)
+
       this.state.registeredWorkers = Array.from(this.workers.keys())
     } catch (err) {
       console.error('❌ FATAL: Worker registration failed:', err)
@@ -260,6 +293,9 @@ export class WorkerRuntime {
       await scheduleEmailJournalCron(this.queues.get(QUEUE_NAMES.EMAIL_JOURNAL)!)
       await scheduleMarketingDeliveryCron(this.queues.get(QUEUE_NAMES.MARKETING_DELIVERY)!)
       await schedulePrivacyExportRetentionCron(this.queues.get(QUEUE_NAMES.PRIVACY_EXPORT_RETENTION)!)
+      await scheduleStudioOperationsCron(this.queues.get(STUDIO_OPERATIONS_QUEUE_NAME)!)
+      await scheduleGrowthIntelligenceCron(this.queues.get(GROWTH_INTELLIGENCE_QUEUE_NAME)!)
+      await scheduleDeveloperWebhookCron(this.queues.get(DEVELOPER_WEBHOOK_QUEUE_NAME)!)
 
       console.log('✅ All canonical background crons registered with stable job IDs')
     } catch (err) {

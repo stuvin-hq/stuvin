@@ -38,7 +38,10 @@ export class BookingCancelledHandler {
       const cancelled = await tx.enrollment.findFirst({
         where: { id: enrollmentId, organizationId, classScheduleId, classSessionId: classSessionId || null },
       })
-      if (!cancelled || !['CANCELLED', 'CANCELLED_EARLY', 'CANCELLED_LATE'].includes(cancelled.status)) {
+      if (
+        !cancelled ||
+        !['CANCELLED', 'CANCELLED_EARLY', 'CANCELLED_LATE', 'CANCELLED_BY_STUDIO'].includes(cancelled.status)
+      ) {
         return { promoted: false, reason: 'CANCELLATION_NOT_CONFIRMED' }
       }
       if (cancelled.waitlistPosition !== null) {
@@ -79,39 +82,54 @@ export class BookingCancelledHandler {
       ])
       if (confirmed + holds >= schedule.maxCapacity) return { promoted: false, reason: 'CLASS_FULL' }
 
-      const candidate = await tx.enrollment.findFirst({
+      const candidates = await tx.enrollment.findMany({
         where: { ...occurrence, status: 'WAITLISTED', deletedAt: null },
         orderBy: [{ waitlistPosition: 'asc' }, { createdAt: 'asc' }],
       })
-      if (!candidate) return { promoted: false, reason: 'NO_WAITLIST_CANDIDATE' }
+      if (candidates.length === 0) return { promoted: false, reason: 'NO_WAITLIST_CANDIDATE' }
 
-      const customer = await tx.customerProfile.findFirst({
-        where: { id: candidate.customerProfileId, organizationId, deletedAt: null },
-        select: { id: true, fullName: true },
-      })
-      if (!customer) return { promoted: false, reason: 'CUSTOMER_NOT_FOUND' }
+      let candidate: (typeof candidates)[number] | null = null
+      let customer: { id: string; fullName: string } | null = null
+      let entitlement: ReturnType<typeof selectBestEntitlementFEFO> = null
 
-      const guardians = await tx.customerRelationship.findMany({
-        where: {
-          organizationId,
-          relatedCustomerId: customer.id,
-          relationshipType: { in: ['PARENT', 'GUARDIAN'] },
-          status: 'ACTIVE',
-          deletedAt: null,
-        },
-        select: { customerId: true },
-      })
-      const entitlements = await tx.entitlement.findMany({
-        where: {
-          organizationId,
-          customerId: { in: [customer.id, ...guardians.map((guardian) => guardian.customerId)] },
-          status: 'ACTIVE',
-        },
-      })
-      const entitlement = selectBestEntitlementFEFO(entitlements, classStartAt, classEndAt, {
-        offeringId: schedule.offeringId,
-      })
-      if (!entitlement) return { promoted: false, reason: 'NO_VALID_CREDIT' }
+      for (const nextCandidate of candidates) {
+        const nextCustomer = await tx.customerProfile.findFirst({
+          where: { id: nextCandidate.customerProfileId, organizationId, deletedAt: null },
+          select: { id: true, fullName: true },
+        })
+        if (!nextCustomer) continue
+
+        const guardians = await tx.customerRelationship.findMany({
+          where: {
+            organizationId,
+            relatedCustomerId: nextCustomer.id,
+            relationshipType: { in: ['PARENT', 'GUARDIAN'] },
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+          select: { customerId: true },
+        })
+        const entitlements = await tx.entitlement.findMany({
+          where: {
+            organizationId,
+            customerId: { in: [nextCustomer.id, ...guardians.map((guardian) => guardian.customerId)] },
+            status: 'ACTIVE',
+          },
+        })
+        const matchedEntitlement = selectBestEntitlementFEFO(entitlements, classStartAt, classEndAt, {
+          offeringId: schedule.offeringId,
+        })
+        if (matchedEntitlement) {
+          candidate = nextCandidate
+          customer = nextCustomer
+          entitlement = matchedEntitlement
+          break
+        }
+      }
+
+      if (!candidate || !customer || !entitlement) {
+        return { promoted: false, reason: 'NO_VALID_CREDIT' }
+      }
 
       await CreditService.consumeCreditForBooking(tx, {
         organizationId,

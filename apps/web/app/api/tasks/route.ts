@@ -6,7 +6,7 @@
  */
 import { type NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { auth, requirePermission } from '@stuvin/auth'
+import { auth, checkPermission, requirePermission } from '@stuvin/auth'
 import { prisma, withTenantContext, type TaskStatus } from '@stuvin/db'
 import { StaffTaskService } from '@stuvin/team'
 import { requireTenant } from '@/lib/tenant'
@@ -31,11 +31,19 @@ export async function GET(req: NextRequest): Promise<Response> {
     }
 
     const organizationId = tenantCtx.organizationId
-    await requirePermission(session.user.id, organizationId, 'team.read')
-
     const { searchParams } = new URL(req.url)
     const statusParam = searchParams.get('status')
     const searchParam = searchParams.get('q')
+    const customerProfileIdParam = searchParams.get('customerProfileId') || searchParams.get('studentId') || undefined
+
+    const canTeamRead = await checkPermission(session.user.id, organizationId, 'team.read')
+    if (!canTeamRead) {
+      if (customerProfileIdParam) {
+        await requirePermission(session.user.id, organizationId, 'customer.read')
+      } else {
+        await requirePermission(session.user.id, organizationId, 'team.read')
+      }
+    }
 
     // Map status filter
     let statusFilter: TaskStatus | undefined = undefined
@@ -56,6 +64,7 @@ export async function GET(req: NextRequest): Promise<Response> {
               organizationId,
               deletedAt: null,
               ...(statusFilter ? { status: statusFilter } : {}),
+              ...(customerProfileIdParam ? { customerProfileId: customerProfileIdParam } : {}),
               ...(searchParam
                 ? {
                     OR: [
@@ -182,11 +191,18 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
 
     const organizationId = tenantCtx.organizationId
-    await requirePermission(session.user.id, organizationId, 'team.write')
-
     const body = await req.json()
     const { title, description, dueDate, assigneeId, classId, studentId, customerProfileId, sendReminder } = body
     const effectiveCustomerId = customerProfileId || studentId || null
+
+    const canTeamWrite = await checkPermission(session.user.id, organizationId, 'team.write')
+    if (!canTeamWrite) {
+      if (effectiveCustomerId) {
+        await requirePermission(session.user.id, organizationId, 'customer.write')
+      } else {
+        await requirePermission(session.user.id, organizationId, 'team.write')
+      }
+    }
 
     if (!title || typeof title !== 'string' || !title.trim()) {
       return NextResponse.json({ error: 'Tiêu đề công việc là bắt buộc' }, { status: 400 })
@@ -297,12 +313,25 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     }
 
     const organizationId = tenantCtx.organizationId
-    await requirePermission(session.user.id, organizationId, 'team.write')
-
     const body = await req.json()
     const taskId = body.taskId || body.id
     if (!taskId) {
       return NextResponse.json({ error: 'Missing taskId' }, { status: 400 })
+    }
+
+    const canTeamWrite = await checkPermission(session.user.id, organizationId, 'team.write')
+    if (!canTeamWrite) {
+      const existingTask = await withTenantContext(organizationId, (tx) =>
+        tx.staffTask.findFirst({
+          where: { id: taskId, organizationId, deletedAt: null },
+          select: { customerProfileId: true },
+        }),
+      )
+      if (existingTask?.customerProfileId) {
+        await requirePermission(session.user.id, organizationId, 'customer.write')
+      } else {
+        await requirePermission(session.user.id, organizationId, 'team.write')
+      }
     }
 
     let status: TaskStatus | undefined = undefined

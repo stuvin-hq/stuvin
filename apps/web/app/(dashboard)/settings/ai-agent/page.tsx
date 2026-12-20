@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/ui/shared'
 import { AiAgentSettingsSection } from '../components/ai-agent-settings-section'
 
 export const metadata: Metadata = {
-  title: 'AI Support Agent Settings | STUVIN Studio',
+  title: 'AI Support Agent Settings',
   description: 'Configure autonomous 24/7 AI client support, knowledge base FAQs, brand tone, and staff escalation.',
 }
 

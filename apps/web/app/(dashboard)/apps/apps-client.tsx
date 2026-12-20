@@ -52,7 +52,11 @@ import {
 } from '@phosphor-icons/react'
 import { PageHeader } from '@/components/ui/shared'
 import { PLAN_NAMES } from '@/lib/config/plan-display'
-import { TUITION_APPLICATION_ID, TUITION_APPLICATION_METADATA } from '@/lib/config/application-catalog'
+import {
+  getApplicationMetadata,
+  TUITION_APPLICATION_ID,
+  TUITION_APPLICATION_METADATA,
+} from '@/lib/config/application-catalog'
 import { useStudioIdentity, useStudioPermissions } from '@/components/studio-permissions'
 import { matchesScopedPermission } from '@stuvin/auth/permission-match'
 import { applicationQueryKey, changeApplication, readApplicationState, sameApplicationScope, type ApplicationScope, type ApplicationState, type ApplicationAcknowledgement } from '@/lib/application-client'
@@ -111,7 +115,7 @@ const PLAN_COLORS: Record<CommercialTierRequired, { bg: string; text: string; bo
 
 // ── Apps Catalog ──────────────────────────────────────────────────────────
 
-const APPS_CATALOG: AppItem[] = [
+const RAW_APPS_CATALOG: AppItem[] = [
   // ── CORE / FREE ──
   {
     id: 'app-classes',
@@ -185,7 +189,7 @@ const APPS_CATALOG: AppItem[] = [
     iconContainerClass: 'bg-sky-500/12 text-sky-600 dark:bg-sky-500/20 dark:text-sky-400 border border-sky-500/20',
     requiredPlan: 'FREE',
     deepLink: '/appointments',
-    settingsLink: '/settings?tab=offerings&sub=appointments',
+    settingsLink: '/appointments/services',
     features: [
       'Student self-booking from public studio page',
       'Instructor availability windows and buffer time',
@@ -203,29 +207,29 @@ const APPS_CATALOG: AppItem[] = [
     id: 'app-pos',
     name: 'POS Counter Register',
     nameVi: 'Quầy thu ngân POS',
-    tagline: 'Front desk register & in-person payments',
-    taglineVi: 'Bán hàng tại quầy & thanh toán trực tiếp',
-    description: 'Dedicated front desk payment register. Retail inventory, in-person package sales, and gift card issuance with automated VietQR bank reconciliation.',
-    descriptionVi: 'Quầy thanh toán chuyên dụng cho lễ tân. Quản lý bán lẻ, bán gói tập trực tiếp và phát hành thẻ quà tặng kèm đối soát VietQR tự động.',
+    tagline: 'Basic product POS from Starter; discounts, gift cards & inventory from Pro',
+    taglineVi: 'POS bán sản phẩm cơ bản từ Starter; mã giảm giá, thẻ quà & tồn kho từ Pro',
+    description: 'Dedicated front desk payment register. Basic product checkout & VietQR/cash sales are included from Starter; promo codes, gift cards, and retail inventory management unlock from Pro.',
+    descriptionVi: 'Quầy thanh toán chuyên dụng cho lễ tân. Bán sản phẩm cơ bản và thu tiền VietQR/tiền mặt bao gồm từ gói Starter; mã giảm giá, thẻ quà tặng và quản lý tồn kho mở khóa từ gói Pro.',
     category: 'PAYMENTS',
     developer: 'STUVIN Core',
     version: '2.4.0',
     Icon: Storefront,
     iconContainerClass: 'bg-orange-500/12 text-orange-600 dark:bg-orange-500/20 dark:text-orange-400 border border-orange-500/20',
-    requiredPlan: 'FREE',
+    requiredPlan: 'STARTER',
     deepLink: '/pos',
     settingsLink: '/settings?tab=payments',
     features: [
-      'Multi-method payments: VietQR, Cash, Card',
-      'Hardware barcode scanner support (USB/Bluetooth)',
-      'Thermal receipt printing (80mm & 58mm)',
-      'Retail inventory & promo code discounts',
+      'Front-desk product checkout: VietQR, Cash, Card (Starter+)',
+      'Hardware barcode scanner & thermal receipt printing (Starter+)',
+      'Promo code discounts & gift card issuance (Pro+)',
+      'Retail inventory & stock adjustments (Pro+)',
     ],
     featuresVi: [
-      'Đa phương thức thanh toán: VietQR, Tiền mặt, Thẻ',
-      'Hỗ trợ máy quét mã vạch (USB/Bluetooth)',
-      'In hóa đơn nhiệt khổ 80mm & 58mm',
-      'Quản lý tồn kho bán lẻ & mã giảm giá',
+      'Thanh toán tại quầy: VietQR, Tiền mặt, Thẻ (từ Starter)',
+      'Hỗ trợ máy quét mã vạch & in hóa đơn nhiệt 80mm/58mm (từ Starter)',
+      'Mã giảm giá, ưu đãi & phát hành thẻ quà tặng (từ Pro)',
+      'Quản lý tồn kho bán lẻ chuyên sâu (từ Pro)',
     ],
   },
   {
@@ -287,31 +291,31 @@ const APPS_CATALOG: AppItem[] = [
   // ── STARTER ──
   {
     id: 'app-memberships',
-    name: 'Memberships & Recurring Billing',
-    nameVi: 'Gói hội viên & Thu phí định kỳ',
-    tagline: 'Automated recurring membership packages',
-    taglineVi: 'Gói hội viên tự động gia hạn định kỳ',
-    description: 'Create and manage recurring membership plans with automatic billing. Track member status, apply discounts, and handle pause/cancel requests with smart dunning.',
-    descriptionVi: 'Tạo và quản lý các gói hội viên gia hạn tự động. Theo dõi trạng thái hội viên, áp dụng ưu đãi, xử lý tạm dừng/hủy gói và nhắc thanh toán thông minh.',
+    name: 'Memberships & Packages',
+    nameVi: 'Gói hội viên & Thẻ tập',
+    tagline: 'Up to 3 plan types on Free; unlimited recurring & freeze from Starter',
+    taglineVi: '≤ 3 loại thẻ ở gói Free; không giới hạn & gia hạn tự động từ Starter',
+    description: 'Create and manage membership plans and class packs. Free includes up to 3 membership types; Starter+ unlocks unlimited plan types, automated recurring billing, and membership freeze.',
+    descriptionVi: 'Tạo và quản lý các gói thẻ tập & hội viên. Gói Free hỗ trợ tối đa 3 loại thẻ; từ Starter mở khóa không giới hạn loại thẻ, gia hạn tự động và bảo lưu gói tập.',
     category: 'PAYMENTS',
     developer: 'STUVIN Core',
     version: '2.1.0',
     Icon: CreditCard,
     iconContainerClass: 'bg-emerald-500/12 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400 border border-emerald-500/20',
-    requiredPlan: 'STARTER',
+    requiredPlan: 'FREE',
     deepLink: '/memberships',
-    settingsLink: '/settings?tab=memberships',
+    settingsLink: '/settings?tab=policies',
     features: [
-      'Automated monthly/weekly recurring billing',
-      'Membership pause, cancel, and reinstatement flows',
-      'Smart dunning for failed payment retries',
-      'Member-only access gates for classes and content',
+      'Create class packs & membership types (≤ 3 on Free, unlimited on Starter+)',
+      'Automated monthly/weekly recurring billing (Starter+)',
+      'Membership freeze, cancel, and reinstatement flows (Starter+)',
+      'Smart dunning for failed payment retries (Pro+)',
     ],
     featuresVi: [
-      'Tự động lập hóa đơn định kỳ hàng tháng/hàng tuần',
-      'Quy trình tạm dừng, hủy và kích hoạt lại gói hội viên',
-      'Tự động nhắc và thử thu lại các giao dịch thanh toán lỗi',
-      'Giới hạn quyền tham gia lớp hoặc nội dung dành riêng cho hội viên',
+      'Tạo gói thẻ tập & hội viên (≤ 3 loại ở Free, không giới hạn từ Starter)',
+      'Tự động lập hóa đơn định kỳ hàng tháng/tuần (từ Starter)',
+      'Bảo lưu, tạm dừng và kích hoạt lại gói hội viên (từ Starter)',
+      'Tự động nhắc và thử thu lại giao dịch lỗi (từ Pro)',
     ],
   },
   {
@@ -327,9 +331,9 @@ const APPS_CATALOG: AppItem[] = [
     version: '2.1.0',
     Icon: Tray,
     iconContainerClass: 'bg-teal-500/12 text-teal-600 dark:bg-teal-500/20 dark:text-teal-400 border border-teal-500/20',
-    requiredPlan: 'STARTER',
+    requiredPlan: 'PRO',
     deepLink: '/inbox',
-    settingsLink: '/settings?tab=messaging',
+    settingsLink: '/settings/messaging',
     features: [
       '2-way messaging with customers and prospective leads',
       'Internal team notes between instructors and staff',
@@ -356,9 +360,9 @@ const APPS_CATALOG: AppItem[] = [
     version: '2.0.1',
     Icon: Money,
     iconContainerClass: 'bg-green-500/12 text-green-600 dark:bg-green-500/20 dark:text-green-400 border border-green-500/20',
-    requiredPlan: 'STARTER',
+    requiredPlan: 'PRO',
     deepLink: '/payroll',
-    settingsLink: '/payroll?tab=pay-rates',
+    settingsLink: '/payroll/pay-rates',
     features: [
       'Immutable attendance lock during payroll settlement',
       'Base pay per class, tiered hourly, or % revenue split',
@@ -383,9 +387,9 @@ const APPS_CATALOG: AppItem[] = [
     version: '1.6.0',
     Icon: Target,
     iconContainerClass: 'bg-amber-500/12 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400 border border-amber-500/20',
-    requiredPlan: 'STARTER',
+    requiredPlan: 'PRO',
     deepLink: '/marketing/leads',
-    settingsLink: '/marketing/leads',
+    settingsLink: '/settings/lead-pipelines',
     features: [
       'Lead capture forms embeddable on your website',
       'Facebook & Instagram ad lead sync',
@@ -442,9 +446,8 @@ const APPS_CATALOG: AppItem[] = [
     Icon: Medal,
     iconContainerClass: 'bg-rose-500/12 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400 border border-rose-500/20',
     requiredPlan: 'STARTER',
-    deepLink: '/customers?view=belts',
-    settingsLink: '/settings?tab=offerings&sub=levels',
-    comingSoon: true,
+    deepLink: '/customers/belts',
+    settingsLink: '/customers/belts?tab=tracks',
     features: [
       'Customizable belt/level hierarchies',
       'Automated promotion eligibility alerts',
@@ -471,7 +474,7 @@ const APPS_CATALOG: AppItem[] = [
     version: '1.0.5',
     Icon: Handshake,
     iconContainerClass: 'bg-orange-500/12 text-orange-600 dark:bg-orange-500/20 dark:text-orange-400 border border-orange-500/20',
-    requiredPlan: 'STARTER',
+    requiredPlan: 'PRO',
     deepLink: '/customer-referrals',
     settingsLink: '/customer-referrals',
     features: [
@@ -490,18 +493,18 @@ const APPS_CATALOG: AppItem[] = [
     id: 'app-marketing-automations',
     name: 'Smart Marketing Automations',
     nameVi: 'Tự động hóa Marketing thông minh',
-    tagline: 'Automated customer lifecycle messaging workflows',
-    taglineVi: 'Chuỗi tin nhắn chăm sóc học viên tự động',
-    description: 'Build automated event-based campaigns: New customer onboarding, 7-day renewal reminders, birthday greetings, and win-back campaigns for inactive clients.',
-    descriptionVi: 'Xây dựng kịch bản chăm sóc tự động theo sự kiện: chào mừng học viên mới, nhắc gia hạn trước 7 ngày, chúc mừng sinh nhật và mời quay lại tập luyện.',
+    tagline: 'Up to 3 workflows on Starter; unlimited on Pro & Scale',
+    taglineVi: 'Tối đa 3 quy trình ở Starter; không giới hạn từ gói Pro',
+    description: 'Build automated event-based campaigns: New customer onboarding, 7-day renewal reminders, birthday greetings, and win-back campaigns. Starter includes up to 3 workflows; Pro & Scale unlock unlimited automations.',
+    descriptionVi: 'Xây dựng kịch bản chăm sóc tự động theo sự kiện: chào mừng học viên mới, nhắc gia hạn trước 7 ngày, chúc mừng sinh nhật và mời quay lại. Starter gồm tối đa 3 quy trình; Pro & Scale không giới hạn.',
     category: 'MARKETING',
     developer: 'STUVIN Core',
     version: '1.8.2',
     Icon: Lightning,
     iconContainerClass: 'bg-orange-500/12 text-orange-600 dark:bg-orange-500/20 dark:text-orange-400 border border-orange-500/20',
-    requiredPlan: 'PRO',
+    requiredPlan: 'STARTER',
     deepLink: '/marketing/automations',
-    settingsLink: '/settings?tab=messaging',
+    settingsLink: '/settings/messaging',
     features: [
       'Visual Canvas workflow automation builder',
       'Trigger by check-in events & package renewal dates',
@@ -530,7 +533,7 @@ const APPS_CATALOG: AppItem[] = [
     iconContainerClass: 'bg-amber-500/12 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400 border border-amber-500/20',
     requiredPlan: 'PRO',
     deepLink: '/marketing/spotfiller',
-    settingsLink: '/settings?tab=offerings&sub=price-rules',
+    settingsLink: '/marketing/spotfiller',
     features: [
       'Customizable occupancy thresholds by class type',
       'Automated push notifications & Zalo ZNS alerts',
@@ -615,7 +618,7 @@ const APPS_CATALOG: AppItem[] = [
     iconContainerClass: 'bg-amber-500/12 text-amber-600 dark:bg-amber-500/20 dark:text-amber-400 border border-amber-500/20',
     requiredPlan: 'PRO',
     deepLink: '/marketing/reviews',
-    settingsLink: '/settings?tab=reviews',
+    settingsLink: '/marketing/reviews',
     features: [
       'Automated post-class review request via SMS or email',
       'Review moderation and response workflow',
@@ -671,7 +674,7 @@ const APPS_CATALOG: AppItem[] = [
     version: '1.0.0',
     Icon: Robot,
     iconContainerClass: 'bg-sky-500/12 text-sky-600 dark:bg-sky-500/20 dark:text-sky-400 border border-sky-500/20',
-    requiredPlan: 'PRO',
+    requiredPlan: 'STARTER',
     deepLink: '/settings?tab=ai-agent',
     settingsLink: '/settings?tab=ai-agent',
     features: [
@@ -687,35 +690,39 @@ const APPS_CATALOG: AppItem[] = [
       'Bảng theo dõi chất lượng phản hồi và cải tiến liên tục',
     ],
   },
-  // ── SCALE ──
   {
     id: 'app-custom-domain',
-    name: 'Custom Domain & White-Label Portal',
-    nameVi: 'Tên miền riêng & Cổng thương hiệu độc lập',
-    tagline: 'Custom branded domain & member portal',
-    taglineVi: 'Tên miền riêng & giao diện mang trọn thương hiệu studio',
-    description: 'Host your booking portal and client app on your own custom domain (e.g. portal.mystudio.com) with automated SSL encryption and full white-label branding.',
-    descriptionVi: 'Vận hành cổng đặt lịch và ứng dụng học viên trên tên miền riêng của studio (VD: portal.mystudio.vn) với chứng chỉ SSL tự động và nhận diện thương hiệu toàn diện.',
+    name: 'Custom Domain & Branding Portal',
+    nameVi: 'Tên miền riêng & Cổng thương hiệu Studio',
+    tagline: 'Custom domain from Starter; White-label included from Pro',
+    taglineVi: 'Tên miền riêng từ gói Starter; gỡ nhãn STUVIN từ gói Pro',
+    description: 'Host your booking portal and client app on your own custom domain (e.g. portal.mystudio.com) with automated SSL encryption. Full White-label branding removal is included in Pro & Scale (or via Starter Add-on).',
+    descriptionVi: 'Vận hành cổng đặt lịch và ứng dụng học viên trên tên miền riêng của studio (VD: portal.mystudio.vn) với chứng chỉ SSL tự động. Gỡ hoàn toàn nhãn STUVIN (White-label) được bao gồm từ gói Pro trở lên (hoặc mua Add-on cho Starter).',
     category: 'STUDENTS',
     developer: 'STUVIN Platform',
     version: '1.5.0',
     Icon: Globe,
     iconContainerClass: 'bg-sky-500/12 text-sky-600 dark:bg-sky-500/20 dark:text-sky-400 border border-sky-500/20',
-    requiredPlan: 'SCALE',
+    requiredPlan: 'STARTER',
     deepLink: '/settings/custom-domain',
     settingsLink: '/settings/custom-domain',
     features: [
-      'CNAME & automated Let\'s Encrypt SSL provisioning',
-      'Full white-label branding without STUVIN badges',
+      'CNAME & automated Let\'s Encrypt SSL provisioning (Starter+)',
+      'Full White-label branding removal without STUVIN badges (Pro+ or Starter Add-on)',
       'Custom favicon, OpenGraph metadata, and studio colors',
     ],
     featuresVi: [
-      'Cấu hình CNAME & tự động cấp chứng chỉ bảo mật SSL',
-      'Gỡ bỏ nhãn STUVIN để đồng bộ hoàn toàn thương hiệu riêng',
+      'Cấu hình CNAME & tự động cấp chứng chỉ bảo mật SSL (từ gói Starter)',
+      'Gỡ bỏ nhãn STUVIN để đồng bộ thương hiệu riêng (gói Pro+ hoặc Add-on Starter)',
       'Tùy chỉnh biểu tượng, thẻ chia sẻ mạng xã hội và màu sắc studio',
     ],
   },
 ]
+
+const APPS_CATALOG: AppItem[] = RAW_APPS_CATALOG.map((app) => ({
+  ...app,
+  requiredPlan: getApplicationMetadata(app.id)?.requiredPlan ?? app.requiredPlan,
+}))
 
 // ── Components ────────────────────────────────────────────────────────────
 
@@ -779,7 +786,7 @@ function AppDetailModal({
   const displayDescription = isEn ? app.description : (app.descriptionVi ?? app.description)
   const displayFeatures = isEn ? app.features : (app.featuresVi ?? app.features)
 
-  if (app.id === 'app-customer-referrals') {
+  if (app.id === 'app-referrals') {
     return (
       <div
         className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
@@ -938,24 +945,54 @@ function AppDetailModal({
               <div className="text-xs text-[var(--text-muted)]">
                 {isEn ? (
                   <>
-                    <span className="font-semibold text-[var(--text-primary)]">Included</span> on Starter &amp; Pro
+                    <span className="font-semibold text-[var(--text-primary)]">Included</span> on Pro &amp; Scale
                   </>
                 ) : (
                   <>
-                    <span className="font-semibold text-[var(--text-primary)]">Bao gồm</span> trong gói Starter &amp; Pro
+                    <span className="font-semibold text-[var(--text-primary)]">Bao gồm</span> trong gói Pro &amp; Scale
                   </>
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
-                <Link
-                  href="/customer-referrals"
-                  onClick={onClose}
-                  className="px-5 py-2.5 rounded-xl bg-[#5B52D6] hover:bg-[#4d44c7] text-white text-xs font-bold transition-all shadow-sm no-underline inline-flex items-center gap-1.5"
-                >
-                  <span>{isEn ? 'Open app configuration' : 'Mở cấu hình ứng dụng'}</span>
-                  <ArrowSquareOut size={14} weight="bold" />
-                </Link>
+              <div className="flex items-center gap-2 flex-wrap">
+                {isActive ? (
+                  <>
+                    <Link
+                      href="/customer-referrals"
+                      onClick={event => { if (isPending) event.preventDefault(); else onClose() }}
+                      className="px-4 py-2.5 rounded-xl bg-[#5B52D6] hover:bg-[#4d44c7] text-white text-xs font-bold transition-all shadow-sm no-underline inline-flex items-center gap-1.5"
+                    >
+                      <span>{isEn ? 'Open app configuration' : 'Mở cấu hình ứng dụng'}</span>
+                      <ArrowSquareOut size={14} weight="bold" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={onDeactivate}
+                      disabled={!canManageApps || isPending}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--state-danger-border)] bg-[var(--state-danger-bg)] text-[var(--state-danger-text)] hover:opacity-90 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      <ProhibitInset size={14} weight="bold" />
+                      {isPending ? (isEn ? 'Deactivating...' : 'Đang tắt...') : (isEn ? 'Deactivate' : 'Tắt ứng dụng')}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onActivate}
+                    disabled={!canManageApps || !isEligible || isPending}
+                    className={`px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer ${
+                      isEligible
+                        ? 'bg-[#5B52D6] hover:bg-[#4d44c7] text-white'
+                        : 'bg-[var(--bg-surface-muted)] text-[var(--text-muted)] cursor-not-allowed'
+                    } disabled:opacity-60`}
+                  >
+                    {isPending
+                      ? (isEn ? 'Activating...' : 'Đang kích hoạt...')
+                      : isEligible
+                        ? (isEn ? 'Activate' : 'Kích hoạt')
+                        : `${isEn ? 'Requires' : 'Yêu cầu gói'} ${PLAN_NAMES[app.requiredPlan]}`}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1342,8 +1379,10 @@ function AppsClientContent() {
   })
 
   const activeCount = useMemo(() => {
-    return APPS_CATALOG.filter((app) => !app.comingSoon && Boolean(activeApps[app.id])).length
-  }, [activeApps])
+    return APPS_CATALOG.filter(
+      (app) => !app.comingSoon && isPlanEligible(app.requiredPlan) && Boolean(activeApps[app.id]),
+    ).length
+  }, [activeApps, isPlanEligible])
 
   const filteredApps = useMemo(() => {
     return APPS_CATALOG.filter((app) => {
@@ -1351,7 +1390,7 @@ function AppsClientContent() {
         activeCategory === 'ALL'
           ? true
           : activeCategory === 'ACTIVE'
-          ? !app.comingSoon && Boolean(activeApps[app.id])
+          ? !app.comingSoon && isPlanEligible(app.requiredPlan) && Boolean(activeApps[app.id])
           : app.category === activeCategory
       const q = searchTerm.trim().toLowerCase()
       const matchesSearch =
@@ -1364,7 +1403,7 @@ function AppsClientContent() {
         (app.descriptionVi ?? '').toLowerCase().includes(q)
       return matchesCat && matchesSearch
     })
-  }, [activeCategory, searchTerm, activeApps])
+  }, [activeCategory, searchTerm, activeApps, isPlanEligible])
 
   const isPending =
     activateMutation.isPending || deactivateMutation.isPending
@@ -1550,7 +1589,7 @@ function AppsClientContent() {
                   isEn={isEn}
                   key={app.id}
                   app={app}
-                  isActive={!app.comingSoon && Boolean(activeApps[app.id])}
+                  isActive={!app.comingSoon && isPlanEligible(app.requiredPlan) && Boolean(activeApps[app.id])}
                   isEligible={isPlanEligible(app.requiredPlan)}
                   onOpen={() => setSelectedApp(app)}
                 />
@@ -1581,7 +1620,7 @@ function AppsClientContent() {
       {selectedApp && currentPlan !== null && (
         <AppDetailModal
           app={selectedApp}
-          isActive={!selectedApp.comingSoon && Boolean(activeApps[selectedApp.id])}
+          isActive={!selectedApp.comingSoon && isPlanEligible(selectedApp.requiredPlan) && Boolean(activeApps[selectedApp.id])}
           isEligible={isPlanEligible(selectedApp.requiredPlan)}
           currentPlan={currentPlan}
           isEn={isEn}

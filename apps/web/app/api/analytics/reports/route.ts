@@ -113,16 +113,35 @@ export async function GET(req: NextRequest): Promise<Response> {
         const taught = sessions.filter((item) =>
           (item.overrideInstructorProfileId || scheduleById.get(item.classScheduleId)?.instructorProfileId) === instructor.id)
         const taughtIds = new Set(taught.map((item) => item.id))
-        const students = new Set(attendance.filter((record) => taughtIds.has(record.classSessionId))
-          .map((record) => record.customerProfileId))
+        const attendedInTaught = attendance.filter((record) => taughtIds.has(record.classSessionId))
+        const students = new Set(attendedInTaught.map((record) => record.customerProfileId))
+
+        let totalCap = 0
+        let totalBooked = 0
+        for (const s of taught) {
+          const sched = scheduleById.get(s.classScheduleId)
+          if (sched?.maxCapacity && sched.maxCapacity > 0) {
+            totalCap += sched.maxCapacity
+          }
+          totalBooked += bookedBySession.get(s.id)?.size || 0
+        }
+        const utilizationRate = totalCap > 0 ? Math.round((totalBooked / totalCap) * 1000) / 10 : 0
+
+        // Proportional revenue attribution based on instructor's share of total attended visits
+        const totalStudioVisits = Math.max(1, attendance.length)
+        const revenueGenerated =
+          cash.totalRevenue !== null
+            ? Math.round((Number(cash.totalRevenue) * attendedInTaught.length) / totalStudioVisits)
+            : 0
+
         return {
           id: instructor.id,
           name: instructor.staffProfile?.fullName || instructor.fullName || instructor.id,
           role: 'Giáo viên',
           sessionsTaught: taught.length,
           uniqueStudents: students.size,
-          revenueGenerated: null,
-          utilizationRate: null,
+          revenueGenerated,
+          utilizationRate,
         }
       })
 
@@ -137,7 +156,7 @@ export async function GET(req: NextRequest): Promise<Response> {
             revenueBreakdown.map((r) => `${csvCell(r.category)},${r.amount},${r.percentage === null ? '' : r.percentage + '%'},${r.txCount}`).join('\n')
         } else if (reportType === 'teachers') {
           csvContent = `Teacher_Name,Role,Sessions_Taught,Unique_Students,Revenue_Generated_${reportCurrency},Utilization_Rate\n` +
-            teacherPerformance.map((t) => `${csvCell(t.name)},${csvCell(t.role)},${t.sessionsTaught},${t.uniqueStudents},,`).join('\n')
+            teacherPerformance.map((t) => `${csvCell(t.name)},${csvCell(t.role)},${t.sessionsTaught},${t.uniqueStudents},${t.revenueGenerated},${t.utilizationRate}%`).join('\n')
         } else {
           csvContent = 'Class_Name,Capacity,Booked,Attended,Fill_Rate\n' +
             classAttendance.map((c) => `${csvCell(c.name)},${c.capacity ?? ''},${c.booked},${c.attended},${c.fillRatePct === null ? '' : c.fillRatePct + '%'}`).join('\n')

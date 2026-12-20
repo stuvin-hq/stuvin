@@ -1,7 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import {
+  CheckCircle,
+  MagnifyingGlass,
+  ShieldCheck,
+  WarningCircle,
+} from "@phosphor-icons/react";
 import type { EmailVerificationView } from "@/lib/email-journal-types";
 import styles from "./email-journal.module.css";
+
 function status(value: string, en: boolean) {
   const names: Record<string, [string, string]> = {
     VERIFIED: ["Bằng chứng khớp", "Evidence matched"],
@@ -16,6 +23,7 @@ function status(value: string, en: boolean) {
   };
   return names[value.toUpperCase()]?.[en ? 1 : 0] ?? value;
 }
+
 function validProof(value: unknown): value is EmailVerificationView {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
@@ -82,6 +90,7 @@ export function EmailProviderReview({
   const active = useRef<AbortController | null>(null);
   const busy = useRef(false);
   useEffect(() => () => active.current?.abort(), []);
+
   async function perform(action: "verify" | "resolve") {
     if (busy.current) return;
     busy.current = true;
@@ -161,79 +170,102 @@ export function EmailProviderReview({
       if (!request.signal.aborted) setPending(false);
     }
   }
+
   return (
     <section
       className={styles.verification}
       aria-labelledby="email-provider-review-title"
     >
       <h3 id="email-provider-review-title">
-        {en ? "Verify with provider" : "Xác minh với nhà cung cấp"}
+        <ShieldCheck size={16} weight="bold" aria-hidden="true" />
+        <span>{en ? "Verify with provider" : "Xác minh với nhà cung cấp"}</span>
       </h3>
       <p>
         {en
           ? "Check the provider record, then apply the verified result. This does not send another email."
           : "Kiểm tra bản ghi của nhà cung cấp, sau đó áp dụng kết quả đã xác minh. Thao tác này không gửi thêm email."}
       </p>
-      <label>
-        {en
-          ? "Additional provider message ID (if the original response was lost)"
-          : "Mã thư provider bổ sung (nếu đã mất phản hồi gửi)"}
-        <input
-          value={providerId}
-          onChange={(event) => {
-            setProviderId(event.target.value);
-            setProof(null);
-          }}
-          maxLength={256}
-          autoComplete="off"
-          disabled={pending}
-        />
-      </label>
-      <button
-        type="button"
-        onClick={() => void perform("verify")}
-        disabled={pending || loading}
-      >
-        {pending
-          ? en
-            ? "Processing…"
-            : "Đang xử lý…"
-          : en
-            ? "Check provider"
-            : "Kiểm tra với nhà cung cấp"}
-      </button>
+
+      <div className={styles.verificationForm}>
+        <label>
+          <span>
+            {en
+              ? "Additional provider message ID (if the original response was lost)"
+              : "Mã thư provider bổ sung (nếu đã mất phản hồi gửi)"}
+          </span>
+          <input
+            value={providerId}
+            onChange={(event) => {
+              setProviderId(event.target.value);
+              setProof(null);
+            }}
+            placeholder="re_..."
+            maxLength={256}
+            autoComplete="off"
+            disabled={pending}
+          />
+        </label>
+        <button
+          type="button"
+          className={styles.btnPrimary}
+          onClick={() => void perform("verify")}
+          disabled={pending || loading}
+        >
+          <MagnifyingGlass size={15} weight="bold" aria-hidden="true" />
+          {pending
+            ? en
+              ? "Processing…"
+              : "Đang xử lý…"
+            : en
+              ? "Check provider"
+              : "Kiểm tra với nhà cung cấp"}
+        </button>
+      </div>
+
       {error ? (
         <p role="alert" className={styles.error}>
-          {error}
+          <WarningCircle size={17} weight="bold" aria-hidden="true" />
+          <span>{error}</span>
         </p>
       ) : null}
-      {message ? <p role="status">{message}</p> : null}
+
+      {message ? (
+        <p role="status" className={styles.statusNote}>
+          {message}
+        </p>
+      ) : null}
+
       {proof ? (
-        <div className={styles.notice}>
+        <div className={styles.proofBox}>
           <p>
             {en ? "Provider result" : "Kết quả provider"}:{" "}
             <strong>{status(proof.proposedState ?? proof.outcome, en)}</strong>
           </p>
-          <p>
+          <p className={styles.monoValue}>
             {en ? "Provider message ID" : "Mã thư nhà cung cấp"}:{" "}
             {proof.providerMessageId ?? "—"}
           </p>
-          {proof.errorCode ? <p>{proof.errorCode}</p> : null}
+          {proof.errorCode ? <p className={styles.monoValue}>{proof.errorCode}</p> : null}
           <p>
             {en ? "Verified at" : "Kiểm tra lúc"}: {date(proof.checkedAt)} ·{" "}
             {en ? "Valid until" : "Hiệu lực đến"}: {date(proof.expiresAt)}
           </p>
           {proof.outcome === "VERIFIED" && !proof.appliedAt ? (
-            <button
-              type="button"
-              disabled={pending || loading}
-              onClick={() => void perform("resolve")}
-            >
-              {en ? "Apply verified result" : "Áp dụng kết quả đã xác minh"}
-            </button>
+            <div className={styles.proofActions}>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                disabled={pending || loading}
+                onClick={() => void perform("resolve")}
+              >
+                <CheckCircle size={15} weight="bold" aria-hidden="true" />
+                {en ? "Apply verified result" : "Áp dụng kết quả đã xác minh"}
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}
+
       {verifications.length ? (
         <>
           <h3>
@@ -246,7 +278,7 @@ export function EmailProviderReview({
                   {status(row.outcome, en)}
                   {row.lastEvent ? ` · ${status(row.lastEvent, en)}` : ""}
                 </strong>
-                <span>
+                <span className={styles.monoValue}>
                   {date(row.checkedAt)} · {row.providerMessageId ?? "—"}
                 </span>
                 {row.errorCode ? <code>{row.errorCode}</code> : null}
@@ -258,6 +290,8 @@ export function EmailProviderReview({
                 ) : row.outcome === "VERIFIED" ? (
                   <button
                     type="button"
+                    className={styles.btnReview}
+                    style={{ marginTop: 6 }}
                     disabled={pending || loading}
                     onClick={() => {
                       setProof(row);
@@ -273,10 +307,18 @@ export function EmailProviderReview({
           </ol>
         </>
       ) : null}
+
       {hasEarlier ? (
-        <button type="button" disabled={pending || loading} onClick={onEarlier}>
-          {en ? "Load earlier verifications" : "Xem các lần xác minh trước"}
-        </button>
+        <div>
+          <button
+            type="button"
+            className={styles.btnSecondary}
+            disabled={pending || loading}
+            onClick={onEarlier}
+          >
+            {en ? "Load earlier verifications" : "Xem các lần xác minh trước"}
+          </button>
+        </div>
       ) : null}
     </section>
   );

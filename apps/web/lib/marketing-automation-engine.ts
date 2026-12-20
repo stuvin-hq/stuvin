@@ -5,6 +5,55 @@
  * Supports: Trial ending, Birthday, No attendance, Membership expiry, Payment failed across Email/SMS/Zalo/Push
  */
 import { withTenantContext } from '@stuvin/db'
+import { routeAndSendSms } from '@stuvin/inbox'
+import { resolveDirectEmailTransport } from '@/lib/email-delivery-service'
+
+async function dispatchExternalChannelMessage(params: {
+  organizationId: string
+  channel: string
+  orgName: string
+  orgMessagingConfig: Parameters<typeof routeAndSendSms>[0]['config'] | null
+  phone: string | null
+  email: string | null
+  title: string
+  body: string
+  idempotencyKey: string
+}): Promise<boolean> {
+  const ch = params.channel.toUpperCase()
+  if ((ch === 'ZALO' || ch === 'SMS') && params.phone && params.orgMessagingConfig) {
+    const res = await routeAndSendSms({
+      smsInput: {
+        deliveryId: params.idempotencyKey,
+        idempotencyKey: params.idempotencyKey,
+        recipientId: params.phone,
+        recipientPhone: params.phone,
+        body: `[${params.orgName}] ${params.title}\n${params.body}`,
+        organizationId: params.organizationId,
+        conversationId: `auto:${params.idempotencyKey}`,
+        messageId: params.idempotencyKey,
+      },
+      config: params.orgMessagingConfig,
+    }).catch(() => ({ success: false }))
+    return Boolean(res.success)
+  }
+  if (ch === 'EMAIL' && params.email) {
+    const direct = resolveDirectEmailTransport()
+    if (!direct) return false
+    const res = await direct.transport
+      .send(
+        {
+          from: direct.sender,
+          to: params.email,
+          subject: `[${params.orgName}] ${params.title} - STUVIN`,
+          html: `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:24px;"><h2>${params.title}</h2><p>${params.body}</p><p style="color:#6b7280;font-size:12px;">${params.orgName} • Powered by STUVIN</p></div>`,
+        },
+        params.idempotencyKey,
+      )
+      .catch(() => null)
+    return res?.state === 'SENT'
+  }
+  return false
+}
 
 export interface AutomationExecutionReport {
   organizationId: string
@@ -26,7 +75,7 @@ export interface AutomationExecutionReport {
 export async function processMarketingAutomationTriggers(
   organizationId: string,
 ): Promise<AutomationExecutionReport> {
-  return await withTenantContext(organizationId, async (tx) => {
+  const txResult = await withTenantContext(organizationId, async (tx) => {
     // 1. Seed canonical rules if none exist
     const existingRules = await tx.marketingAutomationRule.findMany({
       where: { organizationId },
@@ -88,6 +137,21 @@ export async function processMarketingAutomationTriggers(
         ],
       })
     }
+
+    // Load org messaging config + name once for real Zalo/SMS/Email external dispatch
+    const [orgInfo, orgMessagingConfig] = await Promise.all([
+      tx.organization.findUnique({ where: { id: organizationId }, select: { name: true } }),
+      tx.orgMessagingConfig.findUnique({ where: { organizationId } }),
+    ])
+    const orgName = orgInfo?.name || 'STUVIN Studio'
+    const outboundQueue: Array<{
+      channel: string
+      phone: string | null
+      email: string | null
+      title: string
+      body: string
+      idempotencyKey: string
+    }> = []
 
     const activeRules = await tx.marketingAutomationRule.findMany({
       where: { organizationId, isActive: true },
@@ -212,28 +276,37 @@ export async function processMarketingAutomationTriggers(
             const title = bdayRule.templateTitle.replace('{{name}}', cp.fullName)
             const body = bdayRule.templateBody.replace('{{name}}', cp.fullName)
 
-            await tx.notification.upsert({
-              where: { idempotencyKey: `auto:bday:${cp.id}:${now.getFullYear()}` },
-              update: { title, body },
-              create: {
-                organizationId,
-                recipientUserId: cp.userId || null,
-                recipientCustomerProfileId: cp.id,
-                type: 'AUTOMATION_BIRTHDAY',
+            const idemKey = `auto:bday:${cp.id}:${now.getFullYear()}`
+            const existingNotif = await tx.notification.findUnique({ where: { idempotencyKey: idemKey }, select: { id: true } })
+            if (!existingNotif) {
+              await tx.notification.create({
+                data: {
+                  organizationId,
+                  recipientUserId: cp.userId || null,
+                  recipientCustomerProfileId: cp.id,
+                  type: 'AUTOMATION_BIRTHDAY',
+                  title,
+                  body,
+                  idempotencyKey: idemKey,
+                },
+              })
+              outboundQueue.push({
+                channel: bdayRule.channel,
+                phone: cp.phone ?? null,
+                email: cp.email ?? null,
                 title,
                 body,
-                idempotencyKey: `auto:bday:${cp.id}:${now.getFullYear()}`,
-              },
-            })
-
-            details.push({
-              triggerType: 'BIRTHDAY',
-              channel: bdayRule.channel,
-              recipientName: cp.fullName,
-              recipientEmail: cp.email,
-              title,
-            })
-            dispatchedCount++
+                idempotencyKey: idemKey,
+              })
+              details.push({
+                triggerType: 'BIRTHDAY',
+                channel: bdayRule.channel,
+                recipientName: cp.fullName,
+                recipientEmail: cp.email,
+                title,
+              })
+              dispatchedCount++
+            }
           }
         }
       }
@@ -255,40 +328,48 @@ export async function processMarketingAutomationTriggers(
           })
         } else {
           const lastBooking = await tx.enrollment.findFirst({
-            where: { customerProfileId: cp.id, status: { in: ['ATTENDED', 'BOOKED'] } },
+            where: { customerProfileId: cp.id, status: { in: ['ATTENDED', 'BOOKED', 'ACTIVE'] } },
             orderBy: { createdAt: 'desc' },
           })
 
-          const daysSince = lastBooking
-            ? Math.floor((Date.now() - new Date(lastBooking.createdAt).getTime()) / (1000 * 60 * 60 * 24))
-            : 20
+          // Do not spam brand-new customers with zero bookings until they exceed the inactivity threshold since signup
+          const referenceDate = lastBooking ? new Date(lastBooking.createdAt) : new Date(cp.createdAt)
+          const daysSince = Math.floor((Date.now() - referenceDate.getTime()) / (1000 * 60 * 60 * 24))
 
           if (daysSince >= (noAttRule.triggerDaysOffset || 14)) {
             const title = noAttRule.templateTitle.replace('{{name}}', cp.fullName)
             const body = noAttRule.templateBody.replace('{{name}}', cp.fullName)
-
-            await tx.notification.upsert({
-              where: { idempotencyKey: `auto:noatt:${cp.id}:${now.toISOString().slice(0, 10)}` },
-              update: { title, body },
-              create: {
-                organizationId,
-                recipientUserId: cp.userId || null,
-                recipientCustomerProfileId: cp.id,
-                type: 'AUTOMATION_NO_ATTENDANCE',
+            const idemKey = `auto:noatt:${cp.id}:${now.toISOString().slice(0, 10)}`
+            const existingNotif = await tx.notification.findUnique({ where: { idempotencyKey: idemKey }, select: { id: true } })
+            if (!existingNotif) {
+              await tx.notification.create({
+                data: {
+                  organizationId,
+                  recipientUserId: cp.userId || null,
+                  recipientCustomerProfileId: cp.id,
+                  type: 'AUTOMATION_NO_ATTENDANCE',
+                  title,
+                  body,
+                  idempotencyKey: idemKey,
+                },
+              })
+              outboundQueue.push({
+                channel: noAttRule.channel,
+                phone: cp.phone ?? null,
+                email: cp.email ?? null,
                 title,
                 body,
-                idempotencyKey: `auto:noatt:${cp.id}:${now.toISOString().slice(0, 10)}`,
-              },
-            })
-
-            details.push({
-              triggerType: 'NO_ATTENDANCE',
-              channel: noAttRule.channel,
-              recipientName: cp.fullName,
-              recipientEmail: cp.email,
-              title,
-            })
-            dispatchedCount++
+                idempotencyKey: idemKey,
+              })
+              details.push({
+                triggerType: 'NO_ATTENDANCE',
+                channel: noAttRule.channel,
+                recipientName: cp.fullName,
+                recipientEmail: cp.email,
+                title,
+              })
+              dispatchedCount++
+            }
           }
         }
       }
@@ -296,47 +377,60 @@ export async function processMarketingAutomationTriggers(
       // Check 4: MEMBERSHIP_EXPIRY (within 3 days)
       const expRule = activeRules.find((r) => r.triggerType === 'MEMBERSHIP_EXPIRY')
       if (expRule) {
-        const activePass = await tx.entitlement.findFirst({
-          where: {
-            customerId: cp.id,
-            status: 'ACTIVE',
-            validUntil: {
-              gte: now,
-              lte: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+        const isSuppressed = await isMarketingSuppressed(tx, organizationId, cp.id, expRule.channel)
+        if (isSuppressed) {
+          suppressedCount++
+        } else {
+          const activePass = await tx.entitlement.findFirst({
+            where: {
+              customerId: cp.id,
+              status: 'ACTIVE',
+              validUntil: {
+                gte: now,
+                lte: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+              },
             },
-          },
-          include: { offering: true },
-        })
-
-        if (activePass) {
-          const title = expRule.templateTitle.replace('{{name}}', cp.fullName)
-          const body = expRule.templateBody
-            .replace('{{name}}', cp.fullName)
-            .replace('{{planName}}', activePass.offering.name)
-            .replace('{{expiryDate}}', activePass.validUntil ? new Date(activePass.validUntil).toLocaleDateString('vi-VN') : 'sắp tới')
-
-          await tx.notification.upsert({
-            where: { idempotencyKey: `auto:exp:${activePass.id}:${now.toISOString().slice(0, 10)}` },
-            update: { title, body },
-            create: {
-              organizationId,
-              recipientUserId: cp.userId || null,
-              recipientCustomerProfileId: cp.id,
-              type: 'AUTOMATION_MEMBERSHIP_EXPIRY',
-              title,
-              body,
-              idempotencyKey: `auto:exp:${activePass.id}:${now.toISOString().slice(0, 10)}`,
-            },
+            include: { offering: true },
           })
 
-          details.push({
-            triggerType: 'MEMBERSHIP_EXPIRY',
-            channel: expRule.channel,
-            recipientName: cp.fullName,
-            recipientEmail: cp.email,
-            title,
-          })
-          dispatchedCount++
+          if (activePass) {
+            const title = expRule.templateTitle.replace('{{name}}', cp.fullName)
+            const body = expRule.templateBody
+              .replace('{{name}}', cp.fullName)
+              .replace('{{planName}}', activePass.offering.name)
+              .replace('{{expiryDate}}', activePass.validUntil ? new Date(activePass.validUntil).toLocaleDateString('vi-VN') : 'sắp tới')
+            const idemKey = `auto:exp:${activePass.id}:${now.toISOString().slice(0, 10)}`
+            const existingNotif = await tx.notification.findUnique({ where: { idempotencyKey: idemKey }, select: { id: true } })
+            if (!existingNotif) {
+              await tx.notification.create({
+                data: {
+                  organizationId,
+                  recipientUserId: cp.userId || null,
+                  recipientCustomerProfileId: cp.id,
+                  type: 'AUTOMATION_MEMBERSHIP_EXPIRY',
+                  title,
+                  body,
+                  idempotencyKey: idemKey,
+                },
+              })
+              outboundQueue.push({
+                channel: expRule.channel,
+                phone: cp.phone ?? null,
+                email: cp.email ?? null,
+                title,
+                body,
+                idempotencyKey: idemKey,
+              })
+              details.push({
+                triggerType: 'MEMBERSHIP_EXPIRY',
+                channel: expRule.channel,
+                recipientName: cp.fullName,
+                recipientEmail: cp.email,
+                title,
+              })
+              dispatchedCount++
+            }
+          }
         }
       }
 
@@ -395,12 +489,34 @@ export async function processMarketingAutomationTriggers(
     }
 
     return {
-      organizationId,
-      executedAt: now,
-      triggersProcessed: activeRules.length,
-      campaignsDispatched: dispatchedCount,
-      suppressedCount,
-      details,
+      report: {
+        organizationId,
+        executedAt: now,
+        triggersProcessed: activeRules.length,
+        campaignsDispatched: dispatchedCount,
+        suppressedCount,
+        details,
+      },
+      orgName,
+      orgMessagingConfig,
+      outboundQueue,
     }
   })
+
+  // Execute external Zalo/SMS/Email dispatches AFTER the DB transaction commits
+  for (const item of txResult.outboundQueue) {
+    await dispatchExternalChannelMessage({
+      organizationId,
+      channel: item.channel,
+      orgName: txResult.orgName,
+      orgMessagingConfig: txResult.orgMessagingConfig,
+      phone: item.phone,
+      email: item.email,
+      title: item.title,
+      body: item.body,
+      idempotencyKey: item.idempotencyKey,
+    }).catch(() => false)
+  }
+
+  return txResult.report
 }

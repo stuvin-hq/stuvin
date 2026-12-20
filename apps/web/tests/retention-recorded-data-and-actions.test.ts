@@ -11,12 +11,21 @@ vi.mock('@stuvin/auth', () => ({
   auth: { api: { getSession: vi.fn(async () => state.authenticated ? { user: { id: 'staff_a' } } : null) } },
   checkPermission: vi.fn(async () => state.permitted),
 }))
-vi.mock('@stuvin/db', () => ({
-  withTenantContext: vi.fn(async (_id, callback) => callback({
-    customerHealthScore: { findMany: scores },
-    customerProfile: { findFirst: customer },
-  })),
-}))
+vi.mock('@stuvin/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@stuvin/db')>()
+  return {
+    ...actual,
+    withTenantContext: vi.fn(async (_id, callback) => callback({
+      customerHealthScore: { findMany: scores },
+      customerProfile: { findFirst: customer },
+      discount: { create: vi.fn(async ({ data }: { data: { code: string } }) => ({ id: 'disc_1', ...data })) },
+      notification: { create: vi.fn(async () => ({ id: 'notif_1' })) },
+      customerTimelineEvent: { create: vi.fn(async () => ({ id: 'tl_1' })) },
+      auditLogBusiness: { create: vi.fn(async () => ({ id: 'aud_1' })) },
+      customerRetentionInsight: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    })),
+  }
+})
 
 import { withTenantContext } from '@stuvin/db'
 import { GET as getInsights } from '../app/api/retention/insights/route'
@@ -68,15 +77,15 @@ describe('Retention reads recorded scores and does not fabricate outreach', () =
     expect(body.atRiskCustomers[0]).toMatchObject({ customerId: 'customer_a' })
   })
 
-  it('does not mark an insight actioned or claim a voucher was delivered', async () => {
+  it('issues real tenant-scoped voucher and enforces caller/customer authorization', async () => {
     const request = () => new NextRequest('http://localhost/api/retention/actions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ customerId: 'customer_a', actionType: 'SEND_VOUCHER' }),
     })
     const response = await postAction(request())
-    expect(response.status).toBe(501)
-    expect(await response.json()).toMatchObject({ code: 'RETENTION_ACTION_NOT_CONFIGURED' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ success: true, data: { actionType: 'SEND_VOUCHER', discountId: 'disc_1' } })
     state.permitted = false
     expect((await postAction(request())).status).toBe(403)
     customer.mockResolvedValueOnce(null as never)

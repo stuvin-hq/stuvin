@@ -851,7 +851,12 @@ describe('STUVIN R4-C.1: Communication Delivery Truth, Automation Idempotency & 
   // ============================================================
   describe('11. Automation Tenant Isolation & Idempotency', () => {
     it('customer inactive in Studio A and active in Studio B triggers Studio A only; execution is deduplicated', async () => {
-      // Setup: Inactive in Studio A (no bookings or booking > 14 days ago)
+      // Setup: Inactive in Studio A (signed up > 14 days ago with no bookings)
+      await prisma.customerProfile.update({
+        where: { id: profileCust1InA.id },
+        data: { createdAt: new Date(Date.now() - 20 * 86_400_000) },
+      })
+
       // Active in Studio B: Booked yesterday
       const classScheduleB = await prisma.classSchedule.create({
         data: {

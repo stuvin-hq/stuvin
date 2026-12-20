@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale } from 'next-intl'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   X,
   UserPlus,
@@ -23,6 +24,7 @@ interface QuickAddDialogProps {
 export function QuickAddDialog({ type, onClose }: QuickAddDialogProps) {
   const router = useRouter()
   const locale = useLocale()
+  const queryClient = useQueryClient()
   const isVi = locale !== 'en'
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -49,13 +51,34 @@ export function QuickAddDialog({ type, onClose }: QuickAddDialogProps) {
   const [endTime, setEndTime] = useState('10:00')
   const [capacity, setCapacity] = useState('20')
 
+  // Reset form state whenever dialog opens/closes or switches mode
   useEffect(() => {
+    setError(null)
+    setSuccess(false)
+    setLoading(false)
+    if (!type) {
+      setCustFirstName('')
+      setCustLastName('')
+      setCustEmail('')
+      setCustPhone('')
+      setCustNotes('')
+      setLeadName('')
+      setLeadEmail('')
+      setLeadPhone('')
+      setLeadSource('WEBSITE')
+      setLeadNotes('')
+      setClassName('')
+    }
+  }, [type])
+
+  useEffect(() => {
+    if (!type) return
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [type, onClose])
 
   if (!type) return null
 
@@ -65,29 +88,44 @@ export function QuickAddDialog({ type, onClose }: QuickAddDialogProps) {
     setError(null)
 
     try {
-      const fullName = `${custFirstName} ${custLastName}`.trim() || custFirstName || (isVi ? 'Khách hàng mới' : 'New Customer')
+      const fullName = `${custFirstName} ${custLastName}`.trim() || custFirstName.trim()
+      if (!fullName) {
+        throw new Error(isVi ? 'Vui lòng nhập tên khách hàng' : 'Please enter customer name')
+      }
       const res = await fetch('/api/customers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: fullName,
-          email: custEmail || undefined,
-          phoneNumber: custPhone || undefined,
-          notes: custNotes || undefined,
+          fullName,
+          email: custEmail.trim() || undefined,
+          phone: custPhone.trim() || undefined,
         }),
       })
 
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.message || (isVi ? 'Không thể tạo khách hàng' : 'Failed to create customer'))
+        throw new Error(data.error || data.message || (isVi ? 'Không thể tạo khách hàng' : 'Failed to create customer'))
       }
+
+      const createdId = data?.id || data?.data?.id
+      if (createdId && custNotes.trim()) {
+        await fetch(`/api/customers/${createdId}/notes`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: custNotes.trim() }),
+        }).catch(() => {})
+      }
+
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
+      queryClient.invalidateQueries({ queryKey: ['customers'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-task-form-data'] })
 
       setSuccess(true)
       setTimeout(() => {
         onClose()
-        router.push('/customers')
+        router.push(createdId ? `/customers/${createdId}` : '/customers')
         router.refresh()
-      }, 700)
+      }, 600)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : (isVi ? 'Lỗi khi tạo khách hàng' : 'Error creating customer'))
     } finally {
@@ -101,29 +139,36 @@ export function QuickAddDialog({ type, onClose }: QuickAddDialogProps) {
     setError(null)
 
     try {
+      const trimmedPhone = leadPhone.trim()
+      if (trimmedPhone && trimmedPhone.length < 8) {
+        throw new Error(isVi ? 'Số điện thoại cần ít nhất 8 ký tự' : 'Phone number must be at least 8 characters')
+      }
       const res = await fetch('/api/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          fullName: leadName,
-          email: leadEmail || undefined,
-          phone: leadPhone || undefined,
+          displayName: leadName.trim(),
+          email: leadEmail.trim() || undefined,
+          phone: trimmedPhone || undefined,
           source: leadSource,
-          notes: leadNotes || undefined,
+          initialNote: leadNotes.trim() || undefined,
         }),
       })
 
       if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.message || (isVi ? 'Không thể tạo khách tiềm năng' : 'Failed to create lead'))
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || data.message || (isVi ? 'Không thể tạo khách tiềm năng' : 'Failed to create lead'))
       }
+
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
+      queryClient.invalidateQueries({ queryKey: ['leads'] })
 
       setSuccess(true)
       setTimeout(() => {
         onClose()
         router.push('/marketing/leads')
         router.refresh()
-      }, 700)
+      }, 600)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : (isVi ? 'Lỗi khi tạo khách tiềm năng' : 'Error creating lead'))
     } finally {
@@ -137,32 +182,44 @@ export function QuickAddDialog({ type, onClose }: QuickAddDialogProps) {
     setError(null)
 
     try {
-      const startsAt = new Date(`${classDate}T${startTime}:00`).toISOString()
-      const endsAt = new Date(`${classDate}T${endTime}:00`).toISOString()
+      const startAt = new Date(`${classDate}T${startTime}:00`).toISOString()
+      const endAt = new Date(`${classDate}T${endTime}:00`).toISOString()
+
+      // Fetch an active instructor so the class schedule satisfies real DB constraints
+      const teachersRes = await fetch('/api/teachers?page=1&pageSize=1&status=ACTIVE')
+      const teachersJson = teachersRes.ok ? await teachersRes.json().catch(() => ({})) : {}
+      const firstTeacherId = teachersJson?.data?.[0]?.id
+      if (!firstTeacherId) {
+        throw new Error(isVi ? 'Vui lòng tạo ít nhất 1 giáo viên trước khi lên lịch lớp' : 'Please add at least one instructor before scheduling a class')
+      }
 
       const res = await fetch('/api/classes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: className,
+          name: className.trim(),
+          teacherId: firstTeacherId,
           description: isVi ? 'Buổi học được tạo nhanh' : 'Quick created class session',
-          capacity: parseInt(capacity) || 20,
-          startsAt,
-          endsAt,
+          maxCapacity: parseInt(capacity, 10) || 20,
+          startAt,
+          endAt,
         }),
       })
 
       if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.message || (isVi ? 'Không thể lên lịch lớp học' : 'Failed to schedule class'))
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || data.message || (isVi ? 'Không thể lên lịch lớp học' : 'Failed to schedule class'))
       }
+
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard-data'] })
+      queryClient.invalidateQueries({ queryKey: ['classes'] })
 
       setSuccess(true)
       setTimeout(() => {
         onClose()
         router.push('/schedule')
         router.refresh()
-      }, 700)
+      }, 600)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : (isVi ? 'Lỗi khi lên lịch lớp học' : 'Error scheduling class'))
     } finally {
@@ -186,6 +243,15 @@ export function QuickAddDialog({ type, onClose }: QuickAddDialogProps) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={
+          type === 'customer'
+            ? (isVi ? 'Thêm nhanh Khách hàng' : 'Quick Add Customer')
+            : type === 'lead'
+              ? (isVi ? 'Thêm nhanh Khách tiềm năng' : 'Quick Add Lead')
+              : (isVi ? 'Lên lịch nhanh Lớp học' : 'Quick Schedule Class')
+        }
         style={{
           width: '100%',
           maxWidth: '480px',

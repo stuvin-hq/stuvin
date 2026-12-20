@@ -71,6 +71,36 @@ export async function GET(request: NextRequest) {
         tx.customerProfile.count({ where }),
       ])
 
+      const customerIds = customers.map((c) => c.id)
+      const [unpaidGroups, signedWaiverGroups] = customerIds.length > 0
+        ? await Promise.all([
+            tx.invoice.groupBy({
+              by: ['customerProfileId'],
+              where: {
+                organizationId: tenant.organizationId,
+                customerProfileId: { in: customerIds },
+                status: 'PENDING',
+              },
+              _count: { _all: true },
+            }),
+            tx.signedWaiver.groupBy({
+              by: ['participantCustomerProfileId'],
+              where: {
+                organizationId: tenant.organizationId,
+                participantCustomerProfileId: { in: customerIds },
+              },
+              _count: { _all: true },
+            }),
+          ])
+        : [[], []]
+
+      const unpaidMap = new Map(
+        unpaidGroups
+          .filter((g): g is typeof g & { customerProfileId: string } => Boolean(g.customerProfileId))
+          .map((g) => [g.customerProfileId, typeof g._count === 'object' ? (g._count._all ?? 0) : 0]),
+      )
+      const signedWaiverSet = new Set(signedWaiverGroups.map((g) => g.participantCustomerProfileId))
+
       return {
         items: customers.map(({ entitlements, ...customer }) => ({
           ...customer,
@@ -78,6 +108,8 @@ export async function GET(request: NextRequest) {
             ? entitlements[0].offering.name : null,
           passStatus: entitlements[0]?.status ?? null,
           remainingCredits: entitlements[0]?.remainingCredits ?? null,
+          unpaidInvoicesCount: unpaidMap.get(customer.id) ?? 0,
+          unsignedWaiversCount: signedWaiverSet.has(customer.id) ? 0 : 1,
         })),
         total,
         page,

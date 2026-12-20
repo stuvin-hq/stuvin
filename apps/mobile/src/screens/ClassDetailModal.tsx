@@ -4,6 +4,7 @@ import { View, Text, Pressable, ScrollView, ActivityIndicator, Alert, StyleSheet
 import { mobileApiClient } from '../services/api'
 import { createOperationId, executeIdempotentMutation } from '../services/idempotency'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface ClassDetailModalProps {
   classScheduleId?: string | undefined
@@ -35,6 +36,7 @@ interface ClassCatalogEntry {
 
 export function ClassDetailModal({ classScheduleId, classSessionId, onNavigate, onClose }: ClassDetailModalProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l, t, dateLocale } = useLanguage()
   const [loading, setLoading] = useState(true)
   const [bookingLoading, setBookingLoading] = useState(false)
   const [classInfo, setClassInfo] = useState<ClassCatalogEntry | null>(null)
@@ -57,7 +59,7 @@ export function ClassDetailModal({ classScheduleId, classSessionId, onNavigate, 
       } catch {
         if (mounted) {
           setClassInfo(null)
-          setLoadError('Không thể tải thông tin lớp học. Vui lòng thử lại.')
+          setLoadError(l('Không thể tải thông tin lớp học. Vui lòng thử lại.', 'Unable to load class details. Please try again.'))
         }
       } finally {
         if (mounted) setLoading(false)
@@ -79,15 +81,19 @@ export function ClassDetailModal({ classScheduleId, classSessionId, onNavigate, 
         }),
       )
       if (!response.success) {
-        Alert.alert('Không thể đặt chỗ', response.message || 'Vui lòng thử lại.')
+        Alert.alert(l('Không thể đặt chỗ', 'Could not book class'), response.message || l('Vui lòng thử lại.', 'Please try again.'))
         return
       }
-      Alert.alert('Đã ghi nhận đặt chỗ', response.message || `Đã đặt lớp ${classInfo.name}.`, [
-        { text: 'Xem lịch của tôi', onPress: () => { onClose(); onNavigate('CustomerBookings') } },
-        { text: 'Đóng', onPress: onClose },
-      ])
+      Alert.alert(
+        l('Đã ghi nhận đặt chỗ', 'Booking recorded'),
+        response.message || l(`Đã đặt lớp ${classInfo.name}.`, `Booked ${classInfo.name}.`),
+        [
+          { text: l('Xem lịch của tôi', 'View my bookings'), onPress: () => { onClose(); onNavigate('CustomerBookings') } },
+          { text: t('close'), onPress: onClose },
+        ],
+      )
     } catch (error) {
-      Alert.alert('Không thể đặt chỗ', error instanceof Error ? error.message : 'Vui lòng thử lại.')
+      Alert.alert(l('Không thể đặt chỗ', 'Could not book class'), error instanceof Error ? error.message : l('Vui lòng thử lại.', 'Please try again.'))
     } finally {
       setBookingLoading(false)
     }
@@ -99,9 +105,9 @@ export function ClassDetailModal({ classScheduleId, classSessionId, onNavigate, 
         <View style={styles.sheetHandle} />
         <View style={styles.header}>
           <Text style={[styles.title, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-            {classInfo?.name || 'Thông tin lớp học'}
+            {classInfo?.name || l('Thông tin lớp học', 'Class Details')}
           </Text>
-          <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Đóng" style={styles.closeBtn}>
+          <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel={t('close')} style={styles.closeBtn}>
             <Text style={styles.closeText}>✕</Text>
           </Pressable>
         </View>
@@ -111,24 +117,27 @@ export function ClassDetailModal({ classScheduleId, classSessionId, onNavigate, 
           <>
             <ScrollView contentContainerStyle={styles.content}>
               <Text style={[styles.bodyText, { color: isDarkMode ? '#cbd5e1' : '#334155' }]}>
-                {new Date(classInfo.startAt).toLocaleString('vi-VN')} – {new Date(classInfo.endAt).toLocaleTimeString('vi-VN')}
+                {new Date(classInfo.startAt).toLocaleString(dateLocale)} – {new Date(classInfo.endAt).toLocaleTimeString(dateLocale)}
               </Text>
               <Text style={[styles.bodyText, { color: isDarkMode ? '#cbd5e1' : '#334155' }]}>
-                Giáo viên: {classInfo.teacher?.fullName || 'Chưa phân công'}
+                {l('Giáo viên', 'Instructor')}: {classInfo.teacher?.fullName || l('Chưa phân công', 'Unassigned')}
               </Text>
               <Text style={[styles.bodyText, { color: isDarkMode ? '#cbd5e1' : '#334155' }]}>
-                Địa điểm: {classInfo.room?.name || classInfo.location?.name || 'Chưa xếp phòng'}
+                {l('Địa điểm', 'Location')}: {classInfo.room?.name || classInfo.location?.name || l('Chưa xếp phòng', 'Room TBD')}
               </Text>
               <Text style={[styles.bodyText, { color: isDarkMode ? '#cbd5e1' : '#334155' }]}>
                 {privateCapacityMissing
-                  ? 'Lớp riêng tư chưa thiết lập sĩ số'
+                  ? l('Lớp riêng tư chưa thiết lập sĩ số', 'Private class capacity not set')
                   : classInfo.maxCapacity == null
-                    ? 'Số chỗ không giới hạn'
-                  : classInfo.isWaitlist ? classInfo.enableWaitlist ? 'Hết chỗ, có thể đăng ký hàng chờ' : 'Hết chỗ'
-                    : `Còn ${classInfo.availableSpots ?? 0}/${classInfo.maxCapacity} chỗ`}
+                    ? l('Số chỗ không giới hạn', 'Unlimited spots')
+                  : classInfo.isWaitlist
+                    ? classInfo.enableWaitlist
+                      ? l('Hết chỗ, có thể đăng ký hàng chờ', 'Full — waitlist available')
+                      : l('Hết chỗ', 'Full')
+                    : l(`Còn ${classInfo.availableSpots ?? 0}/${classInfo.maxCapacity} chỗ`, `${classInfo.availableSpots ?? 0}/${classInfo.maxCapacity} spots left`)}
               </Text>
               {classInfo.price != null && <Text style={[styles.bodyText, { color: '#4f46e5', fontWeight: '700' }]}>
-                Giá lớp: {classInfo.price.toLocaleString('vi-VN')} {classInfo.currency}
+                {l('Giá lớp', 'Price')}: {classInfo.price.toLocaleString(dateLocale)} {classInfo.currency}
               </Text>}
               {classInfo.description && <Text style={[styles.description, { color: isDarkMode ? '#cbd5e1' : '#334155' }]}>
                 {classInfo.description}
@@ -141,7 +150,15 @@ export function ClassDetailModal({ classScheduleId, classSessionId, onNavigate, 
             >
               {bookingLoading ? <ActivityIndicator color="#ffffff" /> : (
                 <Text style={styles.confirmText}>
-                  {classInfo.bookedByMe ? 'Bạn đã đăng ký lớp này' : privateCapacityMissing ? 'Chưa mở đặt chỗ' : classInfo.isWaitlist ? classInfo.enableWaitlist ? 'Vào hàng chờ' : 'Hết chỗ' : 'Đặt chỗ'}
+                  {classInfo.bookedByMe
+                    ? l('Bạn đã đăng ký lớp này', 'Already booked')
+                    : privateCapacityMissing
+                      ? l('Chưa mở đặt chỗ', 'Booking closed')
+                      : classInfo.isWaitlist
+                        ? classInfo.enableWaitlist
+                          ? l('Vào hàng chờ', 'Join waitlist')
+                          : l('Hết chỗ', 'Full')
+                        : l('Đặt chỗ', 'Book class')}
                 </Text>
               )}
             </Pressable>

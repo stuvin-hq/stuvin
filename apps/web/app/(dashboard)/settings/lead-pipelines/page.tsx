@@ -3,7 +3,7 @@ import { getLocale } from 'next-intl/server'
 import { LeadPipelinesClient } from './lead-pipelines-client'
 
 export const metadata: Metadata = {
-  title: 'Sales Pipeline Settings | STUVIN',
+  title: 'Sales Pipeline Settings',
   description: 'Manage sales pipelines, custom stages, stage ordering, and win/loss terminal types.',
 }
 

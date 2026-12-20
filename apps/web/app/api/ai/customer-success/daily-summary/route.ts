@@ -25,6 +25,12 @@ export async function GET(req: NextRequest): Promise<Response> {
     const summary = await getDailyAICustomerSuccessSummary(webCtx.organizationId)
     return Response.json({ success: true, organizationId: webCtx.organizationId, ...summary })
   } catch (error) {
+    if (error instanceof Error && error.message.includes('Tenant context required')) {
+      return Response.json(
+        { error: 'Studio subdomain context required', code: 'TENANT_REQUIRED' },
+        { status: 400 },
+      )
+    }
     console.error('[GET /api/ai/customer-success/daily-summary] error:', error)
     return Response.json({ error: 'Failed to load customer success summary' }, { status: 500 })
   }

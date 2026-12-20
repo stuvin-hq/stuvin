@@ -1,5 +1,6 @@
+import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { prisma, withTenantContext } from '@stuvin/db'
+import { platformPrisma, prisma, withTenantContext } from '@stuvin/db'
 import { checkRateLimit } from '@stuvin/redis'
 import { z } from 'zod'
 import { getWebchatSettings } from '@/lib/webchat-settings'
@@ -29,22 +30,49 @@ export async function POST(req: NextRequest) {
     const parsed = publicLeadSchema.parse(body)
 
     const isPlatformInquiry = parsed.studioSlug === 'stuvin-platform'
-    const org = isPlatformInquiry
-      ? await prisma.organization.findFirst({
-          where: { deletedAt: null },
-          orderBy: { createdAt: 'asc' },
-          select: { id: true, settings: true },
-        })
-      : await prisma.organization.findUnique({
-          where: { slug: parsed.studioSlug, deletedAt: null },
-          select: { id: true, settings: true },
-        })
+    if (isPlatformInquiry) {
+      const year = new Date().getFullYear()
+      const suffix = crypto.randomBytes(3).toString('hex').toUpperCase()
+      const caseNumber = `LEAD-${year}-${suffix}`
+      const inquiryCase = await platformPrisma.platformSupportCase.create({
+        data: {
+          caseNumber,
+          organizationId: null,
+          category: 'SALES_INQUIRY',
+          severity: 'MEDIUM',
+          status: 'OPEN',
+          priority: 2,
+          title: `[Website Lead] ${parsed.name} (${parsed.phone})`,
+          description: [
+            `Họ tên / Name: ${parsed.name}`,
+            `Điện thoại / Phone: ${parsed.phone}`,
+            parsed.email ? `Email: ${parsed.email}` : null,
+            `Nội dung / Message: ${parsed.message || 'Yêu cầu tư vấn STUVIN Platform'}`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+        select: { id: true, caseNumber: true },
+      })
+
+      return NextResponse.json({
+        success: true,
+        message: 'Thông tin của bạn đã được gửi thành công!',
+        leadId: inquiryCase.id,
+        reference: inquiryCase.caseNumber,
+      })
+    }
+
+    const org = await prisma.organization.findUnique({
+      where: { slug: parsed.studioSlug, deletedAt: null },
+      select: { id: true, settings: true },
+    })
 
     if (!org) {
       return NextResponse.json({ error: 'Studio không tồn tại' }, { status: 404 })
     }
 
-    if (!isPlatformInquiry && !getWebchatSettings(org.settings).isEnabled) {
+    if (!getWebchatSettings(org.settings).isEnabled) {
       return NextResponse.json({ error: 'Studio chưa bật Webchat' }, { status: 403 })
     }
 

@@ -179,6 +179,16 @@ export default function CustomerInboxClient() {
     }
   }, [messages.length, selectedConversationId])
 
+  // Close new message modal on Escape
+  useEffect(() => {
+    if (!isNewModalOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsNewModalOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isNewModalOpen])
+
   // Filter conversations
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -370,7 +380,7 @@ export default function CustomerInboxClient() {
             {loadingConversations ? (
               <div className="flex flex-col items-center justify-center h-48 gap-2 text-[var(--text-muted)]">
                 <SpinnerGap size={20} className="animate-spin text-[var(--brand-primary)]" />
-                <span className="text-xs">Đang tải cuộc trò chuyện...</span>
+                <span className="text-xs">{isEn ? 'Loading conversations...' : 'Đang tải cuộc trò chuyện...'}</span>
               </div>
             ) : filteredConversations.length === 0 ? (
               <div className="p-6 text-center flex flex-col items-center justify-center h-56 gap-2">
@@ -536,7 +546,7 @@ export default function CustomerInboxClient() {
                 {/* Studio link if slug available */}
                 {activeStudio?.slug && (
                   <a
-                    href={`/${activeStudio.slug}`}
+                    href={`/u/${activeStudio.slug}`}
                     target="_blank"
                     rel="noreferrer"
                     className="hidden sm:flex items-center gap-1 text-xs text-[var(--brand-text)] hover:underline"
@@ -552,7 +562,7 @@ export default function CustomerInboxClient() {
                 {loadingMessages && !messages.length ? (
                   <div className="flex flex-col items-center justify-center h-48 gap-2 text-[var(--text-muted)]">
                     <SpinnerGap size={22} className="animate-spin text-[var(--brand-primary)]" />
-                    <span className="text-xs">Đang tải tin nhắn...</span>
+                    <span className="text-xs">{isEn ? 'Loading messages...' : 'Đang tải tin nhắn...'}</span>
                   </div>
                 ) : messages.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-full min-h-[220px] text-center p-6 text-[var(--text-muted)]">
@@ -719,7 +729,12 @@ export default function CustomerInboxClient() {
 
       {/* ── NEW MESSAGE / STUDIO SELECTOR MODAL ── */}
       {isNewModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('chooseStudio')}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+        >
           <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl max-w-md w-full shadow-xl overflow-hidden flex flex-col max-h-[85vh]">
             {/* Modal Header */}
             <div className="p-4 border-b border-[var(--border-default)] flex items-center justify-between">
@@ -735,6 +750,7 @@ export default function CustomerInboxClient() {
               </div>
               <button
                 type="button"
+                aria-label={isEn ? 'Close modal' : 'Đóng cửa sổ'}
                 onClick={() => setIsNewModalOpen(false)}
                 className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] cursor-pointer"
               >

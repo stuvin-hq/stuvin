@@ -18,6 +18,7 @@ import { mobileApiClient } from '../services/api'
 import { tenantService } from '../services/tenant'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface ProductsCatalogScreenProps {
   onNavigate: (screen: AppScreen, params?: RouteParams) => void
@@ -37,6 +38,7 @@ interface ProductItem {
 
 export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l, dateLocale } = useLanguage()
   const activeTenant = tenantService.getActiveTenant()
   const [loading, setLoading] = useState<boolean>(true)
   const [products, setProducts] = useState<ProductItem[]>([])
@@ -51,7 +53,7 @@ export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScr
       setProducts(res.products.map((p) => ({ ...p })))
     } catch {
       setProducts([])
-      setLoadError('Không thể tải sản phẩm. Vui lòng thử lại.')
+      setLoadError(l('Không thể tải sản phẩm. Vui lòng thử lại.', 'Unable to load products. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -62,7 +64,12 @@ export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScr
   }, [])
 
   function handleBuyProduct(product: ProductItem) {
-    if (product.inStock) onNavigate('CustomerInbox')
+    if (!product.inStock) return
+    if (activeTenant?.id) {
+      onNavigate('ConversationDetail', { organizationId: activeTenant.id })
+    } else {
+      onNavigate('CustomerInbox')
+    }
   }
 
   return (
@@ -79,16 +86,34 @@ export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScr
       >
         <View style={styles.headerRow}>
           {onBack && (
-            <Pressable onPress={onBack} style={styles.backBtn}>
-              <Text style={styles.backText}>❮</Text>
+            <Pressable
+              onPress={onBack}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={l('Quay lại', 'Back')}
+              style={[
+                styles.backBtn,
+                {
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  borderWidth: 1,
+                  borderColor: isDarkMode ? '#334155' : '#e2e8f0',
+                  backgroundColor: isDarkMode ? '#0f172a' : '#f8fafc',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
+              ]}
+            >
+              <Text style={[styles.backText, { color: isDarkMode ? '#f8fafc' : '#0f172a', fontSize: 22 }]}>‹</Text>
             </Pressable>
           )}
           <View style={{ flex: 1 }}>
             <Text style={[styles.headerTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-              Phụ Kiện & Sản Phẩm Tập
+              {l('Cửa Hàng Studio', 'Studio Shop')}
             </Text>
             <Text style={[styles.headerSub, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-              {activeTenant?.name || 'Studio'}
+              {activeTenant?.name || l('Chưa chọn studio', 'No studio selected')}
             </Text>
           </View>
         </View>
@@ -100,7 +125,39 @@ export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScr
       >
         {loadError && <Text style={styles.messageText}>{loadError}</Text>}
         {!loading && !loadError && products.length === 0 && (
-          <Text style={styles.messageText}>Studio hiện chưa đăng bán sản phẩm.</Text>
+          <View style={styles.emptyBox}>
+            <View style={{ marginBottom: 10 }}>
+              <StuvinIcon
+                name={activeTenant ? 'ShoppingBag' : 'MapPin'}
+                size={36}
+                color="#4f46e5"
+              />
+            </View>
+            <Text style={[styles.emptyTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
+              {activeTenant
+                ? l('Studio hiện chưa đăng bán sản phẩm', 'No products listed yet')
+                : l('Bạn chưa tham gia studio nào', "You haven't joined any studio yet")}
+            </Text>
+            <Text style={[styles.messageText, { paddingVertical: 6 }]}>
+              {activeTenant
+                ? l(
+                    'Các sản phẩm và phụ kiện do studio cung cấp sẽ hiển thị tại đây.',
+                    'Products and accessories offered by your studio will appear here.',
+                  )
+                : l(
+                    'Khám phá và kết nối với một studio trên STUVIN để xem cửa hàng sản phẩm.',
+                    'Discover and join a studio on STUVIN to browse their retail catalog.',
+                  )}
+            </Text>
+            {!activeTenant && (
+              <Pressable
+                onPress={() => onNavigate('DiscoverStudios')}
+                style={styles.discoverBtn}
+              >
+                <Text style={styles.discoverBtnText}>{l('Khám phá studio', 'Discover studios')}</Text>
+              </Pressable>
+            )}
+          </View>
         )}
         {products.map((product) => (
           <View
@@ -120,13 +177,13 @@ export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScr
 
               <View style={{ flex: 1 }}>
                 <View style={styles.categoryBadge}>
-                  <Text style={styles.categoryText}>{product.category || 'Phụ kiện'}</Text>
+                  <Text style={styles.categoryText}>{product.category || l('Phụ kiện', 'Accessories')}</Text>
                 </View>
                 <Text style={[styles.productName, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
                   {product.name}
                 </Text>
                 <Text style={[styles.productPrice, { color: '#4f46e5' }]}>
-                  {product.price.toLocaleString('vi-VN')} {product.currency || 'VND'}
+                  {product.price.toLocaleString(dateLocale)} {product.currency || 'VND'}
                 </Text>
               </View>
             </View>
@@ -137,7 +194,9 @@ export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScr
 
             <View style={styles.cardActions}>
               <View style={styles.stockBadge}>
-                <Text style={styles.stockText}>{product.inStock ? '✓ Còn hàng' : 'Hết hàng'}</Text>
+                <Text style={styles.stockText}>
+                  {product.inStock ? l('✓ Còn hàng', '✓ In stock') : l('Hết hàng', 'Out of stock')}
+                </Text>
               </View>
 
               <Pressable
@@ -145,7 +204,9 @@ export function ProductsCatalogScreen({ onNavigate, onBack }: ProductsCatalogScr
                 disabled={!product.inStock}
                 style={[styles.buyNowBtn, !product.inStock && { opacity: 0.5 }]}
               >
-                <Text style={styles.buyNowText}>Liên hệ studio để mua</Text>
+                <Text style={styles.buyNowText}>
+                  {l('Liên hệ studio để mua', 'Contact studio to purchase')}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -192,6 +253,29 @@ const styles = StyleSheet.create({
     color: '#64748b',
     textAlign: 'center',
     paddingVertical: 24,
+  },
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: 40,
+    paddingHorizontal: 16,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  discoverBtn: {
+    marginTop: 14,
+    backgroundColor: '#4f46e5',
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 20,
+  },
+  discoverBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
   },
   productCard: {
     borderRadius: 16,

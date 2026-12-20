@@ -12,8 +12,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     title: isVi
-      ? 'Giấy Phép Mã Nguồn Mở (AGPL-3.0) & Commercial License | STUVIN'
-      : 'Open Source (AGPL-3.0) & Commercial Licensing | STUVIN',
+      ? 'Giấy Phép Mã Nguồn Mở (AGPL-3.0) & Commercial License'
+      : 'Open Source (AGPL-3.0) & Commercial Licensing',
     description: isVi
       ? 'Tìm hiểu mô hình cấp phép kép của STUVIN: AGPL-3.0 cho STUVIN Community Edition, giấy phép thương mại STUVIN Cloud, chính sách nhãn hiệu và CLA.'
       : 'Understand STUVIN dual-licensing: AGPL-3.0 for STUVIN Community Edition, Commercial License & STUVIN Cloud terms, trademark notice, and CLA.',

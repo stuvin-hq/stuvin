@@ -11,8 +11,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     title: isVi
-      ? 'STUVIN Open Source — Community Edition (AGPL-3.0) | STUVIN'
-      : 'STUVIN Open Source — Community Edition (AGPL-3.0) | STUVIN',
+      ? 'Open Source — Community Edition (AGPL-3.0)'
+      : 'Open Source — Community Edition (AGPL-3.0)',
     description: isVi
       ? 'Khám phá STUVIN Community Edition mã nguồn mở AGPL-3.0 trên GitHub. Tự triển khai 1 Studio với 100% tính năng qua 1 lệnh Docker Compose, kiến trúc DDD & PostgreSQL FORCE RLS.'
       : 'Explore STUVIN Community Edition (AGPL-3.0) on GitHub. Self-host 1 Studio with 100% Studio features via Docker Compose, built with DDD and PostgreSQL FORCE RLS.',

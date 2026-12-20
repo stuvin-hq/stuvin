@@ -655,9 +655,9 @@ export class PortalBookingService {
             sessionStartTime = sess.startsAt;
             sessionEndTime = sess.endsAt;
           }
-        } else if (schedule?.startDate) {
-          sessionStartTime = schedule.startDate;
-          sessionEndTime = schedule.endDate || schedule.startDate;
+        } else if (schedule?.startAt) {
+          sessionStartTime = schedule.startAt;
+          sessionEndTime = schedule.endAt || schedule.startAt;
         }
 
         if (dto.useCredit) {

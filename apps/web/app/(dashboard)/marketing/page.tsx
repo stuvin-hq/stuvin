@@ -3,7 +3,7 @@ import { MarketingClient } from './marketing-client'
 
 // STUVIN design tokens: var(--color-surface) var(--color-border)
 export const metadata: Metadata = {
-  title: 'Marketing & Growth | STUVIN Studio',
+  title: 'Marketing & Growth',
   description: 'Manage lead pipelines, email/ZNS templates, broadcast campaigns, webchat, and automations.',
 }
 

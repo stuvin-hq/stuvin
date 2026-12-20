@@ -1,0 +1,49 @@
+{
+  "cli": {
+    "version": ">= 12.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://your-studio-domain.com",
+        "EXPO_PUBLIC_AUTH_DOMAIN": "your-studio-domain.com",
+        "EXPO_PUBLIC_EAS_PROJECT_ID": ""
+      },
+      "ios": {
+        "simulator": false
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "autoIncrement": false,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://your-studio-domain.com",
+        "EXPO_PUBLIC_AUTH_DOMAIN": "your-studio-domain.com",
+        "EXPO_PUBLIC_EAS_PROJECT_ID": ""
+      },
+      "ios": {
+        "resourceClass": "m-medium"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
+    "whitelabel": {
+      "extends": "production",
+      "env": {
+        "STUVIN_WHITELABEL_BUILD": "true"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

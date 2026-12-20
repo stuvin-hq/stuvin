@@ -7,19 +7,34 @@ import { BlogSearchBar } from '@/components/blog/blog-search-bar'
 import { BlogPageClient } from './blog-page-client'
 import { listBlogPosts, listBlogCategories } from '@stuvin/blog'
 
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
+import { detectLocaleFromHeaders } from '@/lib/locale-detect'
+import {
+  CUSTOMER_STORIES_CATEGORY_SLUG,
+  EXCLUDED_BLOG_CATEGORY_SLUGS,
+  isPublicBlogCategory,
+} from '@/lib/blog-localization'
 
 export const dynamic = 'force-dynamic'
 
-export async function generateMetadata(): Promise<Metadata> {
+async function resolveActiveLocale(): Promise<'vi' | 'en'> {
   const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
+  const rawLocale = cookieStore.get('stuvin_locale')?.value
+  if (rawLocale === 'en' || rawLocale === 'vi') {
+    return rawLocale
+  }
+  const reqHeaders = await headers()
+  return detectLocaleFromHeaders(reqHeaders)
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await resolveActiveLocale()
   const isVi = locale === 'vi'
 
   return {
     title: isVi
-      ? 'Blog & Kiến thức Quản lý Studio | STUVIN'
-      : 'Blog & Studio Management Insights | STUVIN',
+      ? 'Blog & Kiến thức Quản lý Studio'
+      : 'Blog & Studio Management Insights',
     description: isVi
       ? 'Khám phá các bài viết chuyên sâu, kinh nghiệm vận hành studio yoga, pilates, gym, dance và xu hướng công nghệ quản lý hiện đại.'
       : 'Explore in-depth articles, operational best practices for yoga, pilates, dance, and gym studios, and modern studio tech trends.',
@@ -44,30 +59,36 @@ interface BlogPageProps {
 }
 
 export default async function BlogPage(props: BlogPageProps) {
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
+  const locale = await resolveActiveLocale()
   const isVi = locale === 'vi'
 
   const searchParams = await props.searchParams
-  const categorySlug = searchParams.category
+  const rawCategorySlug = searchParams.category
+  const categorySlug =
+    rawCategorySlug && rawCategorySlug !== CUSTOMER_STORIES_CATEGORY_SLUG
+      ? rawCategorySlug
+      : undefined
   const searchQuery = searchParams.q
 
-  // 1. Fetch categories
-  const categories = await listBlogCategories(true)
+  // 1. Fetch public blog categories (excluding Customer Stories)
+  const allCategories = await listBlogCategories(true)
+  const categories = allCategories.filter((cat) => isPublicBlogCategory(cat.slug))
 
-  // 2. Fetch Featured posts for the top carousel (auto-sliding)
+  // 2. Fetch Featured posts for the top carousel (auto-sliding, excluding Customer Stories)
   const featuredRes = await listBlogPosts({
     isFeatured: true,
     status: 'PUBLISHED',
+    excludeCategorySlugs: [...EXCLUDED_BLOG_CATEGORY_SLUGS],
     limit: 5,
     locale,
   })
 
-  // Fallback: if not enough featured, take first 4 published
+  // Fallback: if not enough featured, take first 4 published blog posts
   let featuredPosts = featuredRes.posts
   if (featuredPosts.length < 2) {
     const fallbackRes = await listBlogPosts({
       status: 'PUBLISHED',
+      excludeCategorySlugs: [...EXCLUDED_BLOG_CATEGORY_SLUGS],
       limit: 4,
       locale,
     })
@@ -77,6 +98,7 @@ export default async function BlogPage(props: BlogPageProps) {
   // 3. Fetch initial regular posts for the grid (always show full 9 posts: 3 rows x 3 columns)
   const { posts, pagination } = await listBlogPosts({
     categorySlug,
+    excludeCategorySlugs: [...EXCLUDED_BLOG_CATEGORY_SLUGS],
     search: searchQuery,
     page: 1,
     limit: 9,

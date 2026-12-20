@@ -20,6 +20,12 @@ import {
   Globe,
   Lightning,
   FileText,
+  CalendarBlank,
+  WarningCircle,
+  Crown,
+  CaretDown,
+  CaretUp,
+  Sparkle,
 } from '@phosphor-icons/react'
 import { useLocale } from 'next-intl'
 
@@ -34,6 +40,7 @@ interface BillingHistoryItem {
   dueAt?: string | null
   paidAt?: string | null
   paymentCode?: string | null
+  transferMemo?: string | null
   provider?: string | null
   qrImageUrl?: string | null
   transferInstructions?: string | null
@@ -67,14 +74,48 @@ interface BillingData {
   subscription: {
     id: string
     planId: string
+    planTier?: string
+    rawPlanTier?: string | null
     status: string
     billingCycle?: string | null
     preferredProvider?: string | null
+    billingExecutionMode?: string | null
     autoRenewActive?: boolean
+    cancelAtPeriodEnd?: boolean
+    canceledAt?: string | null
+    trialEndsAt?: string | null
     pendingPlanTier?: string | null
     pendingPlanInvoiceId?: string | null
+    pendingPlanEffectiveAt?: string | null
+    isScheduledDowngrade?: boolean
+    scheduledBillingCycle?: string | null
     currentPeriodStart: string
     currentPeriodEnd: string
+    daysRemaining?: number | null
+    isPeriodExpired?: boolean
+    lifecycle?: {
+      daysOverdue: number
+      daysUntilRestricted: number | null
+      daysUntilSuspended: number | null
+      inGracePeriod: boolean
+      isSoftDowngraded: boolean
+      isSuspended: boolean
+    } | null
+    currentPaymentCode?: string | null
+    lastPaidInvoice?: {
+      id: string
+      amount: number
+      currency: string
+      paidAt: string
+      provider: string | null
+      paymentCode: string | null
+    } | null
+  } | null
+  usageSummary?: {
+    locations: { used: number; limit: number }
+    activeStudents: { used: number; limit: number }
+    staffAccounts: { used: number; limit: number }
+    instructors: { used: number; limit: number }
   } | null
   paymentGateways?: {
     stripe: boolean
@@ -125,20 +166,134 @@ type PaymentMethodChoice =
   | 'VIETQR'
   | 'MANUAL'
 
+const normalizeTierClient = (raw?: string | null): 'FREE' | 'STARTER' | 'PRO' | 'SCALE' => {
+  const upper = (raw || 'FREE').toUpperCase()
+  if (upper === 'ENTERPRISE' || upper === 'SCALE') return 'SCALE'
+  if (upper === 'PROFESSIONAL' || upper === 'BUSINESS' || upper === 'PRO') return 'PRO'
+  if (upper === 'STARTER') return 'STARTER'
+  return 'FREE'
+}
+
+const TIER_RANK: Record<string, number> = {
+  FREE: 0,
+  STARTER: 1,
+  PRO: 2,
+  SCALE: 3,
+}
+
+interface PlanChangePreviewData {
+  classification: {
+    kind:
+      | 'NO_OP'
+      | 'UPGRADE'
+      | 'RENEWAL'
+      | 'CYCLE_UPGRADE'
+      | 'SCHEDULED_DOWNGRADE'
+      | 'SCHEDULED_CYCLE_DOWNGRADE'
+      | 'IMMEDIATE_DOWNGRADE_TO_FREE'
+      | 'IMMEDIATE_DOWNGRADE_CHECKOUT'
+    fromTier: string
+    toTier: string
+    fromCycle: 'MONTHLY' | 'YEARLY'
+    toCycle: 'MONTHLY' | 'YEARLY'
+    requiresPayment: boolean
+    appliesAtPeriodEnd: boolean
+    eligibleForProration: boolean
+  }
+  proration: {
+    baseAmountVND: number
+    baseAmountUSD: number
+    prorationCreditVND: number
+    prorationCreditUSD: number
+    netAmountVND: number
+    netAmountUSD: number
+    remainingDays: number
+    totalPeriodDays: number
+    applied: boolean
+  }
+  quotaImpact: {
+    targetTier: string
+    hasOverLimit: boolean
+    overLimitItems: Array<{
+      resourceKey: 'locations' | 'active_students' | 'staff_accounts' | 'instructors'
+      used: number
+      targetLimit: number
+      excess: number
+    }>
+  }
+  effectiveAt: string
+}
+
 export function BillingClient({ initialData }: BillingClientProps) {
   const locale = useLocale()
   const isVi = locale !== 'en'
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const [data] = useState<BillingData>(initialData)
-  const [currentTier, setCurrentTier] = useState<string>(initialData.organization.planTier || 'FREE')
+  const [data, setData] = useState<BillingData>(initialData)
+  const [currentTier, setCurrentTier] = useState<string>(() =>
+    normalizeTierClient(initialData.organization.planTier),
+  )
   const [currentCycle, setCurrentCycle] = useState<'MONTHLY' | 'YEARLY'>(
     initialData.subscription?.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY',
   )
-  const [pendingTier, setPendingTier] = useState<string | null>(initialData.subscription?.pendingPlanTier ?? null)
+  const [pendingTier, setPendingTier] = useState<string | null>(
+    initialData.subscription?.pendingPlanTier
+      ? normalizeTierClient(initialData.subscription.pendingPlanTier)
+      : null,
+  )
+  const [isScheduledDowngrade, setIsScheduledDowngrade] = useState<boolean>(
+    Boolean(initialData.subscription?.isScheduledDowngrade),
+  )
+  const [pendingEffectiveAt, setPendingEffectiveAt] = useState<string | null>(
+    initialData.subscription?.pendingPlanEffectiveAt ?? null,
+  )
+  const [cancelingScheduled, setCancelingScheduled] = useState(false)
+  const [changePreview, setChangePreview] = useState<PlanChangePreviewData | null>(null)
+  const [downgradePlan, setDowngradePlan] = useState<PlanOption | null>(null)
+  const [previewLoadingPlanId, setPreviewLoadingPlanId] = useState<string | null>(null)
   const [billingHistory, setBillingHistory] = useState<BillingHistoryItem[]>(initialData.billingHistory || [])
-  const [billingCycle, setBillingCycle] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY')
+  const [billingCycle, setBillingCycle] = useState<'MONTHLY' | 'YEARLY'>(
+    initialData.subscription?.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY',
+  )
+  // On paid subscriptions, showcase Current Subscription Overview first and allow expanding plan switcher on demand
+  const [showPlanSelector, setShowPlanSelector] = useState<boolean>(
+    () => normalizeTierClient(initialData.organization.planTier) === 'FREE',
+  )
+
+  const syncOverviewState = React.useCallback((overview: BillingData) => {
+    setData(overview)
+    setCurrentTier(normalizeTierClient(overview.organization.planTier))
+    setCurrentCycle(overview.subscription?.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY')
+    setPendingTier(
+      overview.subscription?.pendingPlanTier
+        ? normalizeTierClient(overview.subscription.pendingPlanTier)
+        : null,
+    )
+    setIsScheduledDowngrade(Boolean(overview.subscription?.isScheduledDowngrade))
+    setPendingEffectiveAt(overview.subscription?.pendingPlanEffectiveAt ?? null)
+    setBillingHistory(overview.billingHistory || [])
+  }, [])
+
+  // Keep client state synchronized whenever Server Component re-renders via router.refresh()
+  useEffect(() => {
+    syncOverviewState(initialData)
+  }, [initialData, syncOverviewState])
+
+  const refreshBillingFromServer = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/billing', { cache: 'no-store' })
+      if (res.ok) {
+        const fresh = (await res.json()) as BillingData
+        if (fresh?.organization) {
+          syncOverviewState(fresh)
+        }
+      }
+    } catch {
+      // Fallback to router.refresh() below
+    }
+    router.refresh()
+  }, [syncOverviewState, router])
 
   const pickInitialMethod = (g: BillingData['paymentGateways']): PaymentMethodChoice => {
     if (g?.defaultProvider === 'STRIPE' && g.stripe) return 'STRIPE_SUBSCRIPTION'
@@ -170,6 +325,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
 
   // Modals & States
   const [upgradingPlan, setUpgradingPlan] = useState<string | null>(null)
+  const [verifyingInvoiceId, setVerifyingInvoiceId] = useState<string | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const [qrModalInvoice, setQrModalInvoice] = useState<BillingHistoryItem | null>(null)
@@ -209,6 +365,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
 
     autoCheckoutHandledRef.current = true
     setBillingCycle(targetCycle)
+    setShowPlanSelector(true)
 
     const isAlreadyOnExactPlanAndCycle =
       currentTier.toUpperCase() === normalizedTargetTier &&
@@ -243,14 +400,14 @@ export function BillingClient({ initialData }: BillingClientProps) {
         .then((r) => r.json())
         .then((res) => {
           if (res.success) {
-            if (res.planTier) setCurrentTier(res.planTier)
+            if (res.planTier) setCurrentTier(normalizeTierClient(res.planTier))
             setPendingTier(null)
             showToast(
               isVi
                 ? 'Đã xác nhận thanh toán PayPal thành công và kích hoạt gói STUVIN!'
                 : 'PayPal payment confirmed and STUVIN plan activated!',
             )
-            router.refresh()
+            void refreshBillingFromServer()
           } else {
             showToast(
               res.error ||
@@ -293,6 +450,54 @@ export function BillingClient({ initialData }: BillingClientProps) {
       )
       router.replace('/billing')
     } else if (checkoutStatus === 'success') {
+      const stripeSessionId = searchParams.get('session_id')
+      if (providerParam !== 'polar' && invoiceParam) {
+        void fetch('/api/billing/stripe/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            invoiceId: invoiceParam,
+            ...(stripeSessionId ? { sessionId: stripeSessionId } : {}),
+          }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            if (res.success) {
+              if (res.planTier) setCurrentTier(normalizeTierClient(res.planTier))
+              setPendingTier(null)
+              setIsScheduledDowngrade(false)
+              setPendingEffectiveAt(null)
+              setBillingHistory((prev) =>
+                prev.map((inv) => (inv.id === invoiceParam ? { ...inv, status: 'PAID' } : inv)),
+              )
+              showToast(
+                isVi
+                  ? 'Thanh toán Stripe thành công! Gói STUVIN của bạn đã được kích hoạt / gia hạn ngay lập tức.'
+                  : 'Stripe payment confirmed! Your STUVIN plan is now active and renewed.',
+              )
+              void refreshBillingFromServer()
+            } else {
+              showToast(
+                res.error ||
+                  (isVi
+                    ? 'Đang chờ Stripe hoàn tất xác nhận. Bạn có thể bấm "Kiểm tra thanh toán" trong lịch sử hóa đơn.'
+                    : 'Awaiting Stripe confirmation. You can click "Verify payment" in billing history.'),
+              )
+            }
+          })
+          .catch(() => {
+            showToast(
+              isVi
+                ? 'Đang chờ xác nhận từ Stripe. Vui lòng thử tải lại trang sau vài giây.'
+                : 'Awaiting Stripe settlement confirmation. Please refresh in a moment.',
+            )
+          })
+          .finally(() => {
+            router.replace('/billing')
+          })
+        return
+      }
+
       showToast(
         providerParam === 'polar'
           ? isVi
@@ -315,7 +520,68 @@ export function BillingClient({ initialData }: BillingClientProps) {
       )
       router.replace('/billing')
     }
-  }, [searchParams, isVi, router])
+  }, [searchParams, isVi, router, refreshBillingFromServer])
+
+  // Poll billing overview every 4s while VietQR modal is open so settlement reflects immediately
+  useEffect(() => {
+    if (!qrModalInvoice || qrModalInvoice.status === 'PAID') return
+    const targetId = qrModalInvoice.id
+    const timer = setInterval(() => {
+      void fetch('/api/billing', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((overview: BillingData | null) => {
+          if (!overview?.billingHistory) return
+          const matched = overview.billingHistory.find((inv) => inv.id === targetId)
+          if (matched && matched.status === 'PAID') {
+            setQrModalInvoice(null)
+            syncOverviewState(overview)
+            showToast(
+              isVi
+                ? 'Đã nhận chuyển khoản VietQR! Gói STUVIN của bạn đã được kích hoạt thành công.'
+                : 'VietQR transfer confirmed! Your STUVIN plan has been activated.',
+            )
+            router.refresh()
+          }
+        })
+        .catch(() => {})
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [qrModalInvoice, isVi, router, syncOverviewState])
+
+  const handleVerifyStripeInvoice = async (invoiceId: string) => {
+    setVerifyingInvoiceId(invoiceId)
+    try {
+      const res = await fetch('/api/billing/stripe/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && json.success) {
+        showToast(
+          isVi
+            ? 'Đã xác nhận thanh toán Stripe thành công và kích hoạt gói STUVIN!'
+            : 'Stripe payment verified and STUVIN plan activated!',
+        )
+        await refreshBillingFromServer()
+      } else {
+        showToast(
+          json.error ||
+            (isVi
+              ? 'Chưa ghi nhận thanh toán thành công trên Stripe cho hóa đơn này.'
+              : 'No completed Stripe payment found for this invoice yet.'),
+        )
+      }
+    } catch {
+      showToast(
+        isVi
+          ? 'Lỗi kết nối khi kiểm tra thanh toán Stripe.'
+          : 'Network error while verifying Stripe payment.',
+      )
+    } finally {
+      setVerifyingInvoiceId(null)
+    }
+  }
 
   const copyToClipboard = (text: string, fieldName: string) => {
     navigator.clipboard.writeText(text)
@@ -352,8 +618,44 @@ export function BillingClient({ initialData }: BillingClientProps) {
       const json = await res.json()
       if (res.ok) {
         setCheckoutPlan(null)
+        setDowngradePlan(null)
+        setChangePreview(null)
+
+        if (json.scheduled) {
+          setPendingTier(json.pendingPlanTier ? normalizeTierClient(json.pendingPlanTier) : plan.tier)
+          setIsScheduledDowngrade(true)
+          setPendingEffectiveAt(json.effectiveAt ?? data.subscription?.currentPeriodEnd ?? null)
+          showToast(
+            isVi
+              ? `Đã lên lịch chuyển sang gói ${plan.name} vào cuối chu kỳ (${formatDate(json.effectiveAt)}). Gói hiện tại vẫn hoạt động đầy đủ đến hết hạn.`
+              : `Scheduled switch to ${plan.name} at period end (${formatDate(json.effectiveAt)}). Your current plan remains fully active until then.`,
+          )
+          router.refresh()
+          return
+        }
+
+        if (json.immediateDowngrade || json.activatedImmediately) {
+          setCurrentTier(normalizeTierClient(json.planTier))
+          setCurrentCycle(plan.tier === 'FREE' ? 'MONTHLY' : cycleToUse)
+          setPendingTier(null)
+          setIsScheduledDowngrade(false)
+          setPendingEffectiveAt(null)
+          showToast(
+            json.immediateDowngrade
+              ? isVi
+                ? `Đã chuyển sang gói ${plan.name}. Toàn bộ dữ liệu cũ của studio vẫn được bảo toàn 100%.`
+                : `Switched to ${plan.name}. 100% of your existing studio data is preserved.`
+              : isVi
+                ? `Đã nâng cấp lên gói ${plan.name} thành công (đã áp dụng khấu trừ ngày chưa sử dụng)!`
+                : `Upgraded to ${plan.name} immediately with prorated credit applied!`,
+          )
+          router.refresh()
+          return
+        }
+
         if (json.pendingPlanTier) {
-          setPendingTier(json.pendingPlanTier)
+          setPendingTier(normalizeTierClient(json.pendingPlanTier))
+          setIsScheduledDowngrade(false)
         }
         if (json.invoice) {
           setBillingHistory((prev) => [json.invoice, ...prev.filter((i) => i.id !== json.invoice.id)])
@@ -391,7 +693,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
                 : `Pending invoice generated for ${plan.name} plan.`,
             )
           } else {
-            setCurrentTier(json.planTier)
+            setCurrentTier(normalizeTierClient(json.planTier))
             setCurrentCycle(cycleToUse)
             setPendingTier(null)
             showToast(
@@ -401,7 +703,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
             )
           }
         } else {
-          setCurrentTier(json.planTier)
+          setCurrentTier(normalizeTierClient(json.planTier))
           setCurrentCycle(cycleToUse)
           setPendingTier(null)
           showToast(
@@ -452,13 +754,90 @@ export function BillingClient({ initialData }: BillingClientProps) {
       (data.paymentGateways?.polarProductKeys ?? []).includes(getPlanCycleKey(checkoutPlan, billingCycle)),
   )
 
-  const handlePlanButtonClick = (plan: PlanOption) => {
-    if (plan.tier === 'FREE') {
-      void executePlanUpgrade(plan, { cycle: 'MONTHLY' })
+  const fetchChangePreview = async (
+    plan: PlanOption,
+    cycle: 'MONTHLY' | 'YEARLY',
+  ): Promise<PlanChangePreviewData | null> => {
+    try {
+      const res = await fetch('/api/billing/change-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planId: plan.id,
+          tier: plan.tier,
+          billingCycle: plan.tier === 'FREE' ? 'MONTHLY' : cycle,
+        }),
+      })
+      if (!res.ok) return null
+      return (await res.json()) as PlanChangePreviewData
+    } catch {
+      return null
+    }
+  }
+
+  const handlePlanButtonClick = async (plan: PlanOption) => {
+    const cycleToUse: 'MONTHLY' | 'YEARLY' = plan.tier === 'FREE' ? 'MONTHLY' : billingCycle
+    setPreviewLoadingPlanId(plan.id)
+    const preview = await fetchChangePreview(plan, cycleToUse)
+    setPreviewLoadingPlanId(null)
+    setChangePreview(preview)
+
+    if (preview && !preview.classification.requiresPayment) {
+      if (preview.classification.kind === 'NO_OP') {
+        showToast(isVi ? 'Bạn đang sử dụng đúng gói và chu kỳ này.' : 'You are already on this plan and cycle.')
+        return
+      }
+      setDowngradePlan(plan)
       return
     }
+
+    if (plan.tier === 'FREE') {
+      setDowngradePlan(plan)
+      return
+    }
+
     setSelectedMethod(pickInitialMethod(data.paymentGateways))
     setCheckoutPlan(plan)
+  }
+
+  const handleCancelScheduledChange = async () => {
+    setCancelingScheduled(true)
+    try {
+      const res = await fetch('/api/billing/upgrade', { method: 'DELETE' })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok) {
+        setPendingTier(null)
+        setIsScheduledDowngrade(false)
+        setPendingEffectiveAt(null)
+        showToast(
+          isVi
+            ? 'Đã hủy lịch chuyển gói. Gói hiện tại của studio sẽ tiếp tục duy trì.'
+            : 'Scheduled plan change cancelled. Your current plan will continue.',
+        )
+        router.refresh()
+      } else {
+        showToast(json.error || (isVi ? 'Không thể hủy lịch chuyển gói.' : 'Unable to cancel scheduled change.'))
+      }
+    } catch {
+      showToast(isVi ? 'Lỗi kết nối khi hủy lịch chuyển gói.' : 'Network error cancelling scheduled change.')
+    } finally {
+      setCancelingScheduled(false)
+    }
+  }
+
+  const formatQuotaResourceLabel = (key: string) => {
+    switch (key) {
+      case 'locations':
+        return isVi ? 'Cơ sở (Locations)' : 'Locations'
+      case 'active_students':
+        return isVi ? 'Hội viên (Members)' : 'Active Members'
+      case 'staff_accounts':
+        return isVi ? 'Nhân sự (Staff)' : 'Staff Accounts'
+      case 'instructors':
+        return isVi ? 'Huấn luyện viên' : 'Instructors'
+      default:
+        return key
+    }
   }
 
   const handleConfirmCheckoutModal = () => {
@@ -554,6 +933,130 @@ export function BillingClient({ initialData }: BillingClientProps) {
       : `$${(plan.priceMonthlyUSD ?? 0).toLocaleString('en-US')} / month`
   }
 
+  const currentPlanObj =
+    data.availablePlans.find((p) => p.tier.toUpperCase() === currentTier.toUpperCase()) ??
+    data.availablePlans[0]
+
+  const sub = data.subscription
+  const isPaidPlan = currentTier !== 'FREE'
+  const isPeriodExpired = Boolean(sub?.isPeriodExpired)
+  const daysRemaining = typeof sub?.daysRemaining === 'number' ? sub.daysRemaining : null
+  const isExpiringSoon = Boolean(
+    isPaidPlan && !isPeriodExpired && daysRemaining !== null && daysRemaining >= 0 && daysRemaining <= 7,
+  )
+
+  const formatDate = (iso?: string | null) => {
+    if (!iso) return '—'
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return '—'
+    return d.toLocaleDateString(isVi ? 'vi-VN' : 'en-US', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    })
+  }
+
+  const formatProviderLabel = (provider?: string | null) => {
+    switch ((provider || '').toUpperCase()) {
+      case 'STRIPE':
+        return 'Stripe'
+      case 'SEPAY':
+      case 'VIETQR':
+        return 'VietQR / SePay'
+      case 'PAYPAL':
+        return 'PayPal'
+      case 'POLAR':
+        return 'Polar'
+      case 'VNPAY':
+        return 'VNPay'
+      case 'MANUAL':
+        return isVi ? 'Chuyển khoản Doanh nghiệp / VAT' : 'Enterprise Bank / VAT'
+      default:
+        return isVi ? 'Chưa thiết lập' : 'Not set'
+    }
+  }
+
+  const getSubscriptionStatusBadge = () => {
+    if (!isPaidPlan) {
+      return {
+        label: isVi ? 'Miễn phí trọn đời' : 'Free Forever',
+        bg: '#F1F5F9',
+        border: '#CBD5E1',
+        color: '#334155',
+      }
+    }
+    const rawStatus = (sub?.status || 'ACTIVE').toUpperCase()
+    if (rawStatus === 'SUSPENDED' || rawStatus === 'CANCELLED' || rawStatus === 'CANCELED') {
+      return {
+        label: rawStatus === 'SUSPENDED' ? (isVi ? 'Đang tạm ngưng' : 'Suspended') : isVi ? 'Đã hủy' : 'Cancelled',
+        bg: '#FEF2F2',
+        border: '#FECACA',
+        color: '#B91C1C',
+      }
+    }
+    if (rawStatus === 'PAST_DUE' || rawStatus === 'GRACE_PERIOD' || isPeriodExpired) {
+      return {
+        label: isPeriodExpired && daysRemaining !== null
+          ? isVi
+            ? `Quá hạn gia hạn ${Math.abs(daysRemaining)} ngày`
+            : `Renewal overdue by ${Math.abs(daysRemaining)}d`
+          : isVi
+            ? 'Quá hạn thanh toán'
+            : 'Past due',
+        bg: '#FEF2F2',
+        border: '#FECACA',
+        color: '#B91C1C',
+      }
+    }
+    if (rawStatus === 'PENDING_ACTIVATION') {
+      return {
+        label: isVi ? 'Chờ thanh toán kích hoạt' : 'Pending activation',
+        bg: '#FFFBEB',
+        border: '#FDE68A',
+        color: '#B45309',
+      }
+    }
+    if (rawStatus === 'TRIAL' || rawStatus === 'TRIALING') {
+      return {
+        label: isVi ? 'Đang dùng thử' : 'Trial active',
+        bg: '#EEF2FF',
+        border: '#C7D2FE',
+        color: '#4338CA',
+      }
+    }
+    if (sub?.cancelAtPeriodEnd) {
+      return {
+        label: isVi ? 'Sẽ dừng vào cuối chu kỳ' : 'Cancels at period end',
+        bg: '#FFFBEB',
+        border: '#FDE68A',
+        color: '#B45309',
+      }
+    }
+    if (isExpiringSoon) {
+      return {
+        label: isVi ? `Sắp hết hạn (còn ${daysRemaining} ngày)` : `Expiring in ${daysRemaining}d`,
+        bg: '#FFFBEB',
+        border: '#FDE68A',
+        color: '#B45309',
+      }
+    }
+    return {
+      label: isVi ? 'Đang hoạt động' : 'Active',
+      bg: '#ECFDF5',
+      border: '#A7F3D0',
+      color: '#065F46',
+    }
+  }
+
+  const statusBadge = getSubscriptionStatusBadge()
+
+  const handleRenewCurrentPlan = () => {
+    if (!currentPlanObj || currentPlanObj.tier === 'FREE') return
+    setBillingCycle(currentCycle)
+    setSelectedMethod(pickInitialMethod(data.paymentGateways))
+    setCheckoutPlan(currentPlanObj)
+  }
+
   return (
     <div style={{ maxWidth: '980px', margin: '0 auto', padding: '24px 20px 80px', fontFamily: 'var(--font-inter)' }}>
       {/* Toast Notification */}
@@ -629,6 +1132,461 @@ export function BillingClient({ initialData }: BillingClientProps) {
                 : `Auto-renew active (${currentCycle === 'YEARLY' ? 'Yearly' : 'Monthly'})`}
             </span>
           </span>
+        )}
+      </div>
+
+      {/* ── Section 0: Production Current Subscription & Quota Overview Card ── */}
+      <div
+        style={{
+          backgroundColor: 'var(--color-surface)',
+          border: isPeriodExpired ? '1.5px solid #FCA5A5' : '1px solid var(--color-border)',
+          borderRadius: '16px',
+          padding: '24px',
+          marginBottom: '20px',
+          boxShadow: 'var(--shadow-card, 0 1px 3px rgba(0,0,0,0.04))',
+        }}
+      >
+        {/* Top Row: Plan Title, Badges & Action Buttons */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: '16px',
+            flexWrap: 'wrap',
+            paddingBottom: '18px',
+            borderBottom: '1px solid var(--color-border)',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  color: 'var(--color-text-muted)',
+                }}
+              >
+                {isVi ? 'Gói dịch vụ đang đăng ký' : 'Current Subscription'}
+              </span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  padding: '3px 10px',
+                  borderRadius: '999px',
+                  backgroundColor: statusBadge.bg,
+                  border: `1px solid ${statusBadge.border}`,
+                  color: statusBadge.color,
+                }}
+              >
+                {statusBadge.label}
+              </span>
+              {currentTier === 'SCALE' && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    padding: '3px 9px',
+                    borderRadius: '999px',
+                    backgroundColor: '#EEF2FF',
+                    border: '1px solid #C7D2FE',
+                    color: '#4338CA',
+                  }}
+                >
+                  <Crown size={12} weight="fill" />
+                  {isVi ? 'Gói cao nhất' : 'Highest Tier'}
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
+              <h2
+                style={{
+                  fontFamily: 'var(--font-manrope)',
+                  fontSize: '22px',
+                  fontWeight: 800,
+                  margin: 0,
+                  color: 'var(--color-text-primary)',
+                }}
+              >
+                STUVIN {currentPlanObj?.name ?? currentTier}
+              </h2>
+              {currentPlanObj && (
+                <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                  {currentPlanObj.priceMonthlyVND === 0
+                    ? isVi
+                      ? '0đ / tháng'
+                      : '$0 / month'
+                    : formatCheckoutTotal(currentPlanObj, currentCycle)}
+                </span>
+              )}
+            </div>
+            {currentPlanObj && (
+              <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', margin: '4px 0 0', lineHeight: 1.45 }}>
+                {isVi ? currentPlanObj.description : (currentPlanObj.descriptionEn ?? currentPlanObj.description)}
+              </p>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {isPaidPlan && (isPeriodExpired || isExpiringSoon || !sub?.autoRenewActive) && (
+              <button
+                type="button"
+                onClick={handleRenewCurrentPlan}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 16px',
+                  borderRadius: '9px',
+                  border: 'none',
+                  backgroundColor: isPeriodExpired ? '#DC2626' : '#4F46E5',
+                  color: '#FFFFFF',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <ArrowsClockwise size={15} weight="bold" />
+                <span>
+                  {isPeriodExpired
+                    ? isVi
+                      ? `Gia hạn gói ${currentPlanObj?.name ?? currentTier} ngay`
+                      : `Renew ${currentPlanObj?.name ?? currentTier} Now`
+                    : isVi
+                      ? `Gia hạn gói ${currentPlanObj?.name ?? currentTier}`
+                      : `Renew ${currentPlanObj?.name ?? currentTier}`}
+                </span>
+              </button>
+            )}
+
+            {isPaidPlan && (
+              <button
+                type="button"
+                onClick={() => setShowPlanSelector((prev) => !prev)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 14px',
+                  borderRadius: '9px',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: 'var(--color-surface-raised)',
+                  color: 'var(--color-text-primary)',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <span>
+                  {showPlanSelector
+                    ? isVi
+                      ? 'Ẩn danh sách gói'
+                      : 'Hide plans'
+                    : isVi
+                      ? 'Đổi gói / Chu kỳ'
+                      : 'Change plan / cycle'}
+                </span>
+                {showPlanSelector ? <CaretUp size={14} weight="bold" /> : <CaretDown size={14} weight="bold" />}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Expired / Overdue Alert Banner inside Hero + 3-Stage Lifecycle Timeline */}
+        {isPeriodExpired && sub && (
+          <div
+            style={{
+              marginTop: '16px',
+              padding: '14px 16px',
+              borderRadius: '10px',
+              backgroundColor: '#FEF2F2',
+              border: '1px solid #FECACA',
+              color: '#991B1B',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              fontSize: '13px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <WarningCircle size={20} weight="fill" color="#DC2626" style={{ flexShrink: 0 }} />
+              <span>
+                {isVi
+                  ? `Chu kỳ hiện tại của gói STUVIN ${currentPlanObj?.name ?? currentTier} đã hết hạn vào ngày ${formatDate(sub.currentPeriodEnd)} (quá hạn ${Math.abs(daysRemaining ?? 0)} ngày). Vui lòng gia hạn sớm để tránh gián đoạn dịch vụ.`
+                  : `Your STUVIN ${currentPlanObj?.name ?? currentTier} billing period ended on ${formatDate(sub.currentPeriodEnd)} (${Math.abs(daysRemaining ?? 0)} days overdue). Please renew soon to avoid service interruption.`}
+              </span>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: '8px',
+                paddingTop: '8px',
+                borderTop: '1px solid #FECACA',
+                fontSize: '11.5px',
+              }}
+            >
+              <div style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: sub.lifecycle?.inGracePeriod ? '#FEF3C7' : 'rgba(255,255,255,0.65)', color: '#78350F', fontWeight: sub.lifecycle?.inGracePeriod ? 700 : 500 }}>
+                {isVi ? '1. Ngày 1–7: Ân hạn (Giữ đủ tính năng)' : '1. Days 1–7: Grace (Full features)'}
+              </div>
+              <div style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: sub.lifecycle?.isSoftDowngraded ? '#FEE2E2' : 'rgba(255,255,255,0.65)', color: '#991B1B', fontWeight: sub.lifecycle?.isSoftDowngraded ? 700 : 500 }}>
+                {isVi ? '2. Ngày 8–21: Hạ mềm Free (Giữ dữ liệu)' : '2. Days 8–21: Soft Free (Data kept)'}
+              </div>
+              <div style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: sub.lifecycle?.isSuspended ? '#991B1B' : 'rgba(255,255,255,0.65)', color: sub.lifecycle?.isSuspended ? '#FFFFFF' : '#7F1D1D', fontWeight: sub.lifecycle?.isSuspended ? 700 : 500 }}>
+                {isVi ? '3. Ngày 22+: Tạm khóa (Mở ngay khi gia hạn)' : '3. Days 22+: Locked (Instant restore)'}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 4-Column Subscription Details Metadata Grid */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
+            gap: '12px',
+            marginTop: '18px',
+          }}
+        >
+          {/* Tile 1: Period & Expiry Date */}
+          <div
+            style={{
+              padding: '14px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--color-surface-raised)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: '6px' }}>
+              <CalendarBlank size={14} weight="bold" />
+              <span>{isVi ? 'Ngày hết hạn / Gia hạn' : 'Expiration / Renewal Date'}</span>
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 700, color: isPeriodExpired ? '#DC2626' : 'var(--color-text-primary)' }}>
+              {!isPaidPlan
+                ? isVi
+                  ? 'Không giới hạn'
+                  : 'No expiration'
+                : formatDate(sub?.currentPeriodEnd)}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', marginTop: '3px' }}>
+              {!isPaidPlan
+                ? isVi
+                  ? 'Gói miễn phí trọn đời'
+                  : 'Free forever plan'
+                : sub?.currentPeriodStart
+                  ? `${isVi ? 'Bắt đầu:' : 'Started:'} ${formatDate(sub.currentPeriodStart)}${
+                      daysRemaining !== null
+                        ? isPeriodExpired
+                          ? isVi
+                            ? ` · Quá hạn ${Math.abs(daysRemaining)} ngày`
+                            : ` · ${Math.abs(daysRemaining)}d overdue`
+                          : isVi
+                            ? ` · Còn ${daysRemaining} ngày`
+                            : ` · ${daysRemaining}d left`
+                        : ''
+                    }`
+                  : '—'}
+            </div>
+          </div>
+
+          {/* Tile 2: Billing Cycle & Renewal Mode */}
+          <div
+            style={{
+              padding: '14px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--color-surface-raised)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: '6px' }}>
+              <ArrowsClockwise size={14} weight="bold" />
+              <span>{isVi ? 'Chu kỳ & Chế độ gia hạn' : 'Cycle & Renewal Mode'}</span>
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+              {!isPaidPlan
+                ? isVi
+                  ? 'Không tính phí'
+                  : 'No billing cycle'
+                : currentCycle === 'YEARLY'
+                  ? isVi
+                    ? 'Hàng năm (-20%)'
+                    : 'Yearly (-20%)'
+                  : isVi
+                    ? 'Hàng tháng'
+                    : 'Monthly'}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', marginTop: '3px' }}>
+              {!isPaidPlan
+                ? isVi
+                  ? 'Nâng cấp bất kỳ lúc nào'
+                  : 'Upgrade anytime'
+                : sub?.autoRenewActive
+                  ? isVi
+                    ? 'Tự động gia hạn đang bật'
+                    : 'Auto-renewal enabled'
+                  : isVi
+                    ? 'Gia hạn thủ công theo kỳ'
+                    : 'Manual renewal per period'}
+            </div>
+          </div>
+
+          {/* Tile 3: Preferred Gateway & Payment Code */}
+          <div
+            style={{
+              padding: '14px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--color-surface-raised)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: '6px' }}>
+              <CreditCard size={14} weight="bold" />
+              <span>{isVi ? 'Cổng thanh toán & Mã HĐ' : 'Payment Method & Code'}</span>
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+              {formatProviderLabel(sub?.preferredProvider)}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {sub?.currentPaymentCode ? (
+                <>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#4F46E5' }}>
+                    {sub.currentPaymentCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyToClipboard(sub.currentPaymentCode!, 'subCode')}
+                    style={{
+                      border: 'none',
+                      background: 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                      color: 'var(--color-text-muted)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                    }}
+                    title={isVi ? 'Sao chép mã thanh toán' : 'Copy payment code'}
+                  >
+                    {copiedField === 'subCode' ? <Check size={12} color="#16A34A" /> : <Copy size={12} />}
+                  </button>
+                </>
+              ) : (
+                <span>{isVi ? 'Không lưu thông tin thẻ' : 'Zero card storage'}</span>
+              )}
+            </div>
+          </div>
+
+          {/* Tile 4: Last Paid Invoice */}
+          <div
+            style={{
+              padding: '14px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--color-surface-raised)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--color-text-muted)', marginBottom: '6px' }}>
+              <FileText size={14} weight="bold" />
+              <span>{isVi ? 'Thanh toán gần nhất' : 'Last Payment'}</span>
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+              {sub?.lastPaidInvoice
+                ? sub.lastPaidInvoice.currency === 'USD'
+                  ? `$${sub.lastPaidInvoice.amount.toLocaleString('en-US')}`
+                  : `${sub.lastPaidInvoice.amount.toLocaleString('vi-VN')}đ`
+                : isVi
+                  ? 'Chưa có'
+                  : 'None yet'}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', marginTop: '3px' }}>
+              {sub?.lastPaidInvoice
+                ? `${formatDate(sub.lastPaidInvoice.paidAt)}${sub.lastPaidInvoice.provider ? ` · ${sub.lastPaidInvoice.provider}` : ''}`
+                : isVi
+                  ? 'Chưa phát sinh giao dịch'
+                  : 'No paid invoices yet'}
+            </div>
+          </div>
+        </div>
+
+        {/* Real-Time Quota Usage Strip */}
+        {data.usageSummary && (
+          <div style={{ marginTop: '18px', paddingTop: '16px', borderTop: '1px solid var(--color-border)' }}>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Sparkle size={14} weight="duotone" color="#4F46E5" />
+              <span>{isVi ? 'Hạn mức sử dụng thực tế theo gói' : 'Current Plan Resource Usage'}</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+              {[
+                {
+                  key: 'locations',
+                  label: isVi ? 'Cơ sở (Locations)' : 'Locations',
+                  used: data.usageSummary.locations.used,
+                  limit: data.usageSummary.locations.limit,
+                },
+                {
+                  key: 'students',
+                  label: isVi ? 'Hội viên (Members)' : 'Active Members',
+                  used: data.usageSummary.activeStudents.used,
+                  limit: data.usageSummary.activeStudents.limit,
+                },
+                {
+                  key: 'staff',
+                  label: isVi ? 'Nhân sự (Staff)' : 'Staff Accounts',
+                  used: data.usageSummary.staffAccounts.used,
+                  limit: data.usageSummary.staffAccounts.limit,
+                },
+                {
+                  key: 'instructors',
+                  label: isVi ? 'Huấn luyện viên' : 'Instructors',
+                  used: data.usageSummary.instructors.used,
+                  limit: data.usageSummary.instructors.limit,
+                },
+              ].map((metric) => {
+                const isUnlimited = metric.limit < 0
+                const pct = isUnlimited ? 100 : metric.limit > 0 ? Math.min(100, Math.round((metric.used / metric.limit) * 100)) : 100
+                const isNearLimit = !isUnlimited && pct >= 85
+                return (
+                  <div
+                    key={metric.key}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      backgroundColor: 'var(--color-surface-raised)',
+                      border: '1px solid var(--color-border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '12px', marginBottom: '6px' }}>
+                      <span style={{ color: 'var(--color-text-secondary)', fontWeight: 500 }}>{metric.label}</span>
+                      <span style={{ fontWeight: 700, color: isNearLimit ? '#D97706' : 'var(--color-text-primary)' }}>
+                        {metric.used.toLocaleString(isVi ? 'vi-VN' : 'en-US')} /{' '}
+                        {isUnlimited ? (isVi ? 'Không giới hạn' : 'Unlimited') : metric.limit.toLocaleString(isVi ? 'vi-VN' : 'en-US')}
+                      </span>
+                    </div>
+                    <div style={{ height: '5px', borderRadius: '999px', backgroundColor: '#E2E8F0', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: isUnlimited ? '100%' : `${Math.max(4, pct)}%`,
+                          borderRadius: '999px',
+                          backgroundColor: isUnlimited ? '#10B981' : isNearLimit ? '#F59E0B' : '#4F46E5',
+                          opacity: isUnlimited ? 0.35 : 1,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
         )}
       </div>
 
@@ -718,8 +1676,59 @@ export function BillingClient({ initialData }: BillingClientProps) {
         </div>
       </div>
 
+      {/* Scheduled Voluntary Downgrade / Cycle Change Banner */}
+      {pendingTier && isScheduledDowngrade && (
+        <div
+          style={{
+            backgroundColor: '#EEF2FF',
+            border: '1px solid #C7D2FE',
+            color: '#312E81',
+            borderRadius: '12px',
+            padding: '14px 18px',
+            marginBottom: '20px',
+            fontSize: '13px',
+            fontWeight: 500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>
+            {isVi
+              ? `Đã lên lịch chuyển sang gói STUVIN ${pendingTier} vào cuối chu kỳ (${formatDate(pendingEffectiveAt ?? sub?.currentPeriodEnd)}). Gói ${currentTier} hiện tại vẫn giữ nguyên đầy đủ quyền lợi đến hết ngày này và dữ liệu cũ không bị xóa.`
+              : `Scheduled switch to STUVIN ${pendingTier} at period end (${formatDate(pendingEffectiveAt ?? sub?.currentPeriodEnd)}). Your current ${currentTier} plan remains fully active until then and zero data will be deleted.`}
+          </span>
+          <button
+            type="button"
+            disabled={cancelingScheduled}
+            onClick={() => void handleCancelScheduledChange()}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: '1px solid #818CF8',
+              backgroundColor: '#FFFFFF',
+              color: '#3730A3',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: cancelingScheduled ? 'wait' : 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {cancelingScheduled
+              ? isVi
+                ? 'Đang hủy...'
+                : 'Cancelling...'
+              : isVi
+                ? 'Hủy lịch chuyển gói'
+                : 'Cancel scheduled change'}
+          </button>
+        </div>
+      )}
+
       {/* Pending Upgrade Banner */}
-      {pendingTier && pendingTier !== currentTier && (
+      {pendingTier && !isScheduledDowngrade && pendingTier !== currentTier && (
         <div
           style={{
             backgroundColor: '#FFFBEB',
@@ -738,7 +1747,8 @@ export function BillingClient({ initialData }: BillingClientProps) {
         </div>
       )}
 
-      {/* ── Section 2: Select a plan below ── */}
+      {/* ── Section 2: Plan Selector & Comparison (Always open for FREE; collapsible for active paid plans) ── */}
+      {showPlanSelector ? (
       <div
         style={{
           backgroundColor: 'var(--color-surface)',
@@ -751,7 +1761,13 @@ export function BillingClient({ initialData }: BillingClientProps) {
       >
         <div style={{ textAlign: 'center', marginBottom: '22px' }}>
           <h2 style={{ fontSize: '18px', fontWeight: 700, margin: '0 0 14px 0', color: 'var(--color-text-primary)', fontFamily: 'var(--font-manrope)' }}>
-            {isVi ? 'Chọn gói cước & chu kỳ thanh toán' : 'Select a plan & billing cycle'}
+            {isPaidPlan
+              ? isVi
+                ? 'So sánh & Thay đổi gói cước / chu kỳ thanh toán'
+                : 'Compare & Change Plan or Billing Cycle'
+              : isVi
+                ? 'Chọn gói cước & chu kỳ thanh toán'
+                : 'Select a plan & billing cycle'}
           </h2>
 
           {/* Monthly vs Annual (-20%) Toggle */}
@@ -824,6 +1840,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
               (plan.tier === 'FREE' || currentCycle === billingCycle)
             const isSameTierDifferentCycle =
               currentTier === plan.tier && plan.tier !== 'FREE' && currentCycle !== billingCycle
+            const isDowngrade = (TIER_RANK[plan.tier] ?? 0) < (TIER_RANK[currentTier] ?? 0)
             const isUpgrading = upgradingPlan === plan.id
 
             return (
@@ -885,15 +1902,15 @@ export function BillingClient({ initialData }: BillingClientProps) {
 
                 <button
                   type="button"
-                  onClick={() => handlePlanButtonClick(plan)}
-                  disabled={isExactCurrent || isUpgrading}
+                  onClick={() => void handlePlanButtonClick(plan)}
+                  disabled={isExactCurrent || isUpgrading || previewLoadingPlanId === plan.id}
                   style={{
                     marginTop: '16px',
                     padding: '9px 14px',
                     borderRadius: '8px',
-                    border: isExactCurrent ? '1px solid #CBD5E1' : 'none',
-                    backgroundColor: isExactCurrent ? '#E2E8F0' : '#4F46E5',
-                    color: isExactCurrent ? '#64748B' : '#FFFFFF',
+                    border: isExactCurrent ? '1px solid #CBD5E1' : isDowngrade ? '1px solid var(--color-border)' : 'none',
+                    backgroundColor: isExactCurrent ? '#E2E8F0' : isDowngrade ? 'var(--color-surface-raised)' : '#4F46E5',
+                    color: isExactCurrent ? '#64748B' : isDowngrade ? 'var(--color-text-primary)' : '#FFFFFF',
                     fontSize: '13px',
                     fontWeight: 600,
                     cursor: isExactCurrent ? 'default' : 'pointer',
@@ -901,7 +1918,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
                 >
                   {isExactCurrent
                     ? isVi
-                      ? 'Gói hiện tại'
+                      ? 'Đang sử dụng'
                       : 'Current plan'
                     : isUpgrading
                     ? isVi
@@ -915,9 +1932,13 @@ export function BillingClient({ initialData }: BillingClientProps) {
                       : isVi
                       ? 'Chuyển sang gói tháng'
                       : 'Switch to Monthly'
+                    : isDowngrade
+                    ? isVi
+                      ? `Chuyển xuống ${plan.name}`
+                      : `Switch to ${plan.name}`
                     : isVi
-                    ? `Chọn gói ${plan.name}`
-                    : `Select ${plan.name}`}
+                    ? `Nâng cấp lên ${plan.name}`
+                    : `Upgrade to ${plan.name}`}
                 </button>
               </div>
             )
@@ -951,6 +1972,66 @@ export function BillingClient({ initialData }: BillingClientProps) {
           {isVi ? 'Có câu hỏi? Liên hệ hỗ trợ STUVIN.' : 'Got a question? Contact STUVIN support.'}
         </button>
       </div>
+      ) : (
+        <div
+          style={{
+            backgroundColor: 'var(--color-surface)',
+            border: '1px solid var(--color-border)',
+            borderRadius: '14px',
+            padding: '16px 20px',
+            marginBottom: '24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>
+            {currentTier === 'SCALE'
+              ? isVi
+                ? 'Bạn đang sử dụng gói cao nhất (STUVIN Scale). Bạn có thể chuyển sang thanh toán hàng năm để tiết kiệm 20% hoặc so sánh các gói khác.'
+                : 'You are on our highest plan (STUVIN Scale). You can switch to annual billing to save 20% or compare plans.'
+              : isVi
+                ? `Bạn đang sử dụng gói STUVIN ${currentPlanObj?.name ?? currentTier}. Nhấn để xem so sánh gói, nâng cấp hoặc chuyển sang chu kỳ năm (-20%).`
+                : `You are currently on STUVIN ${currentPlanObj?.name ?? currentTier}. Expand to compare plans, upgrade, or switch to annual billing (-20%).`}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => setShowPlanSelector(true)}
+              style={{
+                padding: '7px 14px',
+                borderRadius: '8px',
+                border: '1px solid var(--color-border)',
+                backgroundColor: 'var(--color-surface-raised)',
+                color: 'var(--color-text-primary)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {isVi ? 'So sánh & Đổi gói cước' : 'Compare & Change Plan'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setContactModalOpen(true)}
+              style={{
+                padding: '7px 14px',
+                borderRadius: '8px',
+                border: '1px solid var(--color-border)',
+                backgroundColor: 'transparent',
+                color: 'var(--color-text-secondary)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {isVi ? 'Liên hệ hỗ trợ' : 'Contact support'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Section 3: Billing history ── */}
       <div
@@ -1064,6 +2145,39 @@ export function BillingClient({ initialData }: BillingClientProps) {
                       </button>
                     )}
 
+                    {!isPaid && !isVoid && item.provider === 'STRIPE' && (
+                      <button
+                        type="button"
+                        disabled={verifyingInvoiceId === item.id}
+                        onClick={() => void handleVerifyStripeInvoice(item.id)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid #4F46E5',
+                          backgroundColor: '#EEF2FF',
+                          color: '#4338CA',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: verifyingInvoiceId === item.id ? 'not-allowed' : 'pointer',
+                          opacity: verifyingInvoiceId === item.id ? 0.65 : 1,
+                        }}
+                      >
+                        <ArrowsClockwise size={14} weight="bold" />
+                        <span>
+                          {verifyingInvoiceId === item.id
+                            ? isVi
+                              ? 'Đang kiểm tra...'
+                              : 'Verifying...'
+                            : isVi
+                              ? 'Kiểm tra thanh toán Stripe'
+                              : 'Verify Stripe Payment'}
+                        </span>
+                      </button>
+                    )}
+
                     {!isPaid && !isVoid && item.provider === 'MANUAL' && item.transferInstructions && (
                       <button
                         type="button"
@@ -1165,6 +2279,90 @@ export function BillingClient({ initialData }: BillingClientProps) {
               </button>
             </div>
 
+            {/* Proration Credit & Over-Quota Notices inside Checkout Modal */}
+            {changePreview?.proration?.applied && (
+              <div
+                style={{
+                  marginBottom: '16px',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  fontSize: '12.5px',
+                  color: '#065F46',
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: '6px' }}>
+                  {isVi
+                    ? `Đã khấu trừ ${changePreview.proration.remainingDays} ngày chưa sử dụng từ gói ${changePreview.classification.fromTier}`
+                    : `Proration credit applied for ${changePreview.proration.remainingDays} unused days on ${changePreview.classification.fromTier}`}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '2px' }}>
+                  <span>{isVi ? 'Giá gói mới:' : 'New plan price:'}</span>
+                  <strong>
+                    {isVi
+                      ? `${changePreview.proration.baseAmountVND.toLocaleString('vi-VN')}đ`
+                      : `$${changePreview.proration.baseAmountUSD.toLocaleString('en-US')}`}
+                  </strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                  <span>{isVi ? 'Khấu trừ số ngày còn lại:' : 'Unused period credit:'}</span>
+                  <strong>
+                    -
+                    {isVi
+                      ? `${changePreview.proration.prorationCreditVND.toLocaleString('vi-VN')}đ`
+                      : `$${changePreview.proration.prorationCreditUSD.toLocaleString('en-US')}`}
+                  </strong>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    paddingTop: '6px',
+                    borderTop: '1px solid #A7F3D0',
+                    fontSize: '13.5px',
+                  }}
+                >
+                  <span style={{ fontWeight: 700 }}>{isVi ? 'Thực thanh toán hôm nay:' : 'Net payable today:'}</span>
+                  <strong>
+                    {isVi
+                      ? `${changePreview.proration.netAmountVND.toLocaleString('vi-VN')}đ`
+                      : `$${changePreview.proration.netAmountUSD.toLocaleString('en-US')}`}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            {changePreview?.quotaImpact?.hasOverLimit && (
+              <div
+                style={{
+                  marginBottom: '16px',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: '#FFFBEB',
+                  border: '1px solid #FDE68A',
+                  fontSize: '12.5px',
+                  color: '#92400E',
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+                  {isVi ? 'Lưu ý hạn mức khi chuyển xuống gói thấp hơn:' : 'Quota notice for lower tier:'}
+                </div>
+                <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                  {changePreview.quotaImpact.overLimitItems.map((item) => (
+                    <li key={item.resourceKey}>
+                      {formatQuotaResourceLabel(item.resourceKey)}: <strong>{item.used}</strong> / {item.targetLimit}
+                    </li>
+                  ))}
+                </ul>
+                <div style={{ marginTop: '6px', fontSize: '11.5px' }}>
+                  {isVi
+                    ? 'Dữ liệu cũ KHÔNG bị xóa — phần vượt hạn mức chuyển sang chế độ chỉ đọc cho tới khi giảm dưới hạn mức hoặc nâng cấp lại.'
+                    : 'Zero data will be deleted — resources above the limit become read-only until reduced or upgraded again.'}
+                </div>
+              </div>
+            )}
+
             {/* Cycle selector inside modal */}
             <div
               style={{
@@ -1180,7 +2378,23 @@ export function BillingClient({ initialData }: BillingClientProps) {
                   <button
                     key={cycleOption}
                     type="button"
-                    onClick={() => setBillingCycle(cycleOption)}
+                    onClick={() => {
+                      setBillingCycle(cycleOption)
+                      if (checkoutPlan) {
+                        void fetchChangePreview(checkoutPlan, cycleOption).then((nextPreview) => {
+                          setChangePreview(nextPreview)
+                          if (
+                            nextPreview &&
+                            !nextPreview.classification.requiresPayment &&
+                            nextPreview.classification.kind !== 'NO_OP'
+                          ) {
+                            const target = checkoutPlan
+                            setCheckoutPlan(null)
+                            setDowngradePlan(target)
+                          }
+                        })
+                      }
+                    }}
                     style={{
                       textAlign: 'left',
                       padding: '12px 14px',
@@ -1549,6 +2763,26 @@ export function BillingClient({ initialData }: BillingClientProps) {
               </div>
             )}
 
+            {/* NO_OP guard if user toggled back to their already-active plan & cycle inside the modal */}
+            {changePreview?.classification.kind === 'NO_OP' && (
+              <div
+                style={{
+                  marginBottom: '14px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  backgroundColor: '#F1F5F9',
+                  border: '1px solid #CBD5E1',
+                  fontSize: '12.5px',
+                  color: '#334155',
+                  fontWeight: 600,
+                }}
+              >
+                {isVi
+                  ? 'Bạn đang sử dụng đúng gói và chu kỳ thanh toán này. Hãy chọn chu kỳ hoặc gói khác để chuyển đổi.'
+                  : 'You are already active on this exact plan and billing cycle. Choose another cycle or plan to switch.'}
+              </div>
+            )}
+
             {/* Modal Footer */}
             <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
               <button
@@ -1571,7 +2805,11 @@ export function BillingClient({ initialData }: BillingClientProps) {
               <button
                 type="button"
                 onClick={handleConfirmCheckoutModal}
-                disabled={!hasAnyGateway || Boolean(upgradingPlan)}
+                disabled={
+                  !hasAnyGateway ||
+                  Boolean(upgradingPlan) ||
+                  changePreview?.classification.kind === 'NO_OP'
+                }
                 style={{
                   flex: 1,
                   display: 'inline-flex',
@@ -1596,8 +2834,18 @@ export function BillingClient({ initialData }: BillingClientProps) {
                   color: '#FFFFFF',
                   fontSize: '13.5px',
                   fontWeight: 600,
-                  cursor: !hasAnyGateway || Boolean(upgradingPlan) ? 'not-allowed' : 'pointer',
-                  opacity: !hasAnyGateway || Boolean(upgradingPlan) ? 0.6 : 1,
+                  cursor:
+                    !hasAnyGateway ||
+                    Boolean(upgradingPlan) ||
+                    changePreview?.classification.kind === 'NO_OP'
+                      ? 'not-allowed'
+                      : 'pointer',
+                  opacity:
+                    !hasAnyGateway ||
+                    Boolean(upgradingPlan) ||
+                    changePreview?.classification.kind === 'NO_OP'
+                      ? 0.6
+                      : 1,
                 }}
               >
                 <span>
@@ -1789,7 +3037,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
 
             {(() => {
               const amountVND = qrModalInvoice.amountVND ?? 0
-              const transferContent = qrModalInvoice.paymentCode!
+              const transferContent = qrModalInvoice.transferMemo || qrModalInvoice.paymentCode!
               const qrUrl = qrModalInvoice.qrImageUrl!
 
               return (
@@ -1805,6 +3053,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
                         boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
                       }}
                     >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={qrUrl}
                         alt="VietQR Payment"
@@ -1933,6 +3182,166 @@ export function BillingClient({ initialData }: BillingClientProps) {
                 </div>
               )
             })()}
+          </div>
+        </div>
+      )}
+
+      {/* ── Downgrade / Scheduled Plan Change Confirmation Modal ── */}
+      {downgradePlan && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1060,
+            padding: '20px',
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--color-surface)',
+              borderRadius: '16px',
+              border: '1px solid var(--color-border)',
+              width: '100%',
+              maxWidth: '500px',
+              padding: '24px',
+              boxShadow: '0 24px 48px rgba(0,0,0,0.22)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+              <h3 style={{ fontFamily: 'var(--font-manrope)', fontSize: '18px', fontWeight: 800, margin: 0, color: 'var(--color-text-primary)' }}>
+                {changePreview?.classification.appliesAtPeriodEnd
+                  ? isVi
+                    ? `Xác nhận lên lịch chuyển sang STUVIN ${downgradePlan.name}`
+                    : `Schedule switch to STUVIN ${downgradePlan.name}`
+                  : isVi
+                    ? `Xác nhận chuyển về STUVIN ${downgradePlan.name}`
+                    : `Confirm switch to STUVIN ${downgradePlan.name}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setDowngradePlan(null)
+                  setChangePreview(null)
+                }}
+                style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px' }}
+              >
+                <X size={18} weight="bold" />
+              </button>
+            </div>
+
+            <p style={{ fontSize: '13px', color: 'var(--color-text-secondary)', lineHeight: 1.55, margin: '0 0 14px 0' }}>
+              {changePreview?.classification.appliesAtPeriodEnd
+                ? isVi
+                  ? `Gói STUVIN ${currentPlanObj?.name ?? currentTier} của bạn đã thanh toán đến hết ngày ${formatDate(changePreview.effectiveAt)}. Bạn sẽ tiếp tục sử dụng đầy đủ quyền lợi hiện tại cho đến hết ngày này, sau đó hệ thống tự động chuyển sang STUVIN ${downgradePlan.name}. Bạn có thể hủy lịch bất kỳ lúc nào.`
+                  : `Your STUVIN ${currentPlanObj?.name ?? currentTier} plan is paid through ${formatDate(changePreview.effectiveAt)}. You keep full access until that date, after which your plan transitions to STUVIN ${downgradePlan.name}. You can cancel anytime.`
+                : isVi
+                  ? `Chu kỳ gói trả phí hiện tại đã hết hạn nên việc chuyển về STUVIN ${downgradePlan.name} sẽ có hiệu lực ngay lập tức và hủy các hóa đơn gia hạn chưa thanh toán.`
+                  : `Because your paid cycle has ended, switching to STUVIN ${downgradePlan.name} takes effect immediately and voids open unpaid renewal invoices.`}
+            </p>
+
+            {changePreview?.quotaImpact?.hasOverLimit ? (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: '#FFFBEB',
+                  border: '1px solid #FDE68A',
+                  color: '#92400E',
+                  fontSize: '12.5px',
+                  marginBottom: '16px',
+                }}
+              >
+                <div style={{ fontWeight: 700, marginBottom: '6px' }}>
+                  {isVi ? 'Các mục đang vượt hạn mức gói mục tiêu (dữ liệu KHÔNG bị xóa):' : 'Resources exceeding target plan limits (ZERO data deleted):'}
+                </div>
+                <ul style={{ margin: '0 0 8px 18px', padding: 0 }}>
+                  {changePreview.quotaImpact.overLimitItems.map((item) => (
+                    <li key={item.resourceKey}>
+                      {formatQuotaResourceLabel(item.resourceKey)}: đang có <strong>{item.used}</strong> (hạn mức gói {downgradePlan.name}: <strong>{item.targetLimit}</strong>)
+                    </li>
+                  ))}
+                </ul>
+                <div style={{ fontSize: '11.5px', lineHeight: 1.45 }}>
+                  {isVi
+                    ? 'Toàn bộ cơ sở, hội viên, lịch học và hóa đơn cũ được bảo toàn 100% ở chế độ chỉ đọc cho phần vượt hạn mức. Bạn sẽ không thể tạo thêm mới cho đến khi giảm dưới hạn mức hoặc nâng cấp lại gói cao hơn.'
+                    : 'All existing locations, members, schedules, and invoices are 100% preserved (read-only over quota). Creating new items above the cap is paused until reduced or upgraded again.'}
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  color: '#065F46',
+                  fontSize: '12.5px',
+                  marginBottom: '16px',
+                }}
+              >
+                {isVi
+                  ? `Mức sử dụng hiện tại của studio hoàn toàn nằm trong hạn mức của gói STUVIN ${downgradePlan.name}. Toàn bộ dữ liệu được bảo toàn 100%.`
+                  : `Your current studio usage fits within STUVIN ${downgradePlan.name} quotas. 100% of your data is preserved.`}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setDowngradePlan(null)
+                  setChangePreview(null)
+                }}
+                style={{
+                  padding: '9px 14px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: 'var(--color-surface)',
+                  color: 'var(--color-text-primary)',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {isVi ? 'Giữ gói hiện tại' : 'Keep current plan'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(upgradingPlan)}
+                onClick={() =>
+                  void executePlanUpgrade(downgradePlan, {
+                    cycle: downgradePlan.tier === 'FREE' ? 'MONTHLY' : billingCycle,
+                  })
+                }
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  backgroundColor: '#4F46E5',
+                  color: '#FFFFFF',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: upgradingPlan ? 'wait' : 'pointer',
+                }}
+              >
+                {upgradingPlan
+                  ? isVi
+                    ? 'Đang xử lý...'
+                    : 'Processing...'
+                  : changePreview?.classification.appliesAtPeriodEnd
+                    ? isVi
+                      ? 'Xác nhận lên lịch chuyển'
+                      : 'Confirm scheduled change'
+                    : isVi
+                      ? `Chuyển về ${downgradePlan.name} ngay`
+                      : `Switch to ${downgradePlan.name} now`}
+              </button>
+            </div>
           </div>
         </div>
       )}

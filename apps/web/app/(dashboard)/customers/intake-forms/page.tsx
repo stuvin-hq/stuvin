@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocale } from 'next-intl'
@@ -106,6 +106,24 @@ export default function IntakeFormsPage() {
   const [selectedFormForSubmissions, setSelectedFormForSubmissions] = useState<IntakeFormItem | null>(null)
   const [viewingSubmission, setViewingSubmission] = useState<FormSubmissionItem | null>(null)
   const [copiedLink, setCopiedLink] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!selectedFormForSubmissions && !showBuilderModal) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (viewingSubmission) {
+          setViewingSubmission(null)
+        } else if (selectedFormForSubmissions) {
+          setSelectedFormForSubmissions(null)
+        } else if (showBuilderModal) {
+          setShowBuilderModal(false)
+          setEditingForm(null)
+        }
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [selectedFormForSubmissions, viewingSubmission, showBuilderModal])
 
   // Builder Form State
   const [formTitle, setFormTitle] = useState('')
@@ -490,15 +508,35 @@ export default function IntakeFormsPage() {
 
       {/* ── Submissions Drawer / Modal ── */}
       {selectedFormForSubmissions && (
-        <div className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            setSelectedFormForSubmissions(null)
+            setViewingSubmission(null)
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSelectedFormForSubmissions(null)
+                setViewingSubmission(null)
+              }
+            }}
+            className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          >
             <div className="p-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-[var(--text-primary)] font-manrope">
                   {isEn ? 'Submissions for:' : 'Danh sách phản hồi biểu mẫu:'} {selectedFormForSubmissions.title}
                 </h3>
                 <p className="text-xs text-[var(--text-muted)]">
-                  {submissions.length} {isEn ? 'submissions received' : 'lượt điền đã ghi nhận trong cơ sở dữ liệu'}
+                  {isLoadingSubmissions
+                    ? (isEn ? 'Loading submissions...' : 'Đang tải phản hồi...')
+                    : `${submissions.length} ${isEn ? (submissions.length === 1 ? 'submission received' : 'submissions received') : 'lượt điền đã ghi nhận trong cơ sở dữ liệu'}`}
                 </p>
               </div>
               <button

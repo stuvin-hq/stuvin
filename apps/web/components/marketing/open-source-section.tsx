@@ -50,7 +50,7 @@ export function PublicOpenSourceSection() {
         },
         {
           icon: Code,
-          title: 'Kiến trúc DDD · 39 Workspaces',
+          title: 'Kiến trúc DDD · 41 Workspaces',
           desc: 'TypeScript Strict, Next.js 16, BullMQ Worker và ứng dụng di động Expo React Native sẵn sàng mở rộng.',
         },
       ]
@@ -67,7 +67,7 @@ export function PublicOpenSourceSection() {
         },
         {
           icon: Code,
-          title: 'DDD Monorepo · 39 Workspaces',
+          title: 'DDD Monorepo · 41 Workspaces',
           desc: 'Strict TypeScript, Next.js 16, BullMQ background workers, and Expo React Native mobile architecture built for scale.',
         },
       ]
@@ -246,23 +246,43 @@ export function PublicOpenSourceSection() {
 
               <GitHubStarPill variant="dark" label={isVi ? 'Xem trên GitHub' : 'View on GitHub'} />
 
-              <a
-                href={docsDockerHref}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '7px',
-                  color: 'rgba(248, 250, 252, 0.85)',
-                  fontSize: '13.5px',
-                  fontWeight: 600,
-                  padding: '10px 14px',
-                  textDecoration: 'none',
-                  fontFamily: 'var(--font-inter)',
-                }}
-              >
-                <BookOpen size={16} weight="bold" color="#2DD4BF" />
-                <span>{isVi ? 'Tài liệu Self-Host' : 'Self-Host Docs'}</span>
-              </a>
+              {docsDockerHref.startsWith('http') ? (
+                <a
+                  href={docsDockerHref}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    color: 'rgba(248, 250, 252, 0.85)',
+                    fontSize: '13.5px',
+                    fontWeight: 600,
+                    padding: '10px 14px',
+                    textDecoration: 'none',
+                    fontFamily: 'var(--font-inter)',
+                  }}
+                >
+                  <BookOpen size={16} weight="bold" color="#2DD4BF" />
+                  <span>{isVi ? 'Tài liệu Self-Host' : 'Self-Host Docs'}</span>
+                </a>
+              ) : (
+                <Link
+                  href={docsDockerHref}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    color: 'rgba(248, 250, 252, 0.85)',
+                    fontSize: '13.5px',
+                    fontWeight: 600,
+                    padding: '10px 14px',
+                    textDecoration: 'none',
+                    fontFamily: 'var(--font-inter)',
+                  }}
+                >
+                  <BookOpen size={16} weight="bold" color="#2DD4BF" />
+                  <span>{isVi ? 'Tài liệu Self-Host' : 'Self-Host Docs'}</span>
+                </Link>
+              )}
             </div>
           </div>
 

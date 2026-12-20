@@ -312,7 +312,7 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
           ),
         );
       }
-      expect((await mutate("app-pos", "deactivate")).status).toBe(403);
+      expect((await mutate("app-memberships", "deactivate")).status).toBe(403);
       expect(
         await db.appActivation.count({
           where: { organizationId: state.organizationId },
@@ -320,7 +320,7 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
       ).toBe(0);
       await role(["org.settings.write"]);
       try {
-        expect((await mutate("app-pos", "deactivate")).status).toBe(200);
+        expect((await mutate("app-memberships", "deactivate")).status).toBe(200);
         expect(
           await (
             await context.run(read.headers, () => readApps(read.value))
@@ -328,7 +328,7 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
         ).toMatchObject({
           totalActive: 3,
           activeApps: {
-            "app-pos": false,
+            "app-memberships": false,
             "app-classes": true,
             "app-appointments": true,
             "app-self-checkin": true,
@@ -341,16 +341,16 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
           ).json(),
         ).toMatchObject({
           totalActive: 3,
-          activeApps: { "app-pos": false, "app-appointments": true },
+          activeApps: { "app-memberships": false, "app-appointments": true },
         });
-        expect((await mutate("app-pos", "activate")).status).toBe(200);
+        expect((await mutate("app-memberships", "activate")).status).toBe(200);
         expect(
           await (
             await context.run(read.headers, () => readApps(read.value))
           ).json(),
         ).toMatchObject({
           totalActive: 4,
-          activeApps: { "app-pos": true },
+          activeApps: { "app-memberships": true },
         });
         expect(
           await db.appActivation.count({
@@ -371,7 +371,7 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
       expect(initial.status).toBe(200);
       expect(await initial.json()).toMatchObject({
         totalActive: 4,
-        activeApps: { "app-classes": true, "app-pos": true },
+        activeApps: { "app-classes": true, "app-memberships": true, "app-pos": false },
       });
       expect(
         await db.appActivation.count({
@@ -381,7 +381,7 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
       await db.appActivation.createMany({
         data: [
           "app-classes",
-          "app-pos",
+          "app-memberships",
           "app-appointments",
           "app-self-checkin",
         ].map((appId) => ({
@@ -398,7 +398,7 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
         expect(disabled.status).toBe(200);
         expect(await disabled.json()).toMatchObject({
           totalActive: 0,
-          activeApps: { "app-classes": false, "app-pos": false },
+          activeApps: { "app-classes": false, "app-memberships": false, "app-pos": false },
         });
         expect(
           await db.appActivation.count({

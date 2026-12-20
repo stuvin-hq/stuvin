@@ -10,6 +10,7 @@ import { requireTenant } from '@/lib/tenant'
 import { auth, requirePermission } from '@stuvin/auth'
 import { platformPrisma, Prisma } from '@stuvin/db'
 import { PayPalPlatformGateway } from '@stuvin/finance'
+import { sendSubscriptionPaidConfirmationEmail } from '@/lib/platform-billing-emails'
 import { resolvePlatformBillingConfig, StudioSubscriptionService } from '@stuvin/organization'
 
 export const dynamic = 'force-dynamic'
@@ -70,6 +71,22 @@ export async function POST(request: NextRequest): Promise<Response> {
       providerPayload: captured.raw as unknown as Prisma.InputJsonValue,
       actorId: `paypal-capture:${session.user.id}`,
     })
+
+    if (!settled.alreadySettled && !settled.staleSettlement) {
+      await sendSubscriptionPaidConfirmationEmail({
+        organizationId: invoice.organizationId,
+        invoiceId: invoice.id,
+        planTier: settled.effectivePlanTier,
+        billingCycle: settled.subscription.billingCycle ?? 'MONTHLY',
+        amount: Number(captured.amount),
+        currency: captured.currency,
+        provider: 'PAYPAL',
+        periodStart: settled.subscription.currentPeriodStart,
+        periodEnd: settled.subscription.currentPeriodEnd,
+        isUpgrade: settled.settlementResult === 'PLAN_ACTIVATED',
+        ...(session.user.email ? { fallbackRecipient: { email: session.user.email, name: session.user.name } } : {}),
+      }).catch(() => {})
+    }
 
     return NextResponse.json({
       success: true,

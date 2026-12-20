@@ -59,6 +59,7 @@ interface SidebarProps {
   planTier?: string | undefined;
   activeApps?: Record<string, boolean> | undefined;
   orgName?: string | undefined;
+  orgLogo?: string | null | undefined;
   timezone?: string | undefined;
   collapsed?: boolean | undefined;
   onToggleCollapse?: (() => void) | undefined;
@@ -117,6 +118,7 @@ export function Sidebar({
   planTier = "FREE",
   activeApps = {},
   orgName,
+  orgLogo,
   timezone,
   collapsed = false,
   onToggleCollapse,
@@ -130,10 +132,16 @@ export function Sidebar({
     : pathname;
   const [showTzPopover, setShowTzPopover] = useState(false);
   const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [orgLogo]);
   const [activeFlyout, setActiveFlyout] = useState<ActiveFlyoutState | null>(
     null,
   );
   const orgRef = useRef<HTMLDivElement>(null);
+  const tzRef = useRef<HTMLDivElement>(null);
   const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const tNav = useTranslations("navigation");
@@ -146,9 +154,22 @@ export function Sidebar({
       if (orgRef.current && !orgRef.current.contains(e.target as Node)) {
         setOrgDropdownOpen(false);
       }
+      if (tzRef.current && !tzRef.current.contains(e.target as Node)) {
+        setShowTzPopover(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOrgDropdownOpen(false);
+        setShowTzPopover(false);
+      }
     }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   const handleItemMouseEnter = (
@@ -468,9 +489,19 @@ export function Sidebar({
               fontSize: "14px",
               fontFamily: "var(--font-manrope)",
               flexShrink: 0,
+              overflow: "hidden",
             }}
           >
-            {orgName ? orgName.charAt(0).toUpperCase() : "S"}
+            {orgLogo && !logoError ? (
+              <img
+                src={orgLogo}
+                alt={orgName || "Studio"}
+                onError={() => setLogoError(true)}
+                style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              />
+            ) : (
+              orgName ? orgName.charAt(0).toUpperCase() : "S"
+            )}
           </div>
 
           {!collapsed && (
@@ -551,7 +582,12 @@ export function Sidebar({
             </a>
 
             <a
-              href={process.env.NEXT_PUBLIC_APP_URL || "http://localhost:4000"}
+              href={
+                process.env.NEXT_PUBLIC_APP_URL ||
+                (typeof window !== "undefined"
+                  ? `${window.location.protocol}//${window.location.host.replace(/^[^.]+\./, "")}`
+                  : "https://stuvin.com")
+              }
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setOrgDropdownOpen(false)}
@@ -1045,6 +1081,7 @@ export function Sidebar({
       {/* ── Studio Timezone Widget (Footer) ── */}
       {!collapsed && tzInfo && (
         <div
+          ref={tzRef}
           style={{
             padding: "8px 12px 10px",
             borderTop: "1px solid var(--color-border, #E2E8F0)",
@@ -1052,7 +1089,9 @@ export function Sidebar({
           }}
         >
           <button
-            onClick={() => setShowTzPopover(!showTzPopover)}
+            type="button"
+            onClick={() => setShowTzPopover((prev) => !prev)}
+            aria-expanded={showTzPopover}
             style={{
               display: "flex",
               alignItems: "center",
@@ -1077,6 +1116,53 @@ export function Sidebar({
             </span>
             <span>({tzInfo.gmtOffset})</span>
           </button>
+
+          {showTzPopover && (
+            <div
+              role="dialog"
+              aria-label={en ? "Studio Timezone" : "Múi giờ Studio"}
+              style={{
+                position: "absolute",
+                bottom: "calc(100% + 6px)",
+                left: "10px",
+                right: "10px",
+                backgroundColor: "var(--color-surface, #FFFFFF)",
+                border: "1px solid var(--color-border, #E2E8F0)",
+                borderRadius: "10px",
+                boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.14)",
+                padding: "12px",
+                zIndex: 60,
+                fontFamily: "var(--font-inter)",
+              }}
+            >
+              <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--color-text-primary, #0F172A)", marginBottom: "4px" }}>
+                {en ? "Studio Timezone" : "Múi giờ Studio"}
+              </div>
+              <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--brand-text, #4F46E5)", marginBottom: "4px" }}>
+                {tzInfo.ianaTimezone} ({tzInfo.gmtOffset})
+              </div>
+              <div style={{ fontSize: "11px", color: "var(--color-text-secondary, #64748B)", marginBottom: "10px", lineHeight: 1.4 }}>
+                {en
+                  ? `Local studio time: ${new Intl.DateTimeFormat("en-US", { timeZone: tzInfo.ianaTimezone, hour: "2-digit", minute: "2-digit", weekday: "short", month: "short", day: "numeric" }).format(new Date())}`
+                  : `Giờ hiện tại tại studio: ${new Intl.DateTimeFormat("vi-VN", { timeZone: tzInfo.ianaTimezone, hour: "2-digit", minute: "2-digit", weekday: "short", day: "2-digit", month: "2-digit" }).format(new Date())}`}
+              </div>
+              <Link
+                href="/settings?tab=general"
+                onClick={() => setShowTzPopover(false)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  fontSize: "11.5px",
+                  fontWeight: 600,
+                  color: "var(--brand-text, #4F46E5)",
+                  textDecoration: "none",
+                }}
+              >
+                <span>{en ? "Change timezone in Settings →" : "Đổi múi giờ trong Cài đặt →"}</span>
+              </Link>
+            </div>
+          )}
         </div>
       )}
 

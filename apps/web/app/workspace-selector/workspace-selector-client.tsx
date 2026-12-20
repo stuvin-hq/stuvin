@@ -145,8 +145,8 @@ export default function WorkspaceSelectorClient() {
       {/* Top Bar */}
       <header className="border-b border-slate-200 bg-white/80 backdrop-blur-md px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
-            S
+          <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 shadow-xs overflow-hidden shrink-0">
+            <img src="/logo-icon.png" alt="STUVIN" className="w-full h-full object-contain" />
           </div>
           <span className="font-bold text-lg tracking-tight font-sans text-slate-900">STUVIN</span>
         </div>
@@ -203,7 +203,7 @@ export default function WorkspaceSelectorClient() {
                 : 'You have not joined any studio as staff or customer yet.'}
             </p>
             <Link
-              href="/register"
+              href="/register?type=studio"
               className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors shadow-sm"
             >
               <Plus size={16} weight="bold" />
@@ -302,7 +302,7 @@ export default function WorkspaceSelectorClient() {
                 </a>
               ) : (
                 <Link
-                  href="/register"
+                  href="/register?type=studio"
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors"
                 >
                   <Plus size={14} weight="bold" />

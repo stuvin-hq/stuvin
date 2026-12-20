@@ -653,17 +653,17 @@ export async function GET(req: Request): Promise<Response> {
           return {
             id: sess.id,
             classScheduleId: sess.classScheduleId,
-            className: sch?.name || 'Lớp học',
+            className: sch?.name || '',
             instructorProfileId: tId || null,
             teacherId: tId || null,
-            instructorName: teacher?.fullName || 'Huấn luyện viên',
-            teacherName: teacher?.fullName || 'Huấn luyện viên',
+            instructorName: teacher?.fullName || null,
+            teacherName: teacher?.fullName || null,
             teacherAvatar: teacher?.avatarUrl || null,
             startsAt: sess.startsAt.toISOString(),
             endsAt: sess.endsAt.toISOString(),
-            roomName: sch?.room?.name || 'Phòng Lotus',
+            roomName: sch?.room?.name || null,
             locationId: sch?.locationId || null,
-            locationName: sch?.location?.name || 'Studio chính',
+            locationName: sch?.location?.name || null,
             enrolledCount,
             maxCapacity: maxCap,
             spotsLeft,
@@ -678,14 +678,14 @@ export async function GET(req: Request): Promise<Response> {
           const targetCustomerId = apt.customerProfileId || (apt as any).studentId || (apt as any).customerId || null
           return {
             id: apt.id,
-            serviceName: apt.offering?.name || 'Kèm riêng 1-1',
+            serviceName: apt.offering?.name || '',
             studentId: targetCustomerId,
-            studentName: apt.customerProfile?.fullName || 'Học viên',
+            studentName: apt.customerProfile?.fullName || '',
             studentPhone: apt.customerProfile?.phone || null,
             instructorProfileId: aptInstructorId || null,
             teacherId: aptInstructorId || null,
-            instructorName: teacher?.fullName || 'Huấn luyện viên',
-            teacherName: teacher?.fullName || 'Huấn luyện viên',
+            instructorName: teacher?.fullName || null,
+            teacherName: teacher?.fullName || null,
             startAt: apt.startAt.toISOString(),
             endAt: apt.endAt.toISOString(),
             durationMinutes: apt.durationMinutes,
@@ -697,8 +697,22 @@ export async function GET(req: Request): Promise<Response> {
         })
 
         // 7. Format Recent Activity Feed
+        const formatAppName = (rawAppId: unknown): { en: string; vi: string } => {
+          const id = String(rawAppId || '').replace(/^app-/, '')
+          if (!id) return { en: 'Apps Marketplace', vi: 'Kho ứng dụng' }
+          const pretty = id
+            .split('-')
+            .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : ''))
+            .join(' ')
+          return { en: pretty, vi: pretty }
+        }
+
         const formattedRecentActivity = recentAuditLogs.map((log: (typeof recentAuditLogs)[number]) => {
           const meta = (typeof log.metadata === 'object' && log.metadata !== null ? log.metadata : {}) as Record<
+            string,
+            unknown
+          >
+          const before = (typeof log.before === 'object' && log.before !== null ? log.before : {}) as Record<
             string,
             unknown
           >
@@ -708,10 +722,14 @@ export async function GET(req: Request): Promise<Response> {
           >
 
           let actorName = String(meta.studentName || meta.customerName || meta.teacherName || meta.staffName || 'Admin')
+          let actorNameEn: string | undefined = undefined
+          let actorNameVi: string | undefined = undefined
           let actorHref: string | null = null
           let actionText = 'updated'
           let actionTextVi = 'đã cập nhật'
           let targetName = ''
+          let targetNameEn: string | undefined = undefined
+          let targetNameVi: string | undefined = undefined
           let targetHref: string | null = null
 
           if (meta.studentId) actorHref = `/customers/${meta.studentId}`
@@ -719,47 +737,67 @@ export async function GET(req: Request): Promise<Response> {
           else if (meta.teacherId || meta.instructorProfileId) actorHref = '/team'
 
           if (log.action === 'enrolled') {
-            actorName = String(meta.studentName || 'Học viên')
+            actorName = String(meta.studentName || 'Customer')
+            actorNameEn = String(meta.studentName || 'Customer')
+            actorNameVi = String(meta.studentName || 'Học viên')
             if (meta.studentId) actorHref = `/customers/${meta.studentId}`
             else if (log.actorId && log.actorId.startsWith('stu_')) actorHref = `/customers/${log.actorId}`
             actionText = 'enrolled in class'
             actionTextVi = 'đã đăng ký lớp học'
-            targetName = String(meta.className || 'Lớp học')
-            targetHref = '/classes'
+            targetName = String(meta.className || '')
+            targetNameEn = String(meta.className || 'Class')
+            targetNameVi = String(meta.className || 'Lớp học')
+            targetHref = meta.classScheduleId ? `/classes/${meta.classScheduleId}` : '/classes'
           } else if (log.action === 'paid') {
-            actorName = String(meta.customerName || meta.studentName || 'Khách hàng')
+            actorName = String(meta.customerName || meta.studentName || 'Customer')
+            actorNameEn = String(meta.customerName || meta.studentName || 'Customer')
+            actorNameVi = String(meta.customerName || meta.studentName || 'Khách hàng')
             if (meta.customerId || meta.studentId) actorHref = `/customers/${meta.customerId || meta.studentId}`
             else actorHref = '/finance'
             actionText = 'paid invoice for'
             actionTextVi = 'đã thanh toán'
-            targetName = String(meta.description || `${Number(meta.amount || 0).toLocaleString('vi-VN')} VND`)
-            targetHref = '/finance'
+            targetName = String(meta.description || `${Number(meta.amount || 0).toLocaleString('vi-VN')} ${currency}`)
+            targetHref = log.entityId ? `/finance?invoice=${log.entityId}` : '/finance'
           } else if (log.action === 'checked_in') {
-            actorName = String(meta.teacherName || 'Huấn luyện viên')
+            actorName = String(meta.teacherName || 'Instructor')
+            actorNameEn = String(meta.teacherName || 'Instructor')
+            actorNameVi = String(meta.teacherName || 'Huấn luyện viên')
             if (meta.teacherId) actorHref = `/teachers/${meta.teacherId}`
             else if (log.actorId && log.actorId.startsWith('tch_')) actorHref = `/teachers/${log.actorId}`
-            else actorHref = '/team'
+            else actorHref = '/teachers'
             actionText = 'completed attendance check-in for'
             actionTextVi = 'đã hoàn thành điểm danh'
-            targetName = String(meta.className || 'Lớp học')
+            targetName = String(meta.className || '')
+            targetNameEn = String(meta.className || 'Class')
+            targetNameVi = String(meta.className || 'Lớp học')
             targetHref = '/classes'
           } else if (log.action === 'appointment_booked') {
-            actorName = String(meta.studentName || 'Học viên')
+            actorName = String(meta.studentName || 'Customer')
+            actorNameEn = String(meta.studentName || 'Customer')
+            actorNameVi = String(meta.studentName || 'Học viên')
             if (meta.studentId) actorHref = `/customers/${meta.studentId}`
             else if (log.actorId) actorHref = `/customers/${log.actorId}`
-            actionText = 'booked an appointment to'
+            actionText = 'booked an appointment for'
             actionTextVi = 'đã đặt lịch hẹn'
-            targetName = String(meta.serviceName || 'Lịch hẹn 1-1')
+            targetName = String(meta.serviceName || '')
+            targetNameEn = String(meta.serviceName || 'Private Appointment')
+            targetNameVi = String(meta.serviceName || 'Lịch hẹn 1-1')
             targetHref = '/appointments'
           } else if (log.action === 'ticket_purchased') {
-            actorName = String(meta.studentName || meta.customerName || 'Học viên')
+            actorName = String(meta.studentName || meta.customerName || 'Customer')
+            actorNameEn = String(meta.studentName || meta.customerName || 'Customer')
+            actorNameVi = String(meta.studentName || meta.customerName || 'Học viên')
             if (meta.studentId || meta.customerId) actorHref = `/customers/${meta.studentId || meta.customerId}`
-            actionText = 'purchased a ticket to'
+            actionText = 'purchased a pass for'
             actionTextVi = 'đã mua vé'
-            targetName = String(meta.ticketName || meta.className || 'Gói tập')
+            targetName = String(meta.ticketName || meta.className || '')
+            targetNameEn = String(meta.ticketName || meta.className || 'Membership Pack')
+            targetNameVi = String(meta.ticketName || meta.className || 'Gói tập')
             targetHref = '/classes'
           } else if (log.action === 'customer_created') {
-            actorName = String(meta.customerName || 'Khách hàng mới')
+            actorName = String(meta.customerName || 'New customer')
+            actorNameEn = String(meta.customerName || 'New customer')
+            actorNameVi = String(meta.customerName || 'Khách hàng mới')
             actorHref = log.entityId ? `/customers/${log.entityId}` : '/customers'
             actionText = 'profile was created'
             actionTextVi = 'hồ sơ mới được tạo'
@@ -773,63 +811,147 @@ export async function GET(req: Request): Promise<Response> {
             actorHref = '/team'
             actionText = 'completed task'
             actionTextVi = 'đã hoàn thành công việc'
-            targetName = String(after.title || meta.taskTitle || 'Công việc')
+            targetName = String(after.title || meta.taskTitle || '')
+            targetNameEn = String(after.title || meta.taskTitle || 'Task')
+            targetNameVi = String(after.title || meta.taskTitle || 'Công việc')
             targetHref = '/tasks'
           } else if (
             log.entity === 'StaffTask' &&
-            (log.action === 'task_status_changed' || log.action === 'task_created')
+            (log.action === 'task_status_changed' || log.action === 'task_created' || log.action === 'task_updated' || log.action === 'task_deleted')
           ) {
             actorName = String(meta.staffName || 'Admin')
             actorHref = '/team'
-            actionText = log.action === 'task_created' ? 'created task' : 'updated task'
-            actionTextVi = log.action === 'task_created' ? 'đã tạo công việc' : 'đã cập nhật công việc'
-            targetName = String(after.title || meta.taskTitle || 'Công việc')
+            actionText =
+              log.action === 'task_created'
+                ? 'created task'
+                : log.action === 'task_deleted'
+                  ? 'deleted task'
+                  : 'updated task'
+            actionTextVi =
+              log.action === 'task_created'
+                ? 'đã tạo công việc'
+                : log.action === 'task_deleted'
+                  ? 'đã xóa công việc'
+                  : 'đã cập nhật công việc'
+            const taskLabel = String(after.title || before.title || meta.taskTitle || '')
+            targetName = taskLabel
+            targetNameEn = taskLabel || 'Task'
+            targetNameVi = taskLabel || 'Công việc'
             targetHref = '/tasks'
+          } else if (log.entity === 'StaffHour' || log.action === 'staff_clocked_in' || log.action === 'staff_clocked_out') {
+            const isClockIn = log.action === 'staff_clocked_in'
+            actorName = String(meta.staffName || after.staffName || 'Staff')
+            actorNameEn = String(meta.staffName || after.staffName || 'Staff')
+            actorNameVi = String(meta.staffName || after.staffName || 'Nhân sự')
+            actorHref = '/payroll/hours'
+            actionText = isClockIn ? 'clocked in for' : 'clocked out of'
+            actionTextVi = isClockIn ? 'đã chấm công vào' : 'đã chấm công ra'
+            targetName = 'Staff Hours'
+            targetNameEn = 'Staff Hours'
+            targetNameVi = 'Giờ làm việc nhân sự'
+            targetHref = '/payroll/hours'
+          } else if (log.entity === 'PlatformInvoice' || log.action === 'PLATFORM_INVOICE_PAYMENT_RECORDED') {
+            actorName = 'System'
+            actorNameEn = 'System'
+            actorNameVi = 'Hệ thống'
+            actorHref = '/billing'
+            actionText = 'recorded subscription payment for'
+            actionTextVi = 'đã ghi nhận thanh toán cho'
+            targetName = 'Billing & Subscription'
+            targetNameEn = 'Billing & Subscription'
+            targetNameVi = 'Hóa đơn & Gói dịch vụ'
+            targetHref = '/billing'
+          } else if (log.entity === 'AppActivation' || log.action === 'APP_ACTIVATED' || log.action === 'APP_DEACTIVATED') {
+            const appLabel = formatAppName(meta.appId)
+            const isActivated = log.action === 'APP_ACTIVATED' || meta.active === true
+            actorName = String(meta.staffName || 'Studio Admin')
+            actorNameEn = String(meta.staffName || 'Studio Admin')
+            actorNameVi = String(meta.staffName || 'Quản trị Studio')
+            actorHref = '/apps'
+            actionText = isActivated ? 'activated app' : 'deactivated app'
+            actionTextVi = isActivated ? 'đã kích hoạt ứng dụng' : 'đã tắt ứng dụng'
+            targetName = appLabel.en
+            targetNameEn = appLabel.en
+            targetNameVi = appLabel.vi
+            targetHref = '/apps'
           } else {
-            // Fallback for any other audit log
+            // Fallback for any other audit log — map to real operational routes
             if (log.entity === 'Invoice') {
-              actorName = 'Khách hàng'
+              actorName = 'Customer'
+              actorNameEn = 'Customer'
+              actorNameVi = 'Khách hàng'
               actorHref = '/finance'
-              actionText = 'invoice updated'
-              actionTextVi = 'hóa đơn được cập nhật'
-              targetName = String(meta.description || 'Hóa đơn')
-              targetHref = '/finance'
+              actionText = 'updated invoice'
+              actionTextVi = 'đã cập nhật hóa đơn'
+              targetName = String(meta.description || 'Invoice')
+              targetNameEn = String(meta.description || 'Invoice')
+              targetNameVi = String(meta.description || 'Hóa đơn')
+              targetHref = log.entityId ? `/finance?invoice=${log.entityId}` : '/finance'
             } else if (log.entity === 'Enrollment') {
-              actorName = 'Học viên'
+              actorName = 'Customer'
+              actorNameEn = 'Customer'
+              actorNameVi = 'Học viên'
               actorHref = '/customers'
-              actionText = 'class booking'
-              actionTextVi = 'đăng ký lớp học'
-              targetName = String(meta.className || 'Lớp học')
+              actionText = 'updated class booking'
+              actionTextVi = 'đã cập nhật đăng ký lớp'
+              targetName = String(meta.className || 'Class')
+              targetNameEn = String(meta.className || 'Class')
+              targetNameVi = String(meta.className || 'Lớp học')
               targetHref = '/classes'
             } else if (log.entity === 'Appointment') {
-              actorName = 'Học viên'
+              actorName = 'Customer'
+              actorNameEn = 'Customer'
+              actorNameVi = 'Học viên'
               actorHref = '/customers'
-              actionText = 'private appointment'
-              actionTextVi = 'lịch hẹn kèm riêng'
-              targetName = String(meta.serviceName || 'Lịch hẹn')
+              actionText = 'updated appointment'
+              actionTextVi = 'đã cập nhật lịch hẹn'
+              targetName = String(meta.serviceName || 'Appointment')
+              targetNameEn = String(meta.serviceName || 'Appointment')
+              targetNameVi = String(meta.serviceName || 'Lịch hẹn')
               targetHref = '/appointments'
+            } else if (log.entity === 'ClassSchedule' || log.entity === 'ClassSession') {
+              actorName = 'Studio'
+              actorNameEn = 'Studio'
+              actorNameVi = 'Studio'
+              actorHref = '/classes'
+              actionText = log.action.toLowerCase().replace(/_/g, ' ')
+              actionTextVi = 'đã cập nhật lớp học'
+              targetName = String(after.name || meta.className || 'Classes')
+              targetNameEn = String(after.name || meta.className || 'Classes')
+              targetNameVi = String(after.name || meta.className || 'Lớp học')
+              targetHref = log.entityId && log.entity === 'ClassSchedule' ? `/classes/${log.entityId}` : '/classes'
             } else {
-              actorName = 'Hệ thống'
-              actorHref = '/dashboard'
-              actionText = log.action.replace(/_/g, ' ')
+              const readableAction = log.action.toLowerCase().replace(/_/g, ' ')
+              const readableEntity = log.entity.replace(/([a-z])([A-Z])/g, '$1 $2')
+              actorName = 'System'
+              actorNameEn = 'System'
+              actorNameVi = 'Hệ thống'
+              actorHref = '/settings'
+              actionText = readableAction
               actionTextVi = 'đã cập nhật'
-              targetName = log.entity
-              targetHref = '/dashboard'
+              targetName = readableEntity
+              targetNameEn = readableEntity
+              targetNameVi = readableEntity
+              targetHref = '/settings'
             }
           }
 
           return {
             id: log.id,
             actorName,
+            actorNameEn: actorNameEn ?? actorName,
+            actorNameVi: actorNameVi ?? actorName,
             actorHref,
             actionText,
             actionTextVi,
             targetName,
+            targetNameEn: targetNameEn ?? targetName,
+            targetNameVi: targetNameVi ?? targetName,
             targetHref,
-            title: `${actorName} ${actionTextVi} ${targetName}`.trim(),
-            titleEn: `${actorName} ${actionText} ${targetName}`.trim(),
-            description: targetName,
-            descriptionEn: targetName,
+            title: `${actorNameVi ?? actorName} ${actionTextVi} ${targetNameVi ?? targetName}`.trim(),
+            titleEn: `${actorNameEn ?? actorName} ${actionText} ${targetNameEn ?? targetName}`.trim(),
+            description: targetNameVi ?? targetName,
+            descriptionEn: targetNameEn ?? targetName,
             timestamp: log.createdAt.toISOString(),
             entity: log.entity,
             action: log.action,
@@ -911,7 +1033,7 @@ export async function GET(req: Request): Promise<Response> {
             sendReminder: Boolean(t.sendReminder),
           })),
           onboarding,
-          organizationName: org?.name || 'Pilot Studio Vietnam',
+          organizationName: org?.name || '',
         }
       },
       prisma,

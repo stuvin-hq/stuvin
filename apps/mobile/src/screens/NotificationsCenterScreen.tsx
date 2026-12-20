@@ -4,6 +4,7 @@ import { View, Text, Pressable, ScrollView, RefreshControl, StyleSheet, useColor
 import { mobileApiClient } from '../services/api'
 import { pushNotificationService } from '../services/push'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface NotificationsCenterScreenProps {
   onNavigate?: (screen: AppScreen, params?: RouteParams) => void
@@ -21,6 +22,7 @@ interface NotificationItem {
 
 export function NotificationsCenterScreen({ onBack }: NotificationsCenterScreenProps) {
   const dark = useColorScheme() === 'dark'
+  const { l, dateLocale } = useLanguage()
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -33,8 +35,23 @@ export function NotificationsCenterScreen({ onBack }: NotificationsCenterScreenP
     registrationBusy.current = true; setRegistering(true); setPushMessage(null)
     try {
       const result = await pushNotificationService.requestPermissionAndRegister()
-      setPushMessage(result.registered ? 'Đã đăng ký nhận thông báo trên thiết bị này.' : result.granted ? 'Phiên đăng nhập đã thay đổi. Vui lòng thử lại.' : 'Chưa được cấp quyền thông báo. Bạn có thể thay đổi trong cài đặt thiết bị.')
-    } catch (failure) { setPushMessage(failure instanceof Error ? failure.message : 'Không thể đăng ký thông báo. Vui lòng thử lại.') }
+      setPushMessage(
+        result.registered
+          ? l('Đã đăng ký nhận thông báo trên thiết bị này.', 'Notifications enabled on this device.')
+          : result.granted
+            ? l('Phiên đăng nhập đã thay đổi. Vui lòng thử lại.', 'Session changed. Please try again.')
+            : l(
+                'Chưa được cấp quyền thông báo. Bạn có thể thay đổi trong cài đặt thiết bị.',
+                'Notification permission not granted. You can enable it in device settings.',
+              ),
+      )
+    } catch (failure) {
+      setPushMessage(
+        failure instanceof Error
+          ? failure.message
+          : l('Không thể đăng ký thông báo. Vui lòng thử lại.', 'Unable to register notifications. Please try again.'),
+      )
+    }
     finally { registrationBusy.current = false; setRegistering(false) }
   }
 
@@ -47,7 +64,7 @@ export function NotificationsCenterScreen({ onBack }: NotificationsCenterScreenP
       setNotifications(result.notifications)
     } catch {
       setNotifications([])
-      setError('Không thể tải thông báo. Vui lòng thử lại.')
+      setError(l('Không thể tải thông báo. Vui lòng thử lại.', 'Unable to load notifications. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -68,26 +85,70 @@ export function NotificationsCenterScreen({ onBack }: NotificationsCenterScreenP
           : item,
       ))
     } catch {
-      setError('Không thể đánh dấu đã đọc. Vui lòng thử lại.')
+      setError(l('Không thể đánh dấu đã đọc. Vui lòng thử lại.', 'Could not mark notifications as read. Please try again.'))
     }
   }
 
   return (
     <View style={[styles.container, { backgroundColor: dark ? '#0f172a' : '#f8fafc' }]}>
-      <View style={[styles.header, { backgroundColor: dark ? '#1e293b' : '#ffffff' }]}>
-        {onBack && <Pressable onPress={onBack} accessibilityRole="button"><Text style={styles.action}>❮</Text></Pressable>}
-        <Text style={[styles.title, { color: dark ? '#f8fafc' : '#0f172a' }]}>Thông báo</Text>
-        <Pressable onPress={() => void markRead()} disabled={!notifications.some((item) => !item.readAt)} accessibilityRole="button">
-          <Text style={styles.action}>Đọc tất cả</Text>
+      <View style={[styles.header, { backgroundColor: dark ? '#1e293b' : '#ffffff', borderBottomWidth: 1, borderBottomColor: dark ? '#334155' : '#e2e8f0' }]}>
+        {onBack && (
+          <Pressable
+            onPress={onBack}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel={l('Quay lại', 'Back')}
+            style={[
+              styles.backBtn,
+              {
+                borderColor: dark ? '#334155' : '#e2e8f0',
+                backgroundColor: dark ? '#0f172a' : '#f8fafc',
+              },
+            ]}
+          >
+            <Text style={[styles.backBtnText, { color: dark ? '#f8fafc' : '#0f172a' }]}>‹</Text>
+          </Pressable>
+        )}
+        <Text style={[styles.title, { color: dark ? '#f8fafc' : '#0f172a' }]}>
+          {l('Thông báo', 'Notifications')}
+        </Text>
+        <Pressable
+          onPress={() => void markRead()}
+          hitSlop={8}
+          disabled={!notifications.some((item) => !item.readAt)}
+          accessibilityRole="button"
+          style={styles.readAllBtn}
+        >
+          <Text style={[styles.action, { opacity: notifications.some((item) => !item.readAt) ? 1 : 0.45 }]}>
+            {l('Đọc tất cả', 'Read all')}
+          </Text>
         </Pressable>
       </View>
       <ScrollView contentContainerStyle={styles.list} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}>
-        <Pressable accessibilityRole="button" disabled={registering} onPress={() => void enablePush()} style={styles.card}>
-          <Text style={styles.action}>{registering ? 'Đang đăng ký…' : 'Bật thông báo trên thiết bị này'}</Text>
+        <Pressable
+          accessibilityRole="button"
+          disabled={registering}
+          onPress={() => void enablePush()}
+          style={[
+            styles.card,
+            {
+              backgroundColor: dark ? '#1e293b' : '#ffffff',
+              borderWidth: 1,
+              borderColor: dark ? '#334155' : '#e2e8f0',
+            },
+          ]}
+        >
+          <Text style={styles.action}>
+            {registering
+              ? l('Đang đăng ký…', 'Registering…')
+              : l('Bật thông báo trên thiết bị này', 'Enable notifications on this device')}
+          </Text>
         </Pressable>
         {pushMessage ? <Text accessibilityRole="alert" style={styles.empty}>{pushMessage}</Text> : null}
         {error && <Text style={styles.error}>{error}</Text>}
-        {!loading && !error && notifications.length === 0 && <Text style={styles.empty}>Bạn chưa có thông báo.</Text>}
+        {!loading && !error && notifications.length === 0 && (
+          <Text style={styles.empty}>{l('Bạn chưa có thông báo.', 'You have no notifications yet.')}</Text>
+        )}
         {notifications.map((item) => (
           <Pressable key={item.id} onPress={() => void markRead(item.id)} accessibilityRole="button"
             style={[styles.card, { backgroundColor: dark ? '#1e293b' : '#ffffff' }]}>
@@ -96,7 +157,7 @@ export function NotificationsCenterScreen({ onBack }: NotificationsCenterScreenP
               {!item.readAt && <View style={styles.dot} />}
             </View>
             <Text style={[styles.body, { color: dark ? '#cbd5e1' : '#475569' }]}>{item.body}</Text>
-            <Text style={styles.date}>{new Date(item.createdAt).toLocaleString('vi-VN')}</Text>
+            <Text style={styles.date}>{new Date(item.createdAt).toLocaleString(dateLocale)}</Text>
           </Pressable>
         ))}
       </ScrollView>
@@ -106,7 +167,10 @@ export function NotificationsCenterScreen({ onBack }: NotificationsCenterScreenP
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, gap: 12 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, gap: 12 },
+  backBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  backBtnText: { fontSize: 24, fontWeight: '600', lineHeight: 26 },
+  readAllBtn: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 4 },
   title: { fontSize: 18, fontWeight: '800', flex: 1 },
   action: { color: '#4f46e5', fontWeight: '700' },
   list: { padding: 16, gap: 10, flexGrow: 1 },

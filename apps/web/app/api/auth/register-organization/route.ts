@@ -27,6 +27,12 @@ const RESERVED_SLUGS = new Set([
   'developers',
   'stuvin',
   'status',
+  'portal',
+  'dashboard',
+  'customer',
+  'host',
+  'studio',
+  'system',
 ])
 
 const registerOrganizationSchema = z.object({
@@ -48,6 +54,7 @@ const registerOrganizationSchema = z.object({
   leadSource: z.string().optional(),
   phone: z.string().optional(),
   website: z.string().optional(),
+  expectedOwnerEmail: z.string().trim().email().optional(),
 })
 
 export async function POST(req: NextRequest): Promise<Response> {
@@ -65,6 +72,19 @@ export async function POST(req: NextRequest): Promise<Response> {
     const userId = session.user.id
     const body = (await req.json()) as unknown
     const parsed = registerOrganizationSchema.parse(body)
+    if (
+      parsed.expectedOwnerEmail &&
+      session.user.email.trim().toLowerCase() !== parsed.expectedOwnerEmail.trim().toLowerCase()
+    ) {
+      return Response.json(
+        {
+          error: 'session_email_mismatch',
+          message:
+            'Phiên đăng nhập hiện tại không khớp với email bạn đang dùng để tạo Studio. Vui lòng xác thực email hoặc đăng xuất tài khoản cũ rồi thử lại.',
+        },
+        { status: 409 },
+      )
+    }
     const communityMode = isCommunityEdition()
 
     if (communityMode) {
@@ -159,7 +179,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       const location = await tx.location.create({
         data: {
           organizationId: org.id,
-          name: parsed.locale === 'en' ? 'Main Studio Location' : 'Cơ Sở Chính - Trung Tâm',
+          name: parsed.locale.startsWith('en') ? 'Main Studio Location' : 'Cơ Sở Chính - Trung Tâm',
           timezone: parsed.timezone,
         },
       })
@@ -168,18 +188,21 @@ export async function POST(req: NextRequest): Promise<Response> {
         data: {
           organizationId: org.id,
           locationId: location.id,
-          name: parsed.locale === 'en' ? 'Main Room' : 'Phòng Tập Chính',
+          name: parsed.locale.startsWith('en') ? 'Main Room' : 'Phòng Tập Chính',
           capacity: 20,
         },
       })
 
-      // 5b. Auto-activate default FREE tier apps (Classes, Appointments, POS, Self Check-in Kiosk)
+      // 5b. Auto-activate canonical FREE core apps (and POS in Community Single-Studio SCALE mode)
       await tx.appActivation.createMany({
         data: [
           { organizationId: org.id, appId: 'app-classes', activatedBy: userId },
           { organizationId: org.id, appId: 'app-appointments', activatedBy: userId },
-          { organizationId: org.id, appId: 'app-pos', activatedBy: userId },
+          { organizationId: org.id, appId: 'app-memberships', activatedBy: userId },
           { organizationId: org.id, appId: 'app-self-checkin', activatedBy: userId },
+          ...(communityMode
+            ? [{ organizationId: org.id, appId: 'app-pos', activatedBy: userId }]
+            : []),
         ],
         skipDuplicates: true,
       })
@@ -242,7 +265,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           commandKey: emailCommandKey('studio-welcome', result.org.id, session.user.id),
           templateKey: 'welcome_studio_onboarding',
           to: session.user.email,
-          locale: parsed.locale === 'en' ? 'en' : 'vi',
+          locale: parsed.locale.startsWith('en') ? 'en' : 'vi',
           variables: {
             studioName: result.org.name,
             loginUrl,

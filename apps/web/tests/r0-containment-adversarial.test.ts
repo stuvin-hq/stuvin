@@ -15,7 +15,7 @@
  * 9. Mock upload production access forbidden (404 in production)
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import {
   StripeConnectAdapter,
@@ -114,13 +114,13 @@ describe('STUVIN R0 Forensic Remediation — Containment & Security Invariants',
     })
   })
 
-  describe('3. VNPT E-Invoice Fake Number Quarantine (GAP-014 / R0-6)', () => {
-    it('returns NOT_CONFIGURED capability in production', () => {
+  describe('3. VNPT E-Invoice Fail-Closed Containment (GAP-014 / R0-6)', () => {
+    it('returns NOT_CONFIGURED capability when VNPT credentials are missing', () => {
       ;(process.env as any).NODE_ENV = 'production'
       const adapter = new VnptEinvoiceAdapter({
-        apiUrl: 'https://vnpt-test.vn',
-        account: 'test',
-        accountPassword: 'pass',
+        apiUrl: '',
+        account: '',
+        accountPassword: '',
         pattern: '1/001',
         serial: 'C26TVA',
       })
@@ -128,12 +128,12 @@ describe('STUVIN R0 Forensic Remediation — Containment & Security Invariants',
       expect(adapter.getCapabilityStatus()).toBe('NOT_CONFIGURED')
     })
 
-    it('throws EInvoiceUnavailableError in production and prevents fake invoice generation', async () => {
+    it('throws EInvoiceUnavailableError when credentials are missing and never generates fake numbers', async () => {
       ;(process.env as any).NODE_ENV = 'production'
       const adapter = new VnptEinvoiceAdapter({
-        apiUrl: 'https://vnpt-test.vn',
-        account: 'test',
-        accountPassword: 'pass',
+        apiUrl: '',
+        account: '',
+        accountPassword: '',
         pattern: '1/001',
         serial: 'C26TVA',
       })
@@ -162,7 +162,7 @@ describe('STUVIN R0 Forensic Remediation — Containment & Security Invariants',
       ).rejects.toThrow(EInvoiceUnavailableError)
     })
 
-    it('in sandbox mode, clearly labels invoice as DRAFT_SANDBOX_SIMULATION without claiming regulatory compliance', async () => {
+    it('calls configured VNPT SOAP gateway and returns authoritative authority number (never local fake numbers)', async () => {
       ;(process.env as any).NODE_ENV = 'test'
       const adapter = new VnptEinvoiceAdapter({
         apiUrl: 'https://vnpt-test.vn',
@@ -172,30 +172,40 @@ describe('STUVIN R0 Forensic Remediation — Containment & Security Invariants',
         serial: 'C26TVA',
       })
 
-      const res = await adapter.issueInvoice({
-        organizationId: 'org_test',
-        invoiceId: 'inv_test',
-        seller: { taxCode: '0101234567', legalName: 'Studio VN', address: 'Hanoi' },
-        buyer: { fullName: 'Hoc Vien A', email: 'a@example.com' },
-        items: [
-          {
-            lineNumber: 1,
-            itemName: 'Goi tap',
-            unit: 'Goi',
-            quantity: 1,
-            unitPrice: 500000,
-            totalBeforeVat: 500000,
-            vatRate: '0%',
-            vatAmount: 0,
-            totalAmount: 500000,
-          },
-        ],
-        paymentMethod: 'CK',
-      })
-
-      expect(res.status).toBe('DRAFT')
-      expect(res.invoiceNumber).toBe('DRAFT_SANDBOX_SIMULATION')
-      expect(res.invoiceNumber).not.toMatch(/^\d{7,8}$/) // Zero fake tax authority numbers
+      expect(adapter.getCapabilityStatus()).toBe('PRODUCTION')
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          '<ImportAndPublishInvResponse><ImportAndPublishInvResult>OK:1/001;C26TVA-inv_test_0000123</ImportAndPublishInvResult></ImportAndPublishInvResponse>',
+          { status: 200, headers: { 'Content-Type': 'text/xml' } },
+        ),
+      )
+      try {
+        const res = await adapter.issueInvoice({
+          organizationId: 'org_test',
+          invoiceId: 'inv_test',
+          seller: { taxCode: '0101234567', legalName: 'Studio VN', address: 'Hanoi' },
+          buyer: { fullName: 'Hoc Vien A', email: 'a@example.com' },
+          items: [
+            {
+              lineNumber: 1,
+              itemName: 'Goi tap',
+              unit: 'Goi',
+              quantity: 1,
+              unitPrice: 500000,
+              totalBeforeVat: 500000,
+              vatRate: '0%',
+              vatAmount: 0,
+              totalAmount: 500000,
+            },
+          ],
+          paymentMethod: 'CK',
+        })
+        expect(fetchSpy).toHaveBeenCalledTimes(1)
+        expect(res.status).toBe('ISSUED')
+        expect(res.invoiceNumber).toBe('0000123')
+      } finally {
+        fetchSpy.mockRestore()
+      }
     })
   })
 

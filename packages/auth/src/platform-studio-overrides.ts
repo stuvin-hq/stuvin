@@ -95,38 +95,58 @@ export class StudioOverridesService {
       }
     }
 
-    // Get live counts
-    const [locationsCount, staffCount, studentCount, classesCount] = await Promise.all([
+    // Get live counts from PostgreSQL
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
+    const [
+      locationsCount,
+      staffCount,
+      studentCount,
+      classesCount,
+      membershipTypesCount,
+      automationJourneysCount,
+      marketingRulesCount,
+      instructorsCount,
+      marketingEmailsAgg,
+    ] = await Promise.all([
       prisma.location.count({ where: { organizationId, deletedAt: null } }).catch(() => 0),
       prisma.membership.count({ where: { organizationId, deletedAt: null } }).catch(() => 0),
       prisma.customerProfile.count({ where: { organizationId, deletedAt: null } }).catch(() => 0),
       prisma.classSchedule.count({ where: { organizationId, deletedAt: null } }).catch(() => 0),
+      prisma.offering.count({ where: { organizationId, deletedAt: null, type: 'MEMBERSHIP' } }).catch(() => 0),
+      prisma.automationJourney.count({ where: { organizationId, deletedAt: null } }).catch(() => 0),
+      prisma.marketingAutomationRule.count({ where: { organizationId, isActive: true } }).catch(() => 0),
+      prisma.instructorProfile.count({ where: { organizationId, deletedAt: null } }).catch(() => 0),
+      prisma.marketingCampaign.aggregate({
+        where: { organizationId, channel: 'EMAIL', createdAt: { gte: startOfMonth } },
+        _sum: { sentCount: true },
+      }).then((r) => r._sum.sentCount ?? 0).catch(() => 0),
     ])
 
     const usageMap: Record<string, number> = {
       active_students: studentCount,
       classes_per_month: classesCount,
       staff_accounts: staffCount,
-      instructors: staffCount,
+      instructors: instructorsCount || staffCount,
       locations: locationsCount,
-      membership_types: 0,
-      automation_workflows: 0,
-      payroll_instructors: 0,
+      membership_types: membershipTypesCount,
+      automation_workflows: automationJourneysCount + marketingRulesCount,
+      payroll_instructors: instructorsCount,
       // Backward-compatible aliases
       max_locations: locationsCount,
       max_staff: staffCount,
       max_students: studentCount,
       active_classes: classesCount,
-      marketing_emails: 0,
+      marketing_emails: marketingEmailsAgg,
     }
 
     const result = Object.entries(baseQuotas).map(([resourceKey, baseLimit]) => {
       const override = overrideMap.get(resourceKey)
       const addonQuota = addonMap.get(resourceKey) || 0
-      const isUnlimited = baseLimit === UNLIMITED || baseLimit === -1
+      const resolvedBase = override ? override.overrideLimit : (baseLimit ?? 0)
+      const isUnlimited = resolvedBase === UNLIMITED || resolvedBase === -1
       const effectiveLimit: number = isUnlimited
         ? UNLIMITED
-        : (override ? override.overrideLimit : (baseLimit ?? 0)) + addonQuota
+        : resolvedBase + addonQuota
 
       const currentUsage = usageMap[resourceKey] ?? 0
       const percentage = isUnlimited

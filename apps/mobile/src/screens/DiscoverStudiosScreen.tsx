@@ -22,11 +22,12 @@ import {
   useColorScheme,
 } from 'react-native'
 import { mobileApiClient } from '../services/api'
-import { locationService, type Coordinates } from '../services/location'
+import { authService } from '../services/auth'
 import { tenantService } from '../services/tenant'
 import { colors } from '../theme/tokens'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
+import { useLanguage } from '../i18n'
 
 export interface DiscoverStudiosScreenProps {
   onNavigate: (screen: AppScreen, params?: RouteParams) => void
@@ -41,53 +42,39 @@ interface DiscoveredStudio {
   address: string
   city: string
   distanceKm: number | null
-  tags: string[]
   isJoined: boolean
-  rating: number
-  reviewsCount: number
 }
 
 export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
   const theme = isDarkMode ? colors.dark : colors.light
+  const { l, t } = useLanguage()
 
   const [searchQuery, setSearchQuery] = useState<string>('')
-  const [filterType, setFilterType] = useState<'ALL' | 'NEAR_ME' | 'BOOKMARKED'>('ALL')
+  const [filterType, setFilterType] = useState<'ALL' | 'JOINED' | 'NEAR_ME' | 'BOOKMARKED'>('ALL')
   const [favorites, setFavorites] = useState<Set<string>>(new Set())
   const [selectedStudioId, setSelectedStudioId] = useState<string | null>(null)
   const [studios, setStudios] = useState<DiscoveredStudio[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
-
-  // Default coordinates (e.g. HCM District 1 center)
-  const defaultCoords: Coordinates = { latitude: 10.7769, longitude: 106.7009 }
+  const [joining, setJoining] = useState<boolean>(false)
 
   async function loadStudios(query = '') {
     setLoading(true)
     try {
       const res = await mobileApiClient.portal.discoverStudios(query)
       if (res.success && Array.isArray(res.studios)) {
-        const transformed: DiscoveredStudio[] = res.studios.map((s, index) => {
+        const transformed: DiscoveredStudio[] = res.studios.map((s) => {
           const loc = s.locations?.[0]
-          // Sample coordinates for known studios or fallback proximity
-          const studioCoords: Coordinates = {
-            latitude: 10.7770 + (index * 0.012),
-            longitude: 106.6955 + (index * 0.015),
-          }
-          const dist = locationService.calculateDistanceKm(defaultCoords, studioCoords)
-
           return {
             id: s.id,
             name: s.name,
             slug: s.slug,
             logo: s.logo,
-            address: loc?.address || '15 Lê Thánh Tôn, Bến Nghé, Quận 1',
-            city: loc?.city || 'TP. Hồ Chí Minh',
-            distanceKm: dist,
-            tags: ['Pilates Reformer', 'Cadillac', 'Wellness'],
-            isJoined: s.isJoined,
-            rating: 4.9,
-            reviewsCount: 48 + index * 12,
+            address: loc?.address || '',
+            city: loc?.city || '',
+            distanceKm: typeof s.distanceKm === 'number' ? s.distanceKm : null,
+            isJoined: Boolean(s.isJoined),
           }
         })
         setStudios(transformed)
@@ -121,20 +108,37 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
     })
   }
 
+  const hasDistanceData = studios.some((s) => s.distanceKm !== null)
+  const filterModes: Array<'ALL' | 'JOINED' | 'NEAR_ME' | 'BOOKMARKED'> = hasDistanceData
+    ? ['ALL', 'NEAR_ME', 'JOINED', 'BOOKMARKED']
+    : ['ALL', 'JOINED', 'BOOKMARKED']
+
   const filteredStudios = studios.filter((studio) => {
+    if (filterType === 'JOINED') {
+      return studio.isJoined
+    }
     if (filterType === 'BOOKMARKED') {
       return favorites.has(studio.id)
     }
     if (filterType === 'NEAR_ME') {
-      return (studio.distanceKm ?? 99) <= 5
+      return studio.distanceKm !== null && studio.distanceKm <= 10
     }
     return true
   })
 
   async function handleContinue() {
-    if (!selectedStudioId) return
-    await tenantService.switchTenant(selectedStudioId)
-    onNavigate('StudioDetail', { organizationId: selectedStudioId })
+    if (!selectedStudioId || joining) return
+    setJoining(true)
+    try {
+      const selected = studios.find((s) => s.id === selectedStudioId)
+      if (selected && !selected.isJoined) {
+        await authService.followStudio(selectedStudioId)
+      }
+      await tenantService.switchTenant(selectedStudioId)
+      onNavigate('StudioDetail', { organizationId: selectedStudioId })
+    } finally {
+      setJoining(false)
+    }
   }
 
   return (
@@ -153,21 +157,21 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
           onPress={onBack || (() => onNavigate('CustomerHome'))}
           style={[styles.circleBackBtn, { borderColor: theme.borderStrong, backgroundColor: theme.bgSurfaceElevated }]}
           accessibilityRole="button"
-          accessibilityLabel="Quay lại"
+          accessibilityLabel={t('back')}
         >
           <Text style={[styles.backText, { color: theme.textPrimary }]}>‹</Text>
         </Pressable>
 
         <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
-          Hosts around you
+          {l('Studio quanh bạn', 'Studios around you')}
         </Text>
 
         <Pressable
           onPress={onBack || (() => onNavigate('CustomerHome'))}
           accessibilityRole="button"
-          accessibilityLabel="Đóng"
+          accessibilityLabel={t('close')}
         >
-          <Text style={[styles.closeText, { color: theme.primary }]}>Close</Text>
+          <Text style={[styles.closeText, { color: theme.primary }]}>{t('close')}</Text>
         </Pressable>
       </View>
 
@@ -188,7 +192,7 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Search hosts by name, address or tags..."
+            placeholder={l('Tìm studio theo tên, địa chỉ...', 'Search studios by name or address...')}
             placeholderTextColor={theme.textMuted}
             style={[styles.searchInput, { color: theme.textPrimary }]}
           />
@@ -201,9 +205,14 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
 
         {/* Filter Pills */}
         <View style={styles.filterPillsRow}>
-          {(['ALL', 'NEAR_ME', 'BOOKMARKED'] as const).map((mode) => {
+          {filterModes.map((mode) => {
             const isSelected = filterType === mode
-            const labelMap = { ALL: 'All', NEAR_ME: 'Near me', BOOKMARKED: 'Bookmarked' }
+            const labelMap: Record<typeof mode, string> = {
+              ALL: l('Tất cả', 'All'),
+              JOINED: l('Đã tham gia', 'Joined'),
+              NEAR_ME: l('Gần tôi', 'Near me'),
+              BOOKMARKED: l('Đã lưu', 'Bookmarked'),
+            }
             return (
               <Pressable
                 key={mode}
@@ -245,11 +254,40 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
               <StuvinIcon name="MapPin" size={36} color={theme.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
-              Không tìm thấy studio phù hợp
+              {studios.length === 0 && !searchQuery.trim()
+                ? l('Chưa có studio công khai nào', 'No public studios available yet')
+                : l('Không tìm thấy studio phù hợp', 'No matching studios found')}
             </Text>
             <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-              Thử tìm kiếm với từ khóa khác hoặc điều chỉnh bộ lọc
+              {studios.length === 0 && !searchQuery.trim()
+                ? l(
+                    'Danh sách studio đối tác của STUVIN sẽ hiển thị tại đây ngay khi có studio mở đăng ký công khai.',
+                    'Partner studios on STUVIN will appear here as soon as they open public registration.',
+                  )
+                : l(
+                    'Thử tìm kiếm với từ khóa khác hoặc đặt lại bộ lọc.',
+                    'Try searching with another keyword or resetting filters.',
+                  )}
             </Text>
+            {(filterType !== 'ALL' || searchQuery.trim().length > 0) && (
+              <Pressable
+                onPress={() => {
+                  setFilterType('ALL')
+                  setSearchQuery('')
+                }}
+                style={{
+                  marginTop: 14,
+                  backgroundColor: theme.primary,
+                  paddingHorizontal: 18,
+                  paddingVertical: 10,
+                  borderRadius: 18,
+                }}
+              >
+                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 13 }}>
+                  {l('Đặt lại bộ lọc', 'Reset filters')}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
 
@@ -290,15 +328,23 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
                   <Text style={[styles.studioName, { color: theme.textPrimary }]} numberOfLines={1}>
                     {studio.name}
                   </Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginVertical: 2 }}>
-                    <StuvinIcon name="MapPin" size={12} color={theme.textSecondary} />
-                    <Text style={[styles.studioAddress, { color: theme.textSecondary, marginBottom: 0 }]} numberOfLines={1}>
-                      {studio.address}
+                  {studio.address ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginVertical: 2 }}>
+                      <StuvinIcon name="MapPin" size={12} color={theme.textSecondary} />
+                      <Text style={[styles.studioAddress, { color: theme.textSecondary, marginBottom: 0 }]} numberOfLines={1}>
+                        {studio.address}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {studio.distanceKm !== null ? (
+                    <Text style={[styles.distanceText, { color: theme.primary }]}>
+                      {studio.distanceKm.toFixed(1)} km
                     </Text>
-                  </View>
-                  <Text style={[styles.distanceText, { color: theme.primary }]}>
-                    {studio.distanceKm ? `${studio.distanceKm} km away` : 'Gần bạn'}
-                  </Text>
+                  ) : studio.isJoined ? (
+                    <Text style={[styles.distanceText, { color: theme.primary }]}>
+                      {l('Đã tham gia', 'Joined')}
+                    </Text>
+                  ) : null}
                 </View>
 
                 {/* Bookmark Button */}
@@ -306,7 +352,7 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
                   onPress={() => toggleFavorite(studio.id)}
                   style={styles.bookmarkBtn}
                   accessibilityRole="button"
-                  accessibilityLabel="Lưu studio yêu thích"
+                  accessibilityLabel={l('Lưu studio yêu thích', 'Bookmark studio')}
                 >
                   <StuvinIcon
                     name="Bookmark"
@@ -316,44 +362,39 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
                   />
                 </Pressable>
               </View>
-
-              {/* Tags Row */}
-              <View style={styles.tagsRow}>
-                {studio.tags.map((tag, i) => (
-                  <View
-                    key={i}
-                    style={[styles.tagPill, { backgroundColor: theme.bgSurfaceMuted }]}
-                  >
-                    <Text style={[styles.tagText, { color: theme.textSecondary }]}>{tag}</Text>
-                  </View>
-                ))}
-              </View>
             </Pressable>
           )
         })}
       </ScrollView>
 
-      {/* STUVIN Sticky Bottom 'Continue →' Bar */}
-      <View style={[styles.bottomBar, { backgroundColor: theme.bgSurface, borderTopColor: theme.borderDefault }]}>
-        <Pressable
-          onPress={() => void handleContinue()}
-          disabled={!selectedStudioId}
-          style={[
-            styles.continueBtn,
-            {
-              backgroundColor: selectedStudioId
-                ? isDarkMode
-                  ? theme.primary
-                  : '#0f172a'
-                : theme.borderStrong,
-            },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Tiếp tục đến studio đã chọn"
-        >
-          <Text style={styles.continueBtnText}>Continue →</Text>
-        </Pressable>
-      </View>
+      {/* STUVIN Sticky Bottom 'Continue →' Bar (only when studios are available to select) */}
+      {filteredStudios.length > 0 && (
+        <View style={[styles.bottomBar, { backgroundColor: theme.bgSurface, borderTopColor: theme.borderDefault }]}>
+          <Pressable
+            onPress={() => void handleContinue()}
+            disabled={!selectedStudioId || joining}
+            style={[
+              styles.continueBtn,
+              {
+                backgroundColor: selectedStudioId
+                  ? isDarkMode
+                    ? theme.primary
+                    : '#0f172a'
+                  : theme.borderStrong,
+                opacity: joining ? 0.75 : 1,
+              },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={l('Tiếp tục đến studio đã chọn', 'Continue to selected studio')}
+          >
+            {joining ? (
+              <ActivityIndicator color="#ffffff" size="small" />
+            ) : (
+              <Text style={styles.continueBtnText}>{t('continue')} →</Text>
+            )}
+          </Pressable>
+        </View>
+      )}
     </View>
   )
 }

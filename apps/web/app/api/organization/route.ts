@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
 import { requirePermission, auth, getUserWorkspaceContext, CANONICAL_PLAN_CATALOG_V1, resolveEffectivePlanTier, isCommunityEdition } from '@stuvin/auth'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import { createOrganizationService } from '@/lib/service-factory'
 import { invalidateTenantCache } from '@stuvin/redis'
 import { deleteFromCloudflareR2, extractStorageKeyFromUrl } from '@stuvin/media'
@@ -98,16 +98,18 @@ export async function PATCH(req: NextRequest): Promise<Response> {
           )
         }
 
-        const [platformSub, org] = await Promise.all([
-          prisma.platformSubscription.findUnique({
-            where: { organizationId: webCtx.organizationId },
-            select: { planTier: true, status: true, currentPeriodEnd: true },
-          }),
-          prisma.organization.findUnique({
-            where: { id: webCtx.organizationId },
-            select: { planTier: true },
-          }),
-        ])
+        const [platformSub, org] = await withTenantContext(webCtx.organizationId, (tx) =>
+          Promise.all([
+            tx.platformSubscription.findUnique({
+              where: { organizationId: webCtx.organizationId },
+              select: { planTier: true, status: true, currentPeriodEnd: true },
+            }),
+            tx.organization.findUnique({
+              where: { id: webCtx.organizationId },
+              select: { planTier: true },
+            }),
+          ]),
+        )
 
         const planTier = resolveEffectivePlanTier({
           planTier: org?.planTier,

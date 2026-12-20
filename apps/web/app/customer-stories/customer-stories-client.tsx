@@ -14,6 +14,7 @@ import {
 import { PublicNavbar } from '@/components/marketing/navbar'
 import { PublicFooter } from '@/components/marketing/footer'
 import { PublicPreFooterCTA } from '@/components/marketing/pre-footer-cta'
+import { getImageObjectPosition } from '@/lib/image-focal-point'
 import type {
   CmsCustomerStoriesViewModel,
   CmsStudioStory,
@@ -75,13 +76,11 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activeVideoModal, activeStoryModal])
 
-  const mosaicItems =
-    stories.mosaicPhotos.length > 0
-      ? HERO_MOSAIC_SLOTS.map((slot, idx) => ({
-          ...slot,
-          src: stories.mosaicPhotos[idx % stories.mosaicPhotos.length]!,
-        }))
-      : []
+  const uniqueMosaicPhotos = Array.from(new Set(stories.mosaicPhotos.filter(Boolean)))
+  const mosaicItems = HERO_MOSAIC_SLOTS.slice(0, uniqueMosaicPhotos.length).map((slot, idx) => ({
+    ...slot,
+    src: uniqueMosaicPhotos[idx]!,
+  }))
 
   const hasStories = stories.videoStories.length > 0 || stories.studioStories.length > 0
 
@@ -158,7 +157,10 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
                   alt="STUVIN Studio Community"
                   fill
                   sizes="140px"
-                  style={{ objectFit: 'cover' }}
+                  style={{
+                    objectFit: 'cover',
+                    objectPosition: getImageObjectPosition(p.src),
+                  }}
                 />
               </div>
             ))}
@@ -387,6 +389,7 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
                         sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
                         style={{
                           objectFit: 'cover',
+                          objectPosition: getImageObjectPosition(v.image),
                           transition: 'transform 400ms cubic-bezier(0.16, 1, 0.3, 1)',
                         }}
                       />
@@ -676,9 +679,16 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
       </div>
 
       {/* ========================================================================= */}
-      {/* 4. PRE-FOOTER CTA (Normal document flow — zero overlap)                   */}
+      {/* 4. PRE-FOOTER CTA (STICKY REVEAL CURTAIN — MATCHING /features/class-scheduling-booking) */}
       {/* ========================================================================= */}
-      <div style={{ position: 'relative', zIndex: 2, backgroundColor: '#0F172A' }}>
+      <div
+        id="wrap-footer-reveal"
+        style={{
+          position: 'sticky',
+          bottom: 0,
+          zIndex: 1,
+        }}
+      >
         <PublicPreFooterCTA
           variant="centered-dark"
           bgImage={null}
@@ -694,10 +704,7 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
           }
           ctaText={isVi ? 'Bắt đầu dùng thử miễn phí' : 'Get Started Free'}
           ctaHref="/register"
-          isHomepage={false}
-          minHeight="420px"
-          paddingTop="80px"
-          paddingBottom="80px"
+          isHomepage={true}
         />
       </div>
 
@@ -763,7 +770,35 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
               <X size={18} weight="bold" />
             </button>
 
-            {activeVideoModal.youtubeId ? (
+            {activeVideoModal.videoUrl ? (
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  aspectRatio: '16 / 9',
+                  backgroundColor: '#0F172A',
+                  borderTopLeftRadius: '24px',
+                  borderTopRightRadius: '24px',
+                  overflow: 'hidden',
+                }}
+              >
+                <video
+                  key={activeVideoModal.videoUrl}
+                  src={activeVideoModal.videoUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    display: 'block',
+                    objectFit: 'contain',
+                    backgroundColor: '#0F172A',
+                  }}
+                />
+              </div>
+            ) : activeVideoModal.youtubeId ? (
               <div
                 style={{
                   position: 'relative',
@@ -794,7 +829,10 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
                   alt={activeVideoModal.studioName}
                   fill
                   sizes="720px"
-                  style={{ objectFit: 'cover' }}
+                  style={{
+                    objectFit: 'cover',
+                    objectPosition: getImageObjectPosition(activeVideoModal.image),
+                  }}
                 />
               </div>
             )}
@@ -930,6 +968,8 @@ export function CustomerStoriesClient({ locale, stories }: CustomerStoriesClient
               borderRadius: '24px',
               maxWidth: '600px',
               width: '100%',
+              maxHeight: '92vh',
+              overflowY: 'auto',
               padding: '36px',
               boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.5)',
               position: 'relative',

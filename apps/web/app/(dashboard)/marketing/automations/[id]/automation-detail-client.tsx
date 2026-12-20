@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useLocale } from 'next-intl'
 
 interface StepAction {
-  actionType: 'WAIT_DURATION' | 'WAIT_UNTIL_LOCAL_TIME' | 'SEND_EMAIL' | 'ADD_CUSTOMER_TAG' | 'REMOVE_CUSTOMER_TAG' | 'CREATE_STAFF_TASK'
+  actionType: 'WAIT_DURATION' | 'WAIT_UNTIL_LOCAL_TIME' | 'SEND_EMAIL' | 'SEND_ZALO' | 'SEND_SMS' | 'ADD_CUSTOMER_TAG' | 'REMOVE_CUSTOMER_TAG' | 'CREATE_STAFF_TASK'
   durationMinutes?: number
   timeOfDay?: string
   timezone?: string
@@ -213,6 +213,15 @@ export function AutomationDetailClient({ journeyId }: { journeyId: string }) {
         content: emailContent || (isEn ? 'Hello {{name}}, here is your update.' : 'Xin chào {{name}}, đây là thông tin cập nhật.'),
         format: 'HTML',
       }
+    } else if (newActionType === 'SEND_ZALO' || newActionType === 'SEND_SMS') {
+      stepToAdd = {
+        actionType: newActionType,
+        content:
+          emailContent.trim() ||
+          (isEn
+            ? 'Hi {{name}}, thank you for practicing with us at STUVIN!'
+            : 'Chào {{name}}, cảm ơn bạn đã đồng hành cùng studio trên STUVIN!'),
+      } as StepAction
     } else if (newActionType === 'WAIT_DURATION') {
       stepToAdd = {
         actionType: 'WAIT_DURATION',
@@ -515,12 +524,31 @@ export function AutomationDetailClient({ journeyId }: { journeyId: string }) {
                   className="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
                 >
                   <option value="SEND_EMAIL">{isEn ? 'SEND_EMAIL (Send Email)' : 'SEND_EMAIL (Gửi Email)'}</option>
+                  <option value="SEND_ZALO">{isEn ? 'SEND_ZALO (Send Zalo OA / ZNS)' : 'SEND_ZALO (Gửi tin Zalo OA / ZNS)'}</option>
+                  <option value="SEND_SMS">{isEn ? 'SEND_SMS (Send SMS)' : 'SEND_SMS (Gửi tin nhắn SMS)'}</option>
                   <option value="WAIT_DURATION">{isEn ? 'WAIT_DURATION (Wait Delay)' : 'WAIT_DURATION (Chờ một khoảng thời gian)'}</option>
                   <option value="ADD_CUSTOMER_TAG">{isEn ? 'ADD_CUSTOMER_TAG (Add Tag)' : 'ADD_CUSTOMER_TAG (Gắn nhãn học viên)'}</option>
                   <option value="REMOVE_CUSTOMER_TAG">{isEn ? 'REMOVE_CUSTOMER_TAG (Remove Tag)' : 'REMOVE_CUSTOMER_TAG (Xóa nhãn học viên)'}</option>
                   <option value="CREATE_STAFF_TASK">{isEn ? 'CREATE_STAFF_TASK (Create Staff Task)' : 'CREATE_STAFF_TASK (Tạo việc cho nhân viên)'}</option>
                 </select>
               </div>
+
+              {(newActionType === 'SEND_ZALO' || newActionType === 'SEND_SMS') && (
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    {newActionType === 'SEND_ZALO'
+                      ? (isEn ? 'Zalo Message Content' : 'Nội dung tin nhắn Zalo')
+                      : (isEn ? 'SMS Message Content' : 'Nội dung tin nhắn SMS')}
+                  </label>
+                  <textarea
+                    value={emailContent}
+                    onChange={(e) => setEmailContent(e.target.value)}
+                    placeholder={isEn ? 'Hi {{name}}, your class starts in 2 hours!' : 'Chào {{name}}, lớp của bạn sẽ bắt đầu sau 2 giờ nữa!'}
+                    className="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                    rows={3}
+                  />
+                </div>
+              )}
 
               {newActionType === 'SEND_EMAIL' && (
                 <>

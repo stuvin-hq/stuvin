@@ -36,7 +36,7 @@ export const GETTING_STARTED_DOCS: DocPageDefinition[] = [
                 },
                 {
                   title: 'Kiến trúc hệ thống & FORCE RLS',
-                  description: 'Tìm hiểu monorepo 39 workspaces, Event Bus và cơ chế bảo vệ dữ liệu tầng PostgreSQL.',
+                  description: 'Tìm hiểu monorepo 41 workspaces, Event Bus và cơ chế bảo vệ dữ liệu tầng PostgreSQL.',
                   href: 'architecture',
                 },
                 {
@@ -97,7 +97,7 @@ export const GETTING_STARTED_DOCS: DocPageDefinition[] = [
                 },
                 {
                   title: 'System Architecture & FORCE RLS',
-                  description: 'Explore the 39-workspace TypeScript monorepo, Domain Event Bus, and database-enforced tenant isolation.',
+                  description: 'Explore the 41-workspace TypeScript monorepo, Domain Event Bus, and database-enforced tenant isolation.',
                   href: 'architecture',
                 },
                 {

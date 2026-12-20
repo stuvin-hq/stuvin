@@ -17,7 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const canonical = getDocsCanonicalUrl('')
 
   return {
-    title: `${content.title} | STUVIN Docs`,
+    title: { absolute: `${content.title} | STUVIN Docs` },
     description: content.description,
     alternates: { canonical },
     openGraph: {

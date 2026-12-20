@@ -102,8 +102,18 @@ export async function listBlogPosts(filter: BlogPostFilter = {}) {
     ]
   }
 
+  const andConditions: Prisma.BlogPostWhereInput[] = []
+
   if (filter.categorySlug) {
-    where.category = { slug: filter.categorySlug }
+    andConditions.push({ category: { slug: filter.categorySlug } })
+  }
+
+  if (filter.excludeCategorySlugs && filter.excludeCategorySlugs.length > 0) {
+    andConditions.push({
+      category: {
+        slug: { notIn: filter.excludeCategorySlugs },
+      },
+    })
   }
 
   if (filter.categoryId) {
@@ -128,14 +138,26 @@ export async function listBlogPosts(filter: BlogPostFilter = {}) {
 
   if (filter.search && filter.search.trim()) {
     const searchTerm = filter.search.trim()
-    where.AND = [
-      {
-        OR: [
-          { title: { contains: searchTerm, mode: 'insensitive' } },
-          { excerpt: { contains: searchTerm, mode: 'insensitive' } },
-        ],
-      },
-    ]
+    andConditions.push({
+      OR: [
+        { title: { contains: searchTerm, mode: 'insensitive' } },
+        { excerpt: { contains: searchTerm, mode: 'insensitive' } },
+        {
+          translations: {
+            some: {
+              OR: [
+                { title: { contains: searchTerm, mode: 'insensitive' } },
+                { excerpt: { contains: searchTerm, mode: 'insensitive' } },
+              ],
+            },
+          },
+        },
+      ],
+    })
+  }
+
+  if (andConditions.length > 0) {
+    where.AND = andConditions
   }
 
   const [total, posts] = await Promise.all([
@@ -433,7 +455,11 @@ export async function createBlogPost(
   if (input.translations && input.translations.length > 0) {
     for (const tr of input.translations) {
       if (!tr.locale || !tr.title) continue
-      const trHtml = tr.contentHtml || (tr.content && typeof tr.content === 'object' ? renderStructuredDocToHtml(tr.content) : null)
+      const trHtml = tr.contentHtml
+        ? sanitizeRichHtml(tr.contentHtml)
+        : tr.content && typeof tr.content === 'object'
+          ? renderStructuredDocToHtml(tr.content)
+          : null
       await prisma.blogPostTranslation.create({
         data: {
           postId: post.id,
@@ -553,6 +579,7 @@ export async function updateBlogPost(
   }
 
   if (input.excerpt !== undefined) data.excerpt = input.excerpt?.trim() ?? null
+  if (input.authorName !== undefined) data.authorName = input.authorName?.trim() || null
   if (input.featuredImage !== undefined) data.featuredImage = input.featuredImage || null
   if (input.featuredImageAlt !== undefined) data.featuredImageAlt = input.featuredImageAlt?.trim() ?? null
   if (input.featuredImageCaption !== undefined) data.featuredImageCaption = input.featuredImageCaption?.trim() ?? null
@@ -579,7 +606,11 @@ export async function updateBlogPost(
   if (input.translations && input.translations.length > 0) {
     for (const tr of input.translations) {
       if (!tr.locale || !tr.title) continue
-      const trHtml = tr.contentHtml || (tr.content && typeof tr.content === 'object' ? renderStructuredDocToHtml(tr.content) : null)
+      const trHtml = tr.contentHtml
+        ? sanitizeRichHtml(tr.contentHtml)
+        : tr.content && typeof tr.content === 'object'
+          ? renderStructuredDocToHtml(tr.content)
+          : null
       
       const updateData: Prisma.BlogPostTranslationUpdateInput = {
         title: tr.title.trim(),
@@ -916,7 +947,11 @@ export function verifyPreviewToken(token: string): { valid: boolean; postId?: st
       .update(`${postId}:${expiresAt}`)
       .digest('hex')
 
-    if (signature !== expectedSig) return { valid: false }
+    const expectedBuf = Buffer.from(expectedSig, 'utf8')
+    const actualBuf = Buffer.from(signature, 'utf8')
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      return { valid: false }
+    }
 
     return { valid: true, postId }
   } catch {
@@ -928,12 +963,55 @@ export function verifyPreviewToken(token: string): { valid: boolean; postId?: st
 // RELATED POSTS
 // =========================================================================
 
-export async function getRelatedPosts(postId: string, categoryId: string, limit = 3) {
+export async function getRelatedPosts(
+  postId: string,
+  categoryId: string,
+  limit = 3,
+  options?: { locale?: string | undefined; excludeCategorySlugs?: string[] | undefined }
+) {
+  const excludeSlugs = options?.excludeCategorySlugs?.filter(Boolean)
+  const categoryExcludeFilter: Prisma.BlogPostWhereInput =
+    excludeSlugs && excludeSlugs.length > 0
+      ? { category: { slug: { notIn: excludeSlugs } } }
+      : {}
+
+  const localizePost = <
+    T extends {
+      title: string
+      excerpt: string | null
+      seoTitle: string | null
+      seoDescription: string | null
+      translations?: Array<{
+        locale: string
+        title: string
+        excerpt: string | null
+        seoTitle: string | null
+        seoDescription: string | null
+      }>
+    },
+  >(
+    p: T
+  ): T => {
+    if (!options?.locale) return p
+    const trans = p.translations?.find(
+      (t) => t.locale.toLowerCase() === options.locale?.toLowerCase()
+    )
+    if (!trans) return p
+    return {
+      ...p,
+      title: trans.title || p.title,
+      excerpt: trans.excerpt !== undefined && trans.excerpt !== null ? trans.excerpt : p.excerpt,
+      seoTitle: trans.seoTitle || p.seoTitle,
+      seoDescription: trans.seoDescription || p.seoDescription,
+    }
+  }
+
   const sameCategoryPosts = await prisma.blogPost.findMany({
     where: {
       id: { not: postId },
       primaryCategoryId: categoryId,
       deletedAt: null,
+      ...categoryExcludeFilter,
       OR: [
         { status: 'PUBLISHED' },
         { status: 'SCHEDULED', scheduledAt: { lte: new Date() } },
@@ -943,11 +1021,12 @@ export async function getRelatedPosts(postId: string, categoryId: string, limit 
     orderBy: { publishedAt: 'desc' },
     include: {
       category: { select: { id: true, name: true, slug: true } },
+      translations: true,
     },
   })
 
   if (sameCategoryPosts.length >= limit) {
-    return sameCategoryPosts
+    return sameCategoryPosts.map(localizePost)
   }
 
   const excludeIds = [postId, ...sameCategoryPosts.map((p) => p.id)]
@@ -955,6 +1034,7 @@ export async function getRelatedPosts(postId: string, categoryId: string, limit 
     where: {
       id: { notIn: excludeIds },
       deletedAt: null,
+      ...categoryExcludeFilter,
       OR: [
         { status: 'PUBLISHED' },
         { status: 'SCHEDULED', scheduledAt: { lte: new Date() } },
@@ -964,10 +1044,11 @@ export async function getRelatedPosts(postId: string, categoryId: string, limit 
     orderBy: { publishedAt: 'desc' },
     include: {
       category: { select: { id: true, name: true, slug: true } },
+      translations: true,
     },
   })
 
-  return [...sameCategoryPosts, ...additionalPosts]
+  return [...sameCategoryPosts, ...additionalPosts].map(localizePost)
 }
 
 // =========================================================================
@@ -1002,13 +1083,17 @@ export async function listBlogCategories(activeOnly = false) {
       _count: {
         select: {
           posts: {
-            where: {
-              deletedAt: null,
-              OR: [
-                { status: 'PUBLISHED' },
-                { status: 'SCHEDULED', scheduledAt: { lte: now } },
-              ],
-            },
+            where: activeOnly
+              ? {
+                  deletedAt: null,
+                  OR: [
+                    { status: 'PUBLISHED' },
+                    { status: 'SCHEDULED', scheduledAt: { lte: now } },
+                  ],
+                }
+              : {
+                  deletedAt: null,
+                },
           },
         },
       },

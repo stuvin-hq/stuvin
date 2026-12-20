@@ -2,7 +2,7 @@ import { Metadata } from 'next'
 import { LeadDetailClient } from './lead-detail-client'
 
 export const metadata: Metadata = {
-  title: 'Lead Profile & Activity History | STUVIN',
+  title: 'Lead Profile & Activity History',
   description: 'View lead details, activity timeline, marketing consents, and convert to customer.',
 }
 

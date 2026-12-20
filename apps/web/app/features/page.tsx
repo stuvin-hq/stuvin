@@ -1,7 +1,8 @@
 import React from 'react'
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { cookies } from 'next/headers'
+import { getLocale } from 'next-intl/server'
+import { FEATURE_MODULES } from '@/lib/marketing-data'
 import {
   CalendarCheck,
   Receipt,
@@ -20,21 +21,21 @@ import { PublicFooter } from '@/components/marketing/footer'
 import { PublicPreFooterCTA } from '@/components/marketing/pre-footer-cta'
 
 export async function generateMetadata(): Promise<Metadata> {
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
   return {
     title: isVi
-      ? 'Tính Năng Nền Tảng | STUVIN Studio Management Platform'
-      : 'Platform Features | STUVIN Studio Management Platform',
+      ? 'Tính Năng Nền Tảng Quản Lý Studio'
+      : 'Platform Features for Boutique Studios',
     description: isVi
-      ? 'Khám phá đầy đủ 8 phân hệ vận hành cốt lõi cho Studio Yoga, Pilates, Fitness và Dance: Xếp lịch, POS, Điểm danh, Tính lương, CRM, Marketing, Cộng đồng & Báo cáo.'
-      : 'Explore all 8 core operational modules for Yoga, Pilates, Fitness, and Dance studios: Scheduling, POS, Attendance, Payroll, CRM, Marketing, Community & Analytics.',
+      ? 'Khám phá đầy đủ 14 phân hệ vận hành cốt lõi cho Studio Yoga, Pilates, Fitness và Dance: Xếp lịch, POS, Điểm danh, Tính lương, CRM, Marketing, Ứng dụng thương hiệu & Báo cáo.'
+      : 'Explore all 14 core operational modules for Yoga, Pilates, Fitness, and Dance studios: Scheduling, POS, Attendance, Payroll, CRM, Marketing, Branded App & Analytics.',
   }
 }
 
 interface FeatureItem {
   id: string
+  slug: string
   titleVi: string
   titleEn: string
   subtitleVi: string
@@ -53,6 +54,7 @@ interface FeatureItem {
 const CORE_FEATURES: FeatureItem[] = [
   {
     id: 'schedule',
+    slug: 'class-scheduling-booking',
     titleVi: 'Lịch học & Đặt chỗ thông minh',
     titleEn: 'Smart Class Scheduling & Booking',
     subtitleVi: 'Tối ưu công suất phòng tập & quản lý danh sách chờ tự động',
@@ -79,6 +81,7 @@ const CORE_FEATURES: FeatureItem[] = [
   },
   {
     id: 'pos',
+    slug: 'payments',
     titleVi: 'Bán Lẻ & Thu Ngân Tại Quầy',
     titleEn: 'Front-Desk POS & Retail Sales',
     subtitleVi: 'Thanh toán tức thì với đối soát tự động VietQR',
@@ -105,6 +108,7 @@ const CORE_FEATURES: FeatureItem[] = [
   },
   {
     id: 'attendance',
+    slug: 'attendance-checkin',
     titleVi: 'Điểm Danh 1-Chạm & Check-in QR',
     titleEn: '1-Tap Attendance & QR Check-in',
     subtitleVi: 'Kiểm soát ra vào chính xác & tự động trừ buổi tập',
@@ -131,6 +135,7 @@ const CORE_FEATURES: FeatureItem[] = [
   },
   {
     id: 'payroll',
+    slug: 'team-payroll',
     titleVi: 'Bảng Lương & Thù Lao Giáo Viên',
     titleEn: 'Instructor Compensation & Payroll',
     subtitleVi: 'Tự động tính lương ca dạy, hoa hồng và phụ cấp',
@@ -157,6 +162,7 @@ const CORE_FEATURES: FeatureItem[] = [
   },
   {
     id: 'crm',
+    slug: 'sales',
     titleVi: 'CRM & Phễu Chuyển Đổi Khách Hàng',
     titleEn: 'Member CRM & Conversion Funnels',
     subtitleVi: 'Theo dõi khách tiềm năng từ buổi tập thử đến hội viên',
@@ -183,6 +189,7 @@ const CORE_FEATURES: FeatureItem[] = [
   },
   {
     id: 'marketing',
+    slug: 'marketing',
     titleVi: 'Tiếp Thị & Tự Động Hóa Quy Trình',
     titleEn: 'Marketing & Automated Workflows',
     subtitleVi: 'Gửi tin nhắn Zalo, SMS, Email tự động đúng thời điểm',
@@ -209,6 +216,7 @@ const CORE_FEATURES: FeatureItem[] = [
   },
   {
     id: 'community',
+    slug: 'branded-app',
     titleVi: 'Cộng Đồng & Bảng Tin Gắn Kết',
     titleEn: 'Community & Member Engagement Feed',
     subtitleVi: 'Không gian chia sẻ và xây dựng cộng đồng học viên trung thành',
@@ -235,6 +243,7 @@ const CORE_FEATURES: FeatureItem[] = [
   },
   {
     id: 'analytics',
+    slug: 'performance-dashboard',
     titleVi: 'Báo Cáo & Phân Tích Chuyên Sâu',
     titleEn: 'Executive Reports & Deep Analytics',
     subtitleVi: 'Nắm bắt sức khỏe tài chính và tỷ lệ lấp đầy phòng tập',
@@ -262,9 +271,13 @@ const CORE_FEATURES: FeatureItem[] = [
 ]
 
 export default async function FeaturesPage() {
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
+  const allModules = Object.values(FEATURE_MODULES).map((m) => ({
+    slug: m.slug,
+    title: isVi ? (m.vi?.title || m.title) : (m.en?.title || m.title),
+    subtitle: isVi ? (m.vi?.subtitle || m.subtitle) : (m.en?.subtitle || m.subtitle),
+  }))
 
   return (
     <div style={{ backgroundColor: '#0F172A', color: '#F8FAFC', minHeight: '100dvh', fontFamily: 'var(--font-inter)' }}>
@@ -353,7 +366,7 @@ export default async function FeaturesPage() {
               <ArrowRight size={16} weight="bold" />
             </Link>
             <Link
-              href="/register?type=demo"
+              href="/contact?subject=demo"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -387,7 +400,7 @@ export default async function FeaturesPage() {
             }}
           >
             <div>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#818CF8', fontFamily: 'var(--font-manrope)' }}>8+</div>
+              <div style={{ fontSize: '28px', fontWeight: 800, color: '#818CF8', fontFamily: 'var(--font-manrope)' }}>14</div>
               <div style={{ fontSize: '13px', color: '#94A3B8' }}>{isVi ? 'Phân hệ vận hành' : 'Operating Modules'}</div>
             </div>
             <div>
@@ -395,7 +408,7 @@ export default async function FeaturesPage() {
               <div style={{ fontSize: '13px', color: '#94A3B8' }}>{isVi ? 'Tự động hóa' : 'Automated Workflows'}</div>
             </div>
             <div>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#F472B6', fontFamily: 'var(--font-manrope)' }}>0đ</div>
+              <div style={{ fontSize: '28px', fontWeight: 800, color: '#F472B6', fontFamily: 'var(--font-manrope)' }}>{isVi ? '0đ' : '$0'}</div>
               <div style={{ fontSize: '13px', color: '#94A3B8' }}>{isVi ? 'Chi phí cài đặt' : 'Setup Cost'}</div>
             </div>
             <div>
@@ -408,9 +421,8 @@ export default async function FeaturesPage() {
         {/* Features List Cards */}
         <section style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 24px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
-            {CORE_FEATURES.map((feature, idx) => {
+            {CORE_FEATURES.map((feature) => {
               const IconComponent = feature.icon
-              const isEven = idx % 2 === 0
               return (
                 <div
                   key={feature.id}
@@ -421,10 +433,9 @@ export default async function FeaturesPage() {
                     borderRadius: '24px',
                     padding: '40px',
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
                     gap: '40px',
                     alignItems: 'center',
-                    direction: isEven ? 'ltr' : 'ltr',
                   }}
                 >
                   {/* Left Column: Info */}
@@ -503,6 +514,24 @@ export default async function FeaturesPage() {
                         </div>
                       ))}
                     </div>
+
+                    <div style={{ marginTop: '24px' }}>
+                      <Link
+                        href={`/features/${feature.slug}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          color: '#5EEAD4',
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          textDecoration: 'none',
+                        }}
+                      >
+                        <span>{isVi ? 'Khám phá chi tiết phân hệ' : 'Explore module details'}</span>
+                        <ArrowRight size={15} weight="bold" />
+                      </Link>
+                    </div>
                   </div>
 
                   {/* Right Column: Visual Accent */}
@@ -544,6 +573,68 @@ export default async function FeaturesPage() {
                 </div>
               )
             })}
+          </div>
+        </section>
+
+        {/* All 14 Modules Quick Directory */}
+        <section style={{ maxWidth: '1200px', margin: '64px auto 0', padding: '0 24px' }}>
+          <div style={{ textAlign: 'center', marginBottom: '28px' }}>
+            <h2
+              style={{
+                fontFamily: 'var(--font-manrope)',
+                fontSize: 'clamp(22px, 3vw, 30px)',
+                fontWeight: 800,
+                color: '#FFFFFF',
+                marginBottom: '8px',
+              }}
+            >
+              {isVi ? 'Tất cả 14 phân hệ tính năng STUVIN' : 'All 14 STUVIN Feature Modules'}
+            </h2>
+            <p style={{ fontSize: '14.5px', color: '#94A3B8', margin: 0 }}>
+              {isVi
+                ? 'Chọn bất kỳ phân hệ nào để xem quy trình vận hành và câu hỏi thường gặp chi tiết.'
+                : 'Select any module below to explore workflows, capabilities, and detailed FAQs.'}
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
+              gap: '14px',
+            }}
+          >
+            {allModules.map((mod) => (
+              <Link
+                key={mod.slug}
+                href={`/features/${mod.slug}`}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  padding: '18px 20px',
+                  borderRadius: '16px',
+                  backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  textDecoration: 'none',
+                  color: '#F8FAFC',
+                }}
+              >
+                <div>
+                  <div style={{ fontFamily: 'var(--font-manrope)', fontWeight: 700, fontSize: '15px', color: '#FFFFFF', marginBottom: '4px' }}>
+                    {mod.title}
+                  </div>
+                  <div style={{ fontSize: '12.5px', color: '#94A3B8', lineHeight: 1.5 }}>
+                    {mod.subtitle}
+                  </div>
+                </div>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#5EEAD4' }}>
+                  <span>{isVi ? 'Xem chi tiết' : 'Learn more'}</span>
+                  <ArrowRight size={13} weight="bold" />
+                </span>
+              </Link>
+            ))}
           </div>
         </section>
       </main>

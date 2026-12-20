@@ -159,7 +159,7 @@ export function PublicHero() {
               textDecoration: 'none',
               fontFamily: 'var(--font-inter)',
               boxShadow: '0 8px 24px rgba(45, 212, 191, 0.35)',
-              transition: 'transform 150ms, backgroundColor 150ms',
+              transition: 'transform 150ms, background-color 150ms',
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.backgroundColor = '#14B8A6'
@@ -233,10 +233,11 @@ export function PublicHero() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '0 18px',
+              gap: '8px',
+              padding: '0 14px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
               <div style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#FF5F56' }} />
               <div style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#FFBD2E' }} />
               <div style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#27C93F' }} />
@@ -248,16 +249,20 @@ export function PublicHero() {
                 color: 'rgba(255,255,255,0.6)',
                 fontFamily: 'monospace',
                 backgroundColor: 'rgba(0,0,0,0.2)',
-                padding: '3px 14px',
+                padding: '3px 10px',
                 borderRadius: '6px',
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
               }}
             >
               pilot-studio.stuvin.com/dashboard
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '11px', color: '#2DD4BF', fontWeight: 600, fontFamily: 'var(--font-inter)' }}>
-                STUVIN Studio OS
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+              <span style={{ fontSize: '11px', color: '#2DD4BF', fontWeight: 600, fontFamily: 'var(--font-inter)', whiteSpace: 'nowrap' }}>
+                STUVIN OS
               </span>
             </div>
           </div>
@@ -337,7 +342,7 @@ export function PublicHero() {
                   cursor: 'pointer',
                   fontFamily: 'var(--font-inter)',
                   boxShadow: '0 10px 25px rgba(45, 212, 191, 0.4)',
-                  transition: 'transform 150ms, backgroundColor 150ms',
+                  transition: 'transform 150ms, background-color 150ms',
                 }}
                 onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.03)')}
                 onMouseLeave={(e) => (e.currentTarget.style.transform = 'scale(1)')}
@@ -399,7 +404,7 @@ export function PublicHero() {
               <button
                 type="button"
                 onClick={() => setIsVideoOpen(false)}
-                aria-label="Close video modal"
+                aria-label={isVi ? 'Đóng hộp thoại video' : 'Close video modal'}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -435,21 +440,26 @@ export function PublicHero() {
                   aspectRatio: '16 / 9',
                   borderRadius: '16px',
                   overflow: 'hidden',
-                  backgroundColor: '#000000',
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.9), 0 0 40px rgba(45, 212, 191, 0.15)',
+                  backgroundColor: '#0F172A',
+                  border: '1px solid rgba(45, 212, 191, 0.25)',
+                  boxShadow: '0 25px 60px -15px rgba(0, 0, 0, 0.9), 0 0 40px rgba(45, 212, 191, 0.18)',
                 }}
               >
-                <iframe
-                  src="https://www.youtube.com/embed/sQOaR6t84rs?autoplay=1&rel=0"
-                  title="STUVIN Studio OS Demo"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
+                <video
+                  key={isVi ? 'stuvin-live-demo-vi' : 'stuvin-live-demo-en'}
+                  src={isVi ? '/videos/stuvin-live-demo-vi.mp4' : '/videos/stuvin-live-demo-en.mp4'}
+                  poster={isVi ? '/images/stuvin-live-demo-poster-vi.jpg' : '/images/stuvin-live-demo-poster-en.jpg'}
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  aria-label={isVi ? 'Video giới thiệu trực tiếp STUVIN Studio OS' : 'STUVIN Studio OS Live Demo Video'}
                   style={{
                     width: '100%',
                     height: '100%',
-                    border: 'none',
                     display: 'block',
+                    objectFit: 'contain',
+                    backgroundColor: '#0F172A',
                   }}
                 />
               </div>

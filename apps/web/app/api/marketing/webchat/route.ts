@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { auth, checkPermission } from '@stuvin/auth'
-import { prisma, withTenantContext } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import { z } from 'zod'
 import { getWebchatSettings } from '@/lib/webchat-settings'
 import { hasWebchatLeadStage } from '@/lib/webchat-pipeline'
@@ -19,10 +19,12 @@ export async function GET() {
     const session = await auth.api.getSession({ headers: await headers() })
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const org = await prisma.organization.findUnique({
-      where: { id: webCtx.organizationId },
-      select: { id: true, slug: true, settings: true },
-    })
+    const org = await withTenantContext(webCtx.organizationId, (tx) =>
+      tx.organization.findUnique({
+        where: { id: webCtx.organizationId },
+        select: { id: true, slug: true, settings: true },
+      }),
+    )
 
     if (!org) return NextResponse.json({ error: 'Organization not found' }, { status: 404 })
 
@@ -58,10 +60,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Hãy tạo phễu lead với ít nhất một giai đoạn trước khi bật widget' }, { status: 409 })
     }
 
-    const org = await prisma.organization.findUnique({
-      where: { id: webCtx.organizationId },
-      select: { id: true, settings: true },
-    })
+    const org = await withTenantContext(webCtx.organizationId, (tx) =>
+      tx.organization.findUnique({
+        where: { id: webCtx.organizationId },
+        select: { id: true, settings: true },
+      }),
+    )
 
     if (!org) return NextResponse.json({ error: 'Organization not found' }, { status: 404 })
 

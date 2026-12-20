@@ -322,7 +322,7 @@ export default async function ClassDetailPage({
                       <div>
                         {student ? (
                           <Link
-                            href={`/customers`}
+                            href={`/customers/${student.id}`}
                             style={{
                               fontSize: '14px',
                               fontWeight: 600,

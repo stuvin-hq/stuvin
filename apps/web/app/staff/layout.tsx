@@ -107,7 +107,7 @@ export default function StaffLayout({ children }: StaffLayoutProps) {
       if (matched) {
         router.push(matched.href)
       } else {
-        router.push('/staff/customers')
+        router.push(`/staff/customers?q=${encodeURIComponent(searchQuery.trim())}`)
       }
     }
   }

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
+import { requirePlanCapability } from '@/lib/app-gate'
+import { handleApiError } from '@/lib/api-response'
 import { auth, checkPermission } from '@stuvin/auth'
 import { withTenantContext } from '@stuvin/db'
 import { z } from 'zod'
@@ -19,6 +21,7 @@ export async function GET() {
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     const hasRead = await checkPermission(session.user.id, webCtx.organizationId, 'marketing.read')
     if (!hasRead) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    await requirePlanCapability(webCtx.organizationId, 'marketing.spotfiller', 'PRO')
 
     const org = await withTenantContext(webCtx.organizationId, (tx) => tx.organization.findUnique({
       where: { id: webCtx.organizationId }, select: { settings: true },
@@ -34,6 +37,9 @@ export async function GET() {
 
     return NextResponse.json({ data: spotfiller })
   } catch (error) {
+    if (error instanceof Error && (error.name === 'AppPlanRequiredError' || error.name === 'AppInactiveError')) {
+      return handleApiError(error)
+    }
     console.error('[GET /api/marketing/spotfiller] error:', error)
     return NextResponse.json({ error: 'Failed to fetch spotfiller settings' }, { status: 500 })
   }
@@ -47,6 +53,7 @@ export async function POST(req: NextRequest) {
 
     const hasWrite = await checkPermission(session.user.id, webCtx.organizationId, 'marketing.write')
     if (!hasWrite) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    await requirePlanCapability(webCtx.organizationId, 'marketing.spotfiller', 'PRO')
 
     const body = await req.json()
     const parsed = updateSpotfillerSchema.parse(body)
@@ -86,6 +93,9 @@ export async function POST(req: NextRequest) {
     if ('error' in updatedSpotfiller) return NextResponse.json(updatedSpotfiller, { status: 400 })
     return NextResponse.json({ success: true, data: updatedSpotfiller.data })
   } catch (error) {
+    if (error instanceof Error && (error.name === 'AppPlanRequiredError' || error.name === 'AppInactiveError')) {
+      return handleApiError(error)
+    }
     console.error('[POST /api/marketing/spotfiller] error:', error)
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: 'Invalid input payload' }, { status: 400 })

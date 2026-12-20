@@ -18,11 +18,18 @@ import {
   Copy,
   Check,
   X,
+  Phone,
+  EnvelopeSimple,
+  Globe,
+  ShoppingBag,
+  CreditCard,
 } from '@phosphor-icons/react'
 import { formatCurrencyAmount } from '@stuvin/organization/org-preferences'
 import {
   PublicAppointmentsView,
   type PublicAppointmentServiceItem,
+  type StudioWaiverConfig,
+  type StudioTaxConfig,
 } from './public-appointments-view'
 import { PublicStudioHeader } from './public-studio-header'
 import { useLocale } from 'next-intl'
@@ -76,7 +83,7 @@ interface OfferingItem {
   currency: string
 }
 
-interface PublicStudioData {
+export interface PublicStudioData {
   organization: {
     id: string
     name: string
@@ -95,6 +102,11 @@ interface PublicStudioData {
     currency: string
     locale?: string
     hideBranding?: boolean
+    showShopProducts?: boolean
+    stripeEnabled?: boolean
+    advanceBookingDays?: number
+    waiver?: StudioWaiverConfig | null
+    taxConfig?: StudioTaxConfig | null
   }
   selectedDate: string
   teachers: Teacher[]
@@ -267,17 +279,27 @@ function getClassTypeBadge(type: string | undefined, isVi: boolean): string {
 }
 
 function getOfferingTypeBadge(type: string, isVi: boolean): string {
-  if (!isVi) return type
   switch (type) {
-    case 'MEMBERSHIP': return 'GÓI HỘI VIÊN'
+    case 'MEMBERSHIP':
+    case 'SUBSCRIPTION':
+      return isVi ? 'GÓI HỘI VIÊN' : 'MEMBERSHIP'
     case 'CREDIT_PACK':
-    case 'PACKAGE': return 'GÓI BUỔI TẬP'
-    case 'SERVICE': return 'DỊCH VỤ'
+    case 'PACKAGE':
+    case 'BUNDLE_PACKAGE':
+    case 'PASS':
+      return isVi ? 'GÓI BUỔI TẬP' : 'CLASS PACK'
+    case 'INTRO_OFFER':
+      return isVi ? 'GÓI TRẢI NGHIỆM' : 'INTRO OFFER'
+    case 'SERVICE':
+      return isVi ? 'LỊCH HẸN DỊCH VỤ' : 'APPOINTMENT'
     case 'GIFT_CARD':
-    case 'GIFT_VOUCHER': return 'THẺ QUÀ TẶNG'
+    case 'GIFT_VOUCHER':
+      return isVi ? 'THẺ QUÀ TẶNG' : 'GIFT CARD'
     case 'RETAIL_PRODUCT':
-    case 'PRODUCT': return 'SẢN PHẨM'
-    default: return type
+    case 'PRODUCT':
+      return isVi ? 'SẢN PHẨM' : 'PRODUCT'
+    default:
+      return type.replace(/_/g, ' ')
   }
 }
 
@@ -355,20 +377,49 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
     }
   }, [availableTabs, selectedClassType])
 
-  // Main top tabs: Class Schedule | Book Appointments (STUVIN parity)
+  // Main top tabs: Class Schedule | Book Appointments | Shop Products (opt-in, hidden by default)
   const hasAppointmentServices = Boolean(
     data?.appointmentServices && data.appointmentServices.length > 0,
   )
-  const [activeMainTab, setActiveMainTab] = useState<'schedule' | 'appointments'>('schedule')
+  const showShopProductsTab = data?.organization?.showShopProducts === true
+  const [activeMainTab, setActiveMainTab] = useState<'schedule' | 'appointments' | 'shop'>('schedule')
+
+  useEffect(() => {
+    if (activeMainTab === 'shop' && !showShopProductsTab) {
+      setActiveMainTab('schedule')
+    }
+    if (activeMainTab === 'appointments' && !hasAppointmentServices) {
+      setActiveMainTab('schedule')
+    }
+  }, [activeMainTab, showShopProductsTab, hasAppointmentServices])
 
   const [selectedOffering, setSelectedOffering] = useState<OfferingItem | null>(null)
+  const [checkoutQuantity, setCheckoutQuantity] = useState<number>(1)
+  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'VIETQR' | 'STRIPE'>('VIETQR')
+  const [stripeReturnReceipt, setStripeReturnReceipt] = useState<{
+    invoiceId: string
+    paymentCode?: string | null
+    amount: number
+    currency: string
+    description?: string | null
+    customerName?: string | null
+    appointment?: {
+      id: string
+      status: string
+      startAt: string
+      locationName?: string | null
+      instructorName?: string | null
+    } | null
+  } | null>(null)
+  const [stripeReturnError, setStripeReturnError] = useState<string | null>(null)
+  const [stripeConfirming, setStripeConfirming] = useState(false)
   const [checkoutFirstName, setCheckoutFirstName] = useState('')
   const [checkoutLastName, setCheckoutLastName] = useState('')
   const [checkoutEmail, setCheckoutEmail] = useState('')
   const [checkoutPhone, setCheckoutPhone] = useState('')
   const [checkoutNotes, setCheckoutNotes] = useState('')
   const [aptTeacherId, setAptTeacherId] = useState('')
-  const [aptDate, setAptDate] = useState(() => initialData?.selectedDate || new Date().toISOString().slice(0, 10))
+  const [aptDate, setAptDate] = useState(() => initialData?.selectedDate || getTodayInTimezone(initialData?.organization?.timezone || 'Asia/Ho_Chi_Minh'))
   const [aptTime, setAptTime] = useState('09:30')
   const [giftRecipient, setGiftRecipient] = useState('')
   const [giftMessage, setGiftMessage] = useState('')
@@ -376,6 +427,79 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
   const [checkoutSuccessData, setCheckoutSuccessData] = useState<CheckoutSuccessData | null>(null)
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
   const [copiedField, setCopiedField] = useState<string | null>(null)
+
+  // Auto-confirm Stripe Checkout return on studio storefront (?stripe_status=success&stripe_session_id=cs_...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const stripeStatus = params.get('stripe_status')
+    const stripeSessionId = params.get('stripe_session_id')
+    if (stripeStatus === 'cancelled') {
+      setStripeReturnError(
+        isVi
+          ? 'Bạn đã hủy thanh toán Stripe. Bạn có thể chọn thanh toán lại bất cứ lúc nào.'
+          : 'Stripe payment was cancelled. You can retry anytime.',
+      )
+      window.history.replaceState({}, '', window.location.pathname)
+      return
+    }
+    if (stripeStatus === 'success' && stripeSessionId) {
+      let active = true
+      setStripeConfirming(true)
+      setStripeReturnError(null)
+      fetch('/api/public/stripe/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: stripeSessionId,
+          organizationId: initialData?.organization.id,
+          slug: initialData?.organization.slug ?? slug,
+        }),
+      })
+        .then(async (res) => {
+          const json = await res.json().catch(() => null)
+          if (!active) return
+          if (res.ok && json?.paid && json?.data) {
+            setStripeReturnReceipt(json.data)
+          } else {
+            setStripeReturnError(json?.error || (isVi ? 'Chưa thể xác nhận thanh toán Stripe.' : 'Unable to confirm Stripe payment.'))
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setStripeReturnError(isVi ? 'Lỗi kết nối khi xác nhận thanh toán Stripe.' : 'Connection error while verifying Stripe payment.')
+          }
+        })
+        .finally(() => {
+          if (active) setStripeConfirming(false)
+          window.history.replaceState({}, '', window.location.pathname)
+        })
+      return () => {
+        active = false
+      }
+    }
+    return undefined
+  }, [isVi, initialData?.organization.id, initialData?.organization.slug, slug])
+
+  // Global Escape key handler for tags dropdown & modals
+  useEffect(() => {
+    if (!isTagDropdownOpen && !selectedOffering && !bioModalTeacher) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (selectedOffering) {
+          setSelectedOffering(null)
+          setCheckoutError(null)
+          setCheckoutSuccessData(null)
+        } else if (bioModalTeacher) {
+          setBioModalTeacher(null)
+        } else if (isTagDropdownOpen) {
+          setIsTagDropdownOpen(false)
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isTagDropdownOpen, selectedOffering, bioModalTeacher])
 
   const isInitialMount = React.useRef(true)
 
@@ -414,20 +538,38 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
   const prevMonthDays = new Date(currentYear, currentMonth, 0).getDate()
 
   const handlePrevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11)
-      setCurrentYear((y) => y - 1)
-    } else {
-      setCurrentMonth((m) => m - 1)
+    const nextMonth = currentMonth === 0 ? 11 : currentMonth - 1
+    const nextYear = currentMonth === 0 ? currentYear - 1 : currentYear
+    setCurrentMonth(nextMonth)
+    setCurrentYear(nextYear)
+    if (filterScope !== 'all') {
+      const mm = String(nextMonth + 1).padStart(2, '0')
+      const monthPrefix = `${nextYear}-${mm}-`
+      if (todayDateString.startsWith(monthPrefix)) {
+        setSelectedDate(todayDateString)
+        setFilterScope('today')
+      } else {
+        setSelectedDate(`${nextYear}-${mm}-01`)
+        setFilterScope('date')
+      }
     }
   }
 
   const handleNextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0)
-      setCurrentYear((y) => y + 1)
-    } else {
-      setCurrentMonth((m) => m + 1)
+    const nextMonth = currentMonth === 11 ? 0 : currentMonth + 1
+    const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear
+    setCurrentMonth(nextMonth)
+    setCurrentYear(nextYear)
+    if (filterScope !== 'all') {
+      const mm = String(nextMonth + 1).padStart(2, '0')
+      const monthPrefix = `${nextYear}-${mm}-`
+      if (todayDateString.startsWith(monthPrefix)) {
+        setSelectedDate(todayDateString)
+        setFilterScope('today')
+      } else {
+        setSelectedDate(`${nextYear}-${mm}-01`)
+        setFilterScope('date')
+      }
     }
   }
 
@@ -814,6 +956,14 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
       currency: session.currency,
       locale: isVi ? 'vi-VN' : 'en-US',
     })
+    const isPastSession = new Date(session.endsAt).getTime() <= Date.now()
+    const isFull = session.spotsLeft <= 0
+    const matchedTeacher = data?.teachers?.find((t) => t.id === session.teacherId)
+    const hasBioContent = Boolean(
+      matchedTeacher?.bio?.trim()
+      || session.teacherBio?.trim()
+      || (matchedTeacher?.specialties && matchedTeacher.specialties.length > 0),
+    )
 
     return (
       <div
@@ -919,31 +1069,35 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 <User size={16} weight="bold" color="#6B7280" />
               )}
               <span style={{ fontWeight: 600 }}>{session.teacherName}</span>
-              <span style={{ color: '#9CA3AF' }}>•</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const teacher = data?.teachers?.find((t) => t.id === session.teacherId) || {
-                    id: session.teacherId,
-                    fullName: session.teacherName,
-                    avatarUrl: session.teacherAvatar,
-                    bio: session.teacherBio,
-                  }
-                  setBioModalTeacher(teacher as Teacher)
-                }}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  padding: 0,
-                  color: '#6B7280',
-                  fontSize: '13px',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                  textDecoration: 'underline',
-                }}
-              >
-                {isVi ? 'Xem giới thiệu' : 'Show bio'}
-              </button>
+              {hasBioContent && (
+                <>
+                  <span style={{ color: '#9CA3AF' }}>•</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const teacher = matchedTeacher || {
+                        id: session.teacherId,
+                        fullName: session.teacherName,
+                        avatarUrl: session.teacherAvatar,
+                        bio: session.teacherBio,
+                      }
+                      setBioModalTeacher(teacher as Teacher)
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      color: '#6B7280',
+                      fontSize: '13px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                    }}
+                  >
+                    {isVi ? 'Xem giới thiệu' : 'Show bio'}
+                  </button>
+                </>
+              )}
             </div>
             <div style={{ fontSize: '13px', color: '#6B7280', margin: '1px 0' }}>
               {isVi ? 'mọi trình độ' : 'all levels welcome'}
@@ -1005,35 +1159,82 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
             flexShrink: 0,
           }}
         >
-          <div
-            style={{
-              fontSize: '24px',
-              fontWeight: 800,
-              fontFamily: 'var(--font-manrope)',
-              color: '#111827',
-            }}
-          >
-            {formattedPrice}
+          <div style={{ textAlign: 'right' }}>
+            <div
+              style={{
+                fontSize: '24px',
+                fontWeight: 800,
+                fontFamily: 'var(--font-manrope)',
+                color: '#111827',
+              }}
+            >
+              {formattedPrice}
+            </div>
+            {!isPastSession && (
+              <div style={{ fontSize: '12px', fontWeight: 600, color: isFull ? '#DC2626' : '#059669', marginTop: '2px' }}>
+                {isFull
+                  ? (isVi ? 'Đã hết chỗ' : 'Sold out')
+                  : (isVi ? `Còn ${session.spotsLeft} chỗ` : `${session.spotsLeft} spots left`)}
+              </div>
+            )}
           </div>
-          <Link
-            href={`/book/${session.id}`}
-            style={{
-              padding: '10px 24px',
-              borderRadius: '10px',
-              backgroundColor: '#5850EC',
-              color: '#FFFFFF',
-              fontSize: '14px',
-              fontWeight: 700,
-              textDecoration: 'none',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 2px 8px rgba(88, 80, 236, 0.25)',
-              transition: 'background-color 150ms ease, transform 120ms ease',
-            }}
-          >
-            {isVi ? 'Đặt chỗ' : 'Book now'}
-          </Link>
+          {isPastSession ? (
+            <span
+              aria-disabled="true"
+              style={{
+                padding: '10px 20px',
+                borderRadius: '10px',
+                backgroundColor: '#F1F5F9',
+                color: '#64748B',
+                fontSize: '13.5px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'not-allowed',
+              }}
+            >
+              {isVi ? 'Đã kết thúc' : 'Class ended'}
+            </span>
+          ) : isFull ? (
+            <span
+              aria-disabled="true"
+              style={{
+                padding: '10px 20px',
+                borderRadius: '10px',
+                backgroundColor: '#FEF2F2',
+                color: '#DC2626',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'not-allowed',
+              }}
+            >
+              {isVi ? 'Hết chỗ' : 'Full'}
+            </span>
+          ) : (
+            <Link
+              href={`/book/${session.id}`}
+              style={{
+                padding: '10px 24px',
+                borderRadius: '10px',
+                backgroundColor: '#5850EC',
+                color: '#FFFFFF',
+                fontSize: '14px',
+                fontWeight: 700,
+                textDecoration: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 2px 8px rgba(88, 80, 236, 0.25)',
+                transition: 'background-color 150ms ease, transform 120ms ease',
+              }}
+            >
+              {isVi ? 'Đặt chỗ' : 'Book now'}
+            </Link>
+          )}
         </div>
       </div>
     )
@@ -1041,11 +1242,19 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
 
   const handleOpenOfferingCheckout = (offering: OfferingItem) => {
     setSelectedOffering(offering)
+    setCheckoutQuantity(1)
+    setCheckoutPaymentMethod('VIETQR')
     setCheckoutError(null)
     setCheckoutSuccessData(null)
     if (data?.teachers && data.teachers.length > 0 && !aptTeacherId) {
       setAptTeacherId(data.teachers[0]!.id)
     }
+  }
+
+  const handleCloseOfferingModal = () => {
+    setSelectedOffering(null)
+    setCheckoutError(null)
+    setCheckoutSuccessData(null)
   }
 
   const handleSubmitOfferingCheckout = async (e: React.FormEvent) => {
@@ -1062,12 +1271,14 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
         lastName: checkoutLastName,
         email: checkoutEmail,
         phone: checkoutPhone,
+        quantity: selectedOffering.type === 'RETAIL_PRODUCT' || selectedOffering.type === 'PRODUCT' ? checkoutQuantity : 1,
         appointmentDate: selectedOffering.type === 'SERVICE' ? aptDate : undefined,
         appointmentTime: selectedOffering.type === 'SERVICE' ? aptTime : undefined,
         teacherId: selectedOffering.type === 'SERVICE' ? aptTeacherId : undefined,
         notes: checkoutNotes,
         recipientName: giftRecipient,
         giftMessage: giftMessage,
+        paymentMethod: checkoutPaymentMethod,
       }
 
       const res = await fetch('/api/public/offering-checkout', {
@@ -1081,6 +1292,11 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
         throw new Error(json.error || (isVi ? 'Thanh toán không thành công' : 'Checkout failed'))
       }
 
+      if (checkoutPaymentMethod === 'STRIPE' && typeof json.data?.stripeCheckoutUrl === 'string' && json.data.stripeCheckoutUrl.startsWith('http')) {
+        window.location.href = json.data.stripeCheckoutUrl
+        return
+      }
+
       setCheckoutSuccessData(json.data)
     } catch (err: unknown) {
       setCheckoutError(err instanceof Error ? err.message : (isVi ? 'Đã có lỗi xảy ra' : 'An error occurred'))
@@ -1090,7 +1306,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
   }
 
   const handleCopy = (text: string, field: string) => {
-    navigator.clipboard.writeText(text)
+    navigator.clipboard?.writeText(text).catch(() => {})
     setCopiedField(field)
     setTimeout(() => setCopiedField(null), 2000)
   }
@@ -1166,9 +1382,55 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
             boxShadow: '0 4px 20px -2px rgba(0,0,0,0.03)',
           }}
         >
-          {/* Top Level Navigation: Class Schedule | Book Appointments (STUVIN Parity) */}
-          {hasAppointmentServices && (
+          {/* Stripe Checkout Return Confirmation Banner */}
+          {stripeConfirming && (
+            <div style={{ marginBottom: '20px', padding: '14px 18px', borderRadius: '12px', backgroundColor: '#EEF2FF', border: '1px solid #C7D2FE', color: '#3730A3', fontSize: '13.5px', fontWeight: 600 }}>
+              {isVi ? 'Đang xác nhận giao dịch thanh toán Stripe...' : 'Verifying your Stripe payment...'}
+            </div>
+          )}
+          {stripeReturnError && (
+            <div style={{ marginBottom: '20px', padding: '14px 18px', borderRadius: '12px', backgroundColor: '#FEF2F2', border: '1px solid #FECACA', color: '#B91C1C', fontSize: '13.5px', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+              <span>{stripeReturnError}</span>
+              <button type="button" onClick={() => setStripeReturnError(null)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#B91C1C' }}>
+                <X size={16} weight="bold" />
+              </button>
+            </div>
+          )}
+          {stripeReturnReceipt && (
+            <div style={{ marginBottom: '24px', padding: '20px 24px', borderRadius: '16px', backgroundColor: '#F0FDF4', border: '1.5px solid #86EFAC' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <CheckCircle size={26} weight="fill" color="#16A34A" />
+                  <div>
+                    <div style={{ fontFamily: 'var(--font-manrope)', fontSize: '17px', fontWeight: 800, color: '#14532D' }}>
+                      {isVi ? 'Thanh Toán Stripe Thành Công!' : 'Stripe Payment Confirmed!'}
+                    </div>
+                    <div style={{ fontSize: '13px', color: '#166534' }}>
+                      {stripeReturnReceipt.description || studioName}
+                    </div>
+                  </div>
+                </div>
+                <button type="button" aria-label={isVi ? 'Đóng thông báo' : 'Dismiss'} onClick={() => setStripeReturnReceipt(null)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#166534' }}>
+                  <X size={18} weight="bold" />
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 24px', fontSize: '13px', color: '#14532D', marginTop: '8px' }}>
+                <span><strong>{isVi ? 'Số tiền:' : 'Paid:'}</strong> {formatCurrencyAmount(stripeReturnReceipt.amount, { currency: stripeReturnReceipt.currency, locale: isVi ? 'vi-VN' : 'en-US' })}</span>
+                {stripeReturnReceipt.paymentCode && <span><strong>{isVi ? 'Mã đơn:' : 'Reference:'}</strong> <code style={{ fontWeight: 700 }}>{stripeReturnReceipt.paymentCode}</code></span>}
+                {stripeReturnReceipt.appointment && (
+                  <span>
+                    <strong>{isVi ? 'Lịch hẹn:' : 'Appointment:'}</strong>{' '}
+                    {formatDeterministicDate(stripeReturnReceipt.appointment.startAt, isVi, studioTimezone)} • {formatDeterministicTime(stripeReturnReceipt.appointment.startAt, studioTimezone)} ({stripeReturnReceipt.appointment.status})
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+          {/* Top Level Navigation: Class Schedule | Book Appointments | Shop Products (opt-in) */}
+          {(hasAppointmentServices || showShopProductsTab) && (
             <div
+              role="tablist"
+              aria-label={isVi ? 'Điều hướng trang studio' : 'Studio sections'}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1176,10 +1438,13 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 borderBottom: '1px solid #E5E7EB',
                 paddingBottom: '14px',
                 marginBottom: '28px',
+                flexWrap: 'wrap',
               }}
             >
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeMainTab === 'schedule'}
                 onClick={() => setActiveMainTab('schedule')}
                 style={{
                   background: 'none',
@@ -1195,40 +1460,191 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                   transition: 'all 150ms ease',
                 }}
               >
-                {isVi ? 'Lịch Học' : 'Class Schedule'}
+                {isVi ? 'Đặt Lịch' : 'Class Schedule'}
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveMainTab('appointments')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  padding: '4px 0 14px',
-                  marginBottom: '-15px',
-                  fontFamily: 'var(--font-manrope, sans-serif)',
-                  fontSize: '16px',
-                  fontWeight: 700,
-                  color: activeMainTab === 'appointments' ? '#4F46E5' : '#64748B',
-                  borderBottom: activeMainTab === 'appointments' ? '3px solid #4F46E5' : '3px solid transparent',
-                  cursor: 'pointer',
-                  transition: 'all 150ms ease',
-                }}
-              >
-                {isVi ? 'Đặt Lịch Hẹn' : 'Book Appointments'}
-              </button>
+              {hasAppointmentServices && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeMainTab === 'appointments'}
+                  onClick={() => setActiveMainTab('appointments')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: '4px 0 14px',
+                    marginBottom: '-15px',
+                    fontFamily: 'var(--font-manrope, sans-serif)',
+                    fontSize: '16px',
+                    fontWeight: 700,
+                    color: activeMainTab === 'appointments' ? '#4F46E5' : '#64748B',
+                    borderBottom: activeMainTab === 'appointments' ? '3px solid #4F46E5' : '3px solid transparent',
+                    cursor: 'pointer',
+                    transition: 'all 150ms ease',
+                  }}
+                >
+                  {isVi ? 'Đặt Lịch Hẹn' : 'Book Appointments'}
+                </button>
+              )}
+              {showShopProductsTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeMainTab === 'shop'}
+                  onClick={() => setActiveMainTab('shop')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: '4px 0 14px',
+                    marginBottom: '-15px',
+                    fontFamily: 'var(--font-manrope, sans-serif)',
+                    fontSize: '16px',
+                    fontWeight: 700,
+                    color: activeMainTab === 'shop' ? '#4F46E5' : '#64748B',
+                    borderBottom: activeMainTab === 'shop' ? '3px solid #4F46E5' : '3px solid transparent',
+                    cursor: 'pointer',
+                    transition: 'all 150ms ease',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <ShoppingBag size={16} weight="bold" />
+                  <span>{isVi ? 'Shop Products' : 'Shop Products'}</span>
+                </button>
+              )}
             </div>
           )}
 
           {activeMainTab === 'appointments' ? (
             <PublicAppointmentsView
+              organizationId={data?.organization?.id || ''}
               studioName={studioName}
               timezone={data?.organization?.timezone || 'Asia/Ho_Chi_Minh'}
               currency={data?.organization?.currency || 'VND'}
               locale={isVi ? 'vi' : 'en'}
+              advanceBookingDays={data?.organization?.advanceBookingDays ?? 14}
+              stripeEnabled={data?.organization?.stripeEnabled === true}
+              waiver={data?.organization?.waiver ?? null}
+              taxConfig={data?.organization?.taxConfig ?? null}
               appointmentServices={data?.appointmentServices || []}
               locations={data?.locations || []}
               teachers={data?.teachers || []}
             />
+          ) : activeMainTab === 'shop' && showShopProductsTab ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+              {products.length > 0 && (
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                    <Tag size={22} weight="bold" color="#6366F1" />
+                    <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '24px', fontWeight: 800, margin: 0, color: '#111827' }}>
+                      {isVi ? 'Shop Products' : 'Shop Products'}
+                    </h2>
+                  </div>
+                  <p style={{ margin: '0 0 20px', fontSize: '13.5px', color: '#6B7280' }}>
+                    {isVi ? 'Trang bị dụng cụ và phụ kiện tập luyện chính hãng tại studio.' : 'Official studio workout gear and accessories.'}
+                  </p>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
+                    {products.map((prod) => (
+                      <div key={prod.id} style={{ border: '1px solid #E5E7EB', borderRadius: '14px', padding: '20px', backgroundColor: '#FFFFFF', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                        <div>
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: '#6366F1', backgroundColor: '#EEF2FF', padding: '3px 8px', borderRadius: '6px' }}>
+                            {getOfferingTypeBadge(prod.type, isVi)}
+                          </span>
+                          <h3 style={{ fontSize: '16px', fontWeight: 700, margin: '10px 0 6px', color: '#111827' }}>{prod.name}</h3>
+                          {prod.description && (
+                            <p style={{ fontSize: '12.5px', color: '#6B7280', margin: '0 0 14px', lineHeight: 1.5 }}>{prod.description}</p>
+                          )}
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '20px', fontWeight: 800, color: '#111827', fontFamily: 'var(--font-manrope)', marginBottom: '14px' }}>
+                            {formatCurrencyAmount(prod.price, { currency: prod.currency, locale: isVi ? 'vi-VN' : 'en-US' })}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenOfferingCheckout(prod)}
+                            style={{
+                              width: '100%',
+                              padding: '10px',
+                              borderRadius: '8px',
+                              backgroundColor: '#111827',
+                              color: '#FFFFFF',
+                              border: 'none',
+                              fontWeight: 700,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {isVi ? 'Đặt Mua Online' : 'Buy Now'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {giftCards.length > 0 && (
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                    <Gift size={22} weight="bold" color="#6366F1" />
+                    <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '20px', fontWeight: 800, margin: 0, color: '#111827' }}>
+                      {isVi ? 'Thẻ Quà Tặng Studio' : 'Gift Cards'}
+                    </h2>
+                  </div>
+                  <p style={{ margin: '0 0 16px', fontSize: '13.5px', color: '#6B7280' }}>
+                    {isVi ? `Tặng trải nghiệm rèn luyện tại ${studioName} cho người thân và bạn bè.` : `Give the gift of wellness at ${studioName}.`}
+                  </p>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
+                    {giftCards.map((gc) => (
+                      <div key={gc.id} style={{ border: '1px solid #E5E7EB', borderRadius: '14px', padding: '20px', backgroundColor: '#FFFFFF' }}>
+                        <h3 style={{ fontSize: '16px', fontWeight: 700, margin: '0 0 6px', color: '#111827' }}>{gc.name}</h3>
+                        <p style={{ fontSize: '12.5px', color: '#6B7280', margin: '0 0 14px' }}>{gc.description}</p>
+                        <div style={{ fontSize: '20px', fontWeight: 800, color: '#6366F1', fontFamily: 'var(--font-manrope)', marginBottom: '14px' }}>
+                          {formatCurrencyAmount(gc.price, { currency: gc.currency, locale: isVi ? 'vi-VN' : 'en-US' })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenOfferingCheckout(gc)}
+                          style={{
+                            width: '100%',
+                            padding: '10px',
+                            borderRadius: '8px',
+                            backgroundColor: '#6366F1',
+                            color: '#FFFFFF',
+                            border: 'none',
+                            fontWeight: 700,
+                            fontSize: '13px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {isVi ? 'Mua Tặng Ngay' : 'Buy Gift Card'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {products.length === 0 && giftCards.length === 0 && (
+                <div
+                  style={{
+                    padding: '40px 24px',
+                    textAlign: 'center',
+                    backgroundColor: '#F8FAFC',
+                    borderRadius: '16px',
+                    border: '1px dashed #E5E7EB',
+                    color: '#6B7280',
+                  }}
+                >
+                  <ShoppingBag size={36} weight="duotone" color="#94A3B8" style={{ marginBottom: '10px' }} />
+                  <p style={{ margin: 0, fontWeight: 600, fontSize: '14.5px', color: '#374151' }}>
+                    {isVi ? 'Studio chưa đăng sản phẩm nào để bán trực tuyến.' : 'No products are currently listed for online purchase.'}
+                  </p>
+                </div>
+              )}
+            </div>
           ) : (
             <>
               {studioBio ? (
@@ -1239,6 +1655,66 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
               <p style={{ fontSize: '14px', lineHeight: '1.6', color: '#4B5563', margin: 0, whiteSpace: 'pre-line' }}>
                 {studioBio}
               </p>
+
+              {/* Studio Contact & Info Strip */}
+              {(data?.organization?.address || data?.organization?.openingHours || data?.organization?.phone || data?.organization?.email || data?.organization?.website) && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '10px 20px',
+                    marginTop: '14px',
+                    padding: '12px 16px',
+                    backgroundColor: '#F8FAFC',
+                    borderRadius: '12px',
+                    border: '1px solid #E2E8F0',
+                    fontSize: '12.5px',
+                    color: '#475569',
+                  }}
+                >
+                  {data?.organization?.address && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <MapPin size={14} weight="bold" color="#6366F1" />
+                      <span>{data.organization.address}</span>
+                    </span>
+                  )}
+                  {data?.organization?.openingHours && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <Clock size={14} weight="bold" color="#6366F1" />
+                      <span>{data.organization.openingHours}</span>
+                    </span>
+                  )}
+                  {data?.organization?.phone && (
+                    <a
+                      href={`tel:${data.organization.phone}`}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#3730A3', textDecoration: 'none', fontWeight: 600 }}
+                    >
+                      <Phone size={14} weight="bold" color="#6366F1" />
+                      <span>{data.organization.phone}</span>
+                    </a>
+                  )}
+                  {data?.organization?.email && (
+                    <a
+                      href={`mailto:${data.organization.email}`}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#3730A3', textDecoration: 'none', fontWeight: 600 }}
+                    >
+                      <EnvelopeSimple size={14} weight="bold" color="#6366F1" />
+                      <span>{data.organization.email}</span>
+                    </a>
+                  )}
+                  {data?.organization?.website && (
+                    <a
+                      href={data.organization.website.startsWith('http') ? data.organization.website : `https://${data.organization.website}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#3730A3', textDecoration: 'none', fontWeight: 600 }}
+                    >
+                      <Globe size={14} weight="bold" color="#6366F1" />
+                      <span>{data.organization.website.replace(/^https?:\/\//, '')}</span>
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
           ) : null}
 
@@ -1283,7 +1759,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
             {isVi ? 'Lịch Học' : 'Schedule'}
           </h2>
 
-          {/* Centered Timezone Pill (Matching Screenshots) */}
+          {/* Centered Timezone Info Pill */}
           <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
             <div
               style={{
@@ -1300,8 +1776,8 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 boxShadow: '0 1px 2px rgba(0,0,0,0.02)',
               }}
             >
+              <Clock size={14} weight="bold" color="#6B7280" />
               <span>{timezoneDisplay}</span>
-              <CaretDown size={13} weight="bold" color="#6B7280" />
             </div>
           </div>
 
@@ -1532,6 +2008,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
 
                     <div style={{ position: 'relative', minWidth: '170px' }}>
                       <select
+                        className="stuvin-select appearance-none"
                         value={selectedTeacherId}
                         onChange={(e) => setSelectedTeacherId(e.target.value)}
                         style={{
@@ -1540,12 +2017,15 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                           borderRadius: '9999px',
                           border: '1px solid #E5E7EB',
                           backgroundColor: '#FFFFFF',
+                          backgroundImage: 'none',
                           fontSize: '13px',
                           fontWeight: 600,
                           color: '#374151',
                           cursor: 'pointer',
                           outline: 'none',
                           appearance: 'none',
+                          WebkitAppearance: 'none',
+                          MozAppearance: 'none',
                         }}
                       >
                         <option value="">{isVi ? 'Huấn Luyện Viên' : 'Instructors'}</option>
@@ -1558,6 +2038,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
 
                     <div style={{ position: 'relative', minWidth: '170px' }}>
                       <select
+                        className="stuvin-select appearance-none"
                         value={selectedLocationId}
                         onChange={(e) => setSelectedLocationId(e.target.value)}
                         style={{
@@ -1566,12 +2047,15 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                           borderRadius: '9999px',
                           border: '1px solid #E5E7EB',
                           backgroundColor: '#FFFFFF',
+                          backgroundImage: 'none',
                           fontSize: '13px',
                           fontWeight: 600,
                           color: '#374151',
                           cursor: 'pointer',
                           outline: 'none',
                           appearance: 'none',
+                          WebkitAppearance: 'none',
+                          MozAppearance: 'none',
                         }}
                       >
                         <option value="">{isVi ? 'Địa Điểm' : 'Locations'}</option>
@@ -1701,6 +2185,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
 
                     <div style={{ position: 'relative' }}>
                       <select
+                        className="stuvin-select appearance-none"
                         value={selectedTeacherId}
                         onChange={(e) => setSelectedTeacherId(e.target.value)}
                         style={{
@@ -1709,12 +2194,15 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                           borderRadius: '9999px',
                           border: '1px solid #E5E7EB',
                           backgroundColor: '#FFFFFF',
+                          backgroundImage: 'none',
                           fontSize: '13.5px',
                           fontWeight: 600,
                           color: '#374151',
                           cursor: 'pointer',
                           outline: 'none',
                           appearance: 'none',
+                          WebkitAppearance: 'none',
+                          MozAppearance: 'none',
                         }}
                       >
                         <option value="">{isVi ? 'Huấn Luyện Viên' : 'Instructors'}</option>
@@ -1727,6 +2215,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
 
                     <div style={{ position: 'relative' }}>
                       <select
+                        className="stuvin-select appearance-none"
                         value={selectedLocationId}
                         onChange={(e) => setSelectedLocationId(e.target.value)}
                         style={{
@@ -1735,12 +2224,15 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                           borderRadius: '9999px',
                           border: '1px solid #E5E7EB',
                           backgroundColor: '#FFFFFF',
+                          backgroundImage: 'none',
                           fontSize: '13.5px',
                           fontWeight: 600,
                           color: '#374151',
                           cursor: 'pointer',
                           outline: 'none',
                           appearance: 'none',
+                          WebkitAppearance: 'none',
+                          MozAppearance: 'none',
                         }}
                       >
                         <option value="">{isVi ? 'Địa Điểm' : 'Locations'}</option>
@@ -1965,99 +2457,16 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 </div>
               )}
             </div>
-
-          {/* Shop & Gift Cards (if available) */}
-          {(giftCards.length > 0 || products.length > 0) && (
-            <div style={{ marginTop: '48px', paddingTop: '32px', borderTop: '1px solid #F1F5F9', display: 'flex', flexDirection: 'column', gap: '28px' }}>
-              {giftCards.length > 0 && (
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <Gift size={22} weight="bold" color="#6366F1" />
-                    <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '20px', fontWeight: 800, margin: 0, color: '#111827' }}>
-                      {isVi ? 'Thẻ Quà Tặng Studio' : 'Gift Cards'}
-                    </h2>
-                  </div>
-                  <p style={{ margin: '0 0 16px', fontSize: '13.5px', color: '#6B7280' }}>
-                    {isVi ? `Tặng trải nghiệm rèn luyện tại ${studioName} cho người thân và bạn bè.` : `Give the gift of wellness at ${studioName}.`}
-                  </p>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
-                    {giftCards.map((gc) => (
-                      <div key={gc.id} style={{ border: '1px solid #E5E7EB', borderRadius: '14px', padding: '20px', backgroundColor: '#FFFFFF' }}>
-                        <h3 style={{ fontSize: '16px', fontWeight: 700, margin: '0 0 6px', color: '#111827' }}>{gc.name}</h3>
-                        <p style={{ fontSize: '12.5px', color: '#6B7280', margin: '0 0 14px' }}>{gc.description}</p>
-                        <div style={{ fontSize: '20px', fontWeight: 800, color: '#6366F1', fontFamily: 'var(--font-manrope)', marginBottom: '14px' }}>
-                          {formatCurrencyAmount(gc.price, { currency: gc.currency, locale: isVi ? 'vi-VN' : 'en-US' })}
-                        </div>
-                        <button
-                          onClick={() => handleOpenOfferingCheckout(gc)}
-                          style={{
-                            width: '100%',
-                            padding: '10px',
-                            borderRadius: '8px',
-                            backgroundColor: '#6366F1',
-                            color: '#FFFFFF',
-                            border: 'none',
-                            fontWeight: 700,
-                            fontSize: '13px',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {isVi ? 'Mua Tặng Ngay' : 'Buy Gift Card'}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {products.length > 0 && (
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <Tag size={22} weight="bold" color="#6366F1" />
-                    <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '20px', fontWeight: 800, margin: 0, color: '#111827' }}>
-                      {isVi ? 'Dụng Cụ & Phụ Kiện' : 'Shop Products'}
-                    </h2>
-                  </div>
-                  <p style={{ margin: '0 0 16px', fontSize: '13.5px', color: '#6B7280' }}>
-                    {isVi ? 'Trang bị phụ kiện tập luyện tiêu chuẩn studio chính hãng.' : 'Official studio workout gear and accessories.'}
-                  </p>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
-                    {products.map((prod) => (
-                      <div key={prod.id} style={{ border: '1px solid #E5E7EB', borderRadius: '14px', padding: '20px', backgroundColor: '#FFFFFF' }}>
-                        <h3 style={{ fontSize: '16px', fontWeight: 700, margin: '0 0 6px', color: '#111827' }}>{prod.name}</h3>
-                        <p style={{ fontSize: '12.5px', color: '#6B7280', margin: '0 0 14px' }}>{prod.description}</p>
-                        <div style={{ fontSize: '20px', fontWeight: 800, color: '#111827', fontFamily: 'var(--font-manrope)', marginBottom: '14px' }}>
-                          {formatCurrencyAmount(prod.price, { currency: prod.currency, locale: isVi ? 'vi-VN' : 'en-US' })}
-                        </div>
-                        <button
-                          onClick={() => handleOpenOfferingCheckout(prod)}
-                          style={{
-                            width: '100%',
-                            padding: '10px',
-                            borderRadius: '8px',
-                            backgroundColor: '#111827',
-                            color: '#FFFFFF',
-                            border: 'none',
-                            fontWeight: 700,
-                            fontSize: '13px',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {isVi ? 'Đặt Mua Online' : 'Buy Now'}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            </>
           )}
 
-          {/* Universal Offering Checkout Modal (VietQR Backed) */}
+          {/* Universal Offering Checkout Modal (VietQR Backed, accessible from all tabs) */}
           {selectedOffering && (
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="offering-checkout-modal-title"
+              onClick={handleCloseOfferingModal}
               style={{
                 position: 'fixed',
                 top: 0,
@@ -2074,6 +2483,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
               }}
             >
               <div
+                onClick={(e) => e.stopPropagation()}
                 style={{
                   backgroundColor: '#FFFFFF',
                   borderRadius: '20px',
@@ -2088,7 +2498,9 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
               >
                 {/* Close Button */}
                 <button
-                  onClick={() => setSelectedOffering(null)}
+                  type="button"
+                  aria-label={isVi ? 'Đóng cửa sổ thanh toán' : 'Close checkout modal'}
+                  onClick={handleCloseOfferingModal}
                   style={{
                     position: 'absolute',
                     top: '20px',
@@ -2114,17 +2526,51 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                       <span style={{ fontSize: '11px', fontWeight: 800, color: '#6366F1', backgroundColor: '#EEF2FF', padding: '3px 8px', borderRadius: '6px' }}>
                         {getOfferingTypeBadge(selectedOffering.type, isVi)}
                       </span>
-                      <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '20px', fontWeight: 800, margin: '8px 0 4px', color: '#111827' }}>
+                      <h2
+                        id="offering-checkout-modal-title"
+                        style={{ fontFamily: 'var(--font-manrope)', fontSize: '20px', fontWeight: 800, margin: '8px 0 4px', color: '#111827' }}
+                      >
                         {selectedOffering.name}
                       </h2>
                       <div style={{ fontSize: '22px', fontWeight: 800, color: '#6366F1', fontFamily: 'var(--font-manrope)' }}>
-                        {formatCurrencyAmount(selectedOffering.price, { currency: selectedOffering.currency, locale: isVi ? 'vi-VN' : 'en-US' })}
+                        {formatCurrencyAmount(
+                          selectedOffering.price * ((selectedOffering.type === 'RETAIL_PRODUCT' || selectedOffering.type === 'PRODUCT') ? checkoutQuantity : 1),
+                          { currency: selectedOffering.currency, locale: isVi ? 'vi-VN' : 'en-US' },
+                        )}
                       </div>
                     </div>
 
                     {checkoutError && (
                       <div style={{ padding: '10px 14px', backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '8px', color: '#DC2626', fontSize: '13px', marginBottom: '16px' }}>
                         {checkoutError}
+                      </div>
+                    )}
+
+                    {/* Quantity Picker for Retail Products */}
+                    {(selectedOffering.type === 'RETAIL_PRODUCT' || selectedOffering.type === 'PRODUCT') && (
+                      <div style={{ marginBottom: '14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderRadius: '10px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+                          {isVi ? 'Số lượng' : 'Quantity'}
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <button
+                            type="button"
+                            aria-label={isVi ? 'Giảm số lượng' : 'Decrease quantity'}
+                            onClick={() => setCheckoutQuantity((q) => Math.max(1, q - 1))}
+                            style={{ width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', cursor: 'pointer', fontWeight: 700 }}
+                          >
+                            -
+                          </button>
+                          <span style={{ minWidth: '20px', textAlign: 'center', fontWeight: 700, fontSize: '14px' }}>{checkoutQuantity}</span>
+                          <button
+                            type="button"
+                            aria-label={isVi ? 'Tăng số lượng' : 'Increase quantity'}
+                            onClick={() => setCheckoutQuantity((q) => Math.min(10, q + 1))}
+                            style={{ width: '28px', height: '28px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', cursor: 'pointer', fontWeight: 700 }}
+                          >
+                            +
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -2243,7 +2689,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                     </div>
 
                     {/* If Gift Card: Recipient Info */}
-                    {selectedOffering.type === 'GIFT_CARD' && (
+                    {(selectedOffering.type === 'GIFT_CARD' || selectedOffering.type === 'GIFT_VOUCHER') && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '14px' }}>
                         <div>
                           <label style={{ fontSize: '12.5px', fontWeight: 600, color: '#4B5563', display: 'block', marginBottom: '4px' }}>
@@ -2285,6 +2731,58 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                       />
                     </div>
 
+                    {data?.organization?.stripeEnabled && selectedOffering.price > 0 && (
+                      <div style={{ marginBottom: '16px' }}>
+                        <label style={{ fontSize: '12.5px', fontWeight: 600, color: '#4B5563', display: 'block', marginBottom: '6px' }}>
+                          {isVi ? 'Phương thức thanh toán' : 'Payment Method'}
+                        </label>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                          <button
+                            type="button"
+                            onClick={() => setCheckoutPaymentMethod('VIETQR')}
+                            style={{
+                              padding: '9px 10px',
+                              borderRadius: '8px',
+                              border: checkoutPaymentMethod === 'VIETQR' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                              backgroundColor: checkoutPaymentMethod === 'VIETQR' ? '#EEF2FF' : '#FFFFFF',
+                              color: checkoutPaymentMethod === 'VIETQR' ? '#4338CA' : '#111827',
+                              fontSize: '12.5px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            <QrCode size={15} weight="bold" />
+                            <span>VietQR (SePay)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCheckoutPaymentMethod('STRIPE')}
+                            style={{
+                              padding: '9px 10px',
+                              borderRadius: '8px',
+                              border: checkoutPaymentMethod === 'STRIPE' ? '2px solid #4F46E5' : '1px solid #CBD5E1',
+                              backgroundColor: checkoutPaymentMethod === 'STRIPE' ? '#EEF2FF' : '#FFFFFF',
+                              color: checkoutPaymentMethod === 'STRIPE' ? '#4338CA' : '#111827',
+                              fontSize: '12.5px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            <CreditCard size={15} weight="bold" />
+                            <span>{isVi ? 'Thẻ (Stripe)' : 'Card (Stripe)'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <button
                       type="submit"
                       disabled={checkoutLoading}
@@ -2305,8 +2803,12 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                         gap: '8px',
                       }}
                     >
-                      <QrCode size={18} weight="bold" />
-                      {checkoutLoading ? (isVi ? 'Đang tạo mã...' : 'Processing...') : (isVi ? 'Tiến hành thanh toán VietQR' : 'Proceed to VietQR Payment')}
+                      {checkoutPaymentMethod === 'STRIPE' ? <CreditCard size={18} weight="bold" /> : <QrCode size={18} weight="bold" />}
+                      {checkoutLoading
+                        ? (isVi ? 'Đang xử lý...' : 'Processing...')
+                        : checkoutPaymentMethod === 'STRIPE'
+                        ? (isVi ? 'Tiến hành thanh toán Stripe' : 'Proceed to Stripe Payment')
+                        : (isVi ? 'Tiến hành thanh toán VietQR' : 'Proceed to VietQR Payment')}
                     </button>
                   </form>
                 ) : (
@@ -2314,60 +2816,81 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                   <div>
                     <div style={{ textAlign: 'center', marginBottom: '16px' }}>
                       <CheckCircle size={44} weight="fill" color="#10B981" style={{ marginBottom: '6px' }} />
-                      <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '20px', fontWeight: 800, margin: 0, color: '#111827' }}>
-                        {isVi ? 'Đăng Ký Thành Công!' : 'Registration Successful!'}
+                      <h2
+                        id="offering-checkout-modal-title"
+                        style={{ fontFamily: 'var(--font-manrope)', fontSize: '20px', fontWeight: 800, margin: 0, color: '#111827' }}
+                      >
+                        {isVi ? 'Đặt Đơn Thành Công!' : 'Order Created Successfully!'}
                       </h2>
                       <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#6B7280' }}>
-                        {isVi ? 'Vui lòng quét mã VietQR bên dưới để hoàn tất thanh toán.' : 'Please scan the VietQR code below to complete payment.'}
+                        {checkoutSuccessData.vietqr?.qrUrl
+                          ? (isVi ? 'Vui lòng quét mã VietQR bên dưới để hoàn tất thanh toán.' : 'Please scan the VietQR code below to complete payment.')
+                          : (isVi ? 'Đơn hàng đã được ghi nhận. Vui lòng hoàn tất thanh toán tại quầy studio.' : 'Your order has been recorded. Please settle payment at the studio front desk.')}
                       </p>
                     </div>
 
                     {/* VietQR Image Container */}
                     <div style={{ textAlign: 'center', padding: '16px', backgroundColor: '#F8FAFC', borderRadius: '12px', border: '1px solid #E5E7EB', marginBottom: '16px' }}>
-                      <img
-                        src={checkoutSuccessData.vietqr?.qrUrl}
-                        alt="VietQR Payment"
-                        style={{ width: '220px', height: '220px', margin: '0 auto', display: 'block', borderRadius: '8px', border: '1px solid #CBD5E1' }}
-                      />
-                      <div style={{ marginTop: '10px', fontSize: '18px', fontWeight: 800, color: '#111827', fontFamily: 'var(--font-manrope)' }}>
-                        {formatCurrencyAmount(checkoutSuccessData.totalAmount || checkoutSuccessData.amount || 0, { currency: 'VND', locale: isVi ? 'vi-VN' : 'en-US' })}
+                      {checkoutSuccessData.vietqr?.qrUrl && (
+                        <img
+                          src={checkoutSuccessData.vietqr.qrUrl}
+                          alt="VietQR Payment"
+                          style={{ width: '220px', height: '220px', margin: '0 auto', display: 'block', borderRadius: '8px', border: '1px solid #CBD5E1' }}
+                        />
+                      )}
+                      <div style={{ marginTop: checkoutSuccessData.vietqr?.qrUrl ? '10px' : '0', fontSize: '18px', fontWeight: 800, color: '#111827', fontFamily: 'var(--font-manrope)' }}>
+                        {formatCurrencyAmount(checkoutSuccessData.totalAmount ?? checkoutSuccessData.amount ?? 0, {
+                          currency: checkoutSuccessData.currency || selectedOffering.currency || 'VND',
+                          locale: isVi ? 'vi-VN' : 'en-US',
+                        })}
                       </div>
                     </div>
 
                     {/* Bank Transfer Details Table */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px', marginBottom: '20px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', backgroundColor: '#F1F5F9', borderRadius: '6px' }}>
-                        <span style={{ color: '#6B7280' }}>{isVi ? 'Ngân hàng:' : 'Bank:'}</span>
-                        <strong style={{ color: '#111827' }}>{checkoutSuccessData.vietqr?.bankCode}</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', backgroundColor: '#F1F5F9', borderRadius: '6px' }}>
-                        <span style={{ color: '#6B7280' }}>{isVi ? 'Số tài khoản:' : 'Account Number:'}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <strong style={{ color: '#111827' }}>{checkoutSuccessData.vietqr?.bankAccount}</strong>
-                          <button
-                            onClick={() => handleCopy(checkoutSuccessData.vietqr?.bankAccount || '', 'acc')}
-                            style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#6366F1' }}
-                          >
-                            {copiedField === 'acc' ? <Check size={14} weight="bold" /> : <Copy size={14} />}
-                          </button>
+                      {checkoutSuccessData.vietqr?.bankCode && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', backgroundColor: '#F1F5F9', borderRadius: '6px' }}>
+                          <span style={{ color: '#6B7280' }}>{isVi ? 'Ngân hàng:' : 'Bank:'}</span>
+                          <strong style={{ color: '#111827' }}>{checkoutSuccessData.vietqr.bankCode}</strong>
                         </div>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', backgroundColor: '#F1F5F9', borderRadius: '6px' }}>
-                        <span style={{ color: '#6B7280' }}>{isVi ? 'Nội dung CK:' : 'Transfer Note:'}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <strong style={{ color: '#6366F1', fontFamily: 'monospace' }}>{checkoutSuccessData.paymentCode}</strong>
-                          <button
-                            onClick={() => handleCopy(checkoutSuccessData.paymentCode || '', 'code')}
-                            style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#6366F1' }}
-                          >
-                            {copiedField === 'code' ? <Check size={14} weight="bold" /> : <Copy size={14} />}
-                          </button>
+                      )}
+                      {checkoutSuccessData.vietqr?.bankAccount && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', backgroundColor: '#F1F5F9', borderRadius: '6px' }}>
+                          <span style={{ color: '#6B7280' }}>{isVi ? 'Số tài khoản:' : 'Account Number:'}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <strong style={{ color: '#111827' }}>{checkoutSuccessData.vietqr.bankAccount}</strong>
+                            <button
+                              type="button"
+                              aria-label={isVi ? 'Sao chép số tài khoản' : 'Copy account number'}
+                              onClick={() => handleCopy(checkoutSuccessData.vietqr?.bankAccount || '', 'acc')}
+                              style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#6366F1' }}
+                            >
+                              {copiedField === 'acc' ? <Check size={14} weight="bold" /> : <Copy size={14} />}
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      )}
+                      {checkoutSuccessData.paymentCode && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', backgroundColor: '#F1F5F9', borderRadius: '6px' }}>
+                          <span style={{ color: '#6B7280' }}>{isVi ? 'Nội dung CK:' : 'Transfer Note:'}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <strong style={{ color: '#6366F1', fontFamily: 'monospace' }}>{checkoutSuccessData.paymentCode}</strong>
+                            <button
+                              type="button"
+                              aria-label={isVi ? 'Sao chép mã thanh toán' : 'Copy payment code'}
+                              onClick={() => handleCopy(checkoutSuccessData.paymentCode || '', 'code')}
+                              style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#6366F1' }}
+                            >
+                              {copiedField === 'code' ? <Check size={14} weight="bold" /> : <Copy size={14} />}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <button
-                      onClick={() => setSelectedOffering(null)}
+                      type="button"
+                      onClick={handleCloseOfferingModal}
                       style={{
                         width: '100%',
                         padding: '12px',
@@ -2387,9 +2910,13 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
               </div>
             </div>
           )}
+
           {/* Teacher Biography Modal */}
           {bioModalTeacher && (
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="teacher-bio-modal-title"
               style={{
                 position: 'fixed',
                 top: 0,
@@ -2420,6 +2947,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
               >
                 <button
                   type="button"
+                  aria-label={isVi ? 'Đóng giới thiệu huấn luyện viên' : 'Close instructor bio'}
                   onClick={() => setBioModalTeacher(null)}
                   style={{
                     position: 'absolute',
@@ -2461,7 +2989,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                     </div>
                   )}
                   <div>
-                    <h4 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#111827' }}>
+                    <h4 id="teacher-bio-modal-title" style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#111827' }}>
                       {bioModalTeacher.fullName}
                     </h4>
                     {bioModalTeacher.specialties && bioModalTeacher.specialties.length > 0 && (
@@ -2473,12 +3001,13 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 </div>
 
                 <div style={{ fontSize: '14px', lineHeight: 1.6, color: '#4B5563', whiteSpace: 'pre-line' }}>
-                  {bioModalTeacher.bio || (isVi ? 'Chưa có thông tin giới thiệu.' : 'No biography available yet.')}
+                  {bioModalTeacher.bio
+                    || (bioModalTeacher.specialties && bioModalTeacher.specialties.length > 0
+                      ? (isVi ? `Chuyên môn: ${bioModalTeacher.specialties.join(', ')}.` : `Specialties: ${bioModalTeacher.specialties.join(', ')}.`)
+                      : (isVi ? 'Chưa có thông tin giới thiệu.' : 'No biography available yet.'))}
                 </div>
               </div>
             </div>
-          )}
-            </>
           )}
 
           {/* Footer: Exact match with http://pilot-studio.localhost:4000/dashboard */}

@@ -1,4 +1,4 @@
-import { prisma, withTenantContext } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 
 export interface CreateTagInput {
   organizationId: string
@@ -154,96 +154,96 @@ export class CustomerTagService {
       throw new Error('At least one tag must be specified')
     }
 
-    // 1. Strictly validate tenant ownership of ALL requested customerIds
-    const validCustomers = await prisma.customerProfile.findMany({
-      where: {
-        id: { in: customerIds },
-        organizationId,
-        deletedAt: null,
-      },
-      select: { id: true },
-    })
-
-    const validCustomerIds = validCustomers.map((c) => c.id)
-    const invalidCount = customerIds.length - validCustomerIds.length
-
-    if (validCustomerIds.length === 0) {
-      throw new Error('None of the specified customers exist in this organization')
-    }
-
-    // 2. Resolve Tag Definitions (by ID or by Name)
-    const resolvedTagIds: string[] = []
-    const resolvedTagNames: string[] = []
-
-    for (const tagIdentifier of tags) {
-      const cleanIdentifier = tagIdentifier.trim()
-      if (!cleanIdentifier) continue
-
-      let tagDef = await prisma.customerTagDefinition.findFirst({
+    return withTenantContext(organizationId, async (tx) => {
+      // 1. Strictly validate tenant ownership of ALL requested customerIds
+      const validCustomers = await tx.customerProfile.findMany({
         where: {
+          id: { in: customerIds },
           organizationId,
-          OR: [
-            { id: cleanIdentifier },
-            { name: { equals: cleanIdentifier, mode: 'insensitive' } },
-          ],
           deletedAt: null,
         },
+        select: { id: true },
       })
 
-      // If ASSIGN action and tag doesn't exist, create it automatically
-      if (!tagDef && action === 'ASSIGN') {
-        tagDef = await prisma.customerTagDefinition.create({
-          data: {
+      const validCustomerIds = validCustomers.map((c) => c.id)
+      const invalidCount = customerIds.length - validCustomerIds.length
+
+      if (validCustomerIds.length === 0) {
+        throw new Error('None of the specified customers exist in this organization')
+      }
+
+      // 2. Resolve Tag Definitions (by ID or by Name)
+      const resolvedTagIds: string[] = []
+      const resolvedTagNames: string[] = []
+
+      for (const tagIdentifier of tags) {
+        const cleanIdentifier = tagIdentifier.trim()
+        if (!cleanIdentifier) continue
+
+        let tagDef = await tx.customerTagDefinition.findFirst({
+          where: {
             organizationId,
-            name: cleanIdentifier,
-            color: '#64748B',
-            status: 'ACTIVE',
+            OR: [
+              { id: cleanIdentifier },
+              { name: { equals: cleanIdentifier, mode: 'insensitive' } },
+            ],
+            deletedAt: null,
           },
         })
-      }
 
-      if (tagDef) {
-        resolvedTagIds.push(tagDef.id)
-        resolvedTagNames.push(tagDef.name)
-      }
-    }
-
-    if (resolvedTagIds.length === 0) {
-      return {
-        success: true,
-        processedCount: 0,
-        totalRequested: customerIds.length,
-        failedCount: invalidCount,
-        tagsProcessed: [],
-      }
-    }
-
-    // 3. Execute ASSIGN or REMOVE in safe transaction chunks (50 items per batch)
-    const CHUNK_SIZE = 50
-    let processedAssignmentsCount = 0
-
-    if (action === 'ASSIGN') {
-      const recordsToCreate: Array<{
-        organizationId: string
-        customerId: string
-        tagId: string
-        assignedBy: string | null
-      }> = []
-
-      for (const cId of validCustomerIds) {
-        for (const tId of resolvedTagIds) {
-          recordsToCreate.push({
-            organizationId,
-            customerId: cId,
-            tagId: tId,
-            assignedBy: actorUserId || null,
+        // If ASSIGN action and tag doesn't exist, create it automatically
+        if (!tagDef && action === 'ASSIGN') {
+          tagDef = await tx.customerTagDefinition.create({
+            data: {
+              organizationId,
+              name: cleanIdentifier,
+              color: '#64748B',
+              status: 'ACTIVE',
+            },
           })
+        }
+
+        if (tagDef) {
+          resolvedTagIds.push(tagDef.id)
+          resolvedTagNames.push(tagDef.name)
         }
       }
 
-      for (let i = 0; i < recordsToCreate.length; i += CHUNK_SIZE) {
-        const chunk = recordsToCreate.slice(i, i + CHUNK_SIZE)
-        await prisma.$transaction(async (tx) => {
+      if (resolvedTagIds.length === 0) {
+        return {
+          success: true,
+          processedCount: 0,
+          totalRequested: customerIds.length,
+          failedCount: invalidCount,
+          tagsProcessed: [],
+        }
+      }
+
+      // 3. Execute ASSIGN or REMOVE in safe chunks (50 items per batch)
+      const CHUNK_SIZE = 50
+      let processedAssignmentsCount = 0
+
+      if (action === 'ASSIGN') {
+        const recordsToCreate: Array<{
+          organizationId: string
+          customerId: string
+          tagId: string
+          assignedBy: string | null
+        }> = []
+
+        for (const cId of validCustomerIds) {
+          for (const tId of resolvedTagIds) {
+            recordsToCreate.push({
+              organizationId,
+              customerId: cId,
+              tagId: tId,
+              assignedBy: actorUserId || null,
+            })
+          }
+        }
+
+        for (let i = 0; i < recordsToCreate.length; i += CHUNK_SIZE) {
+          const chunk = recordsToCreate.slice(i, i + CHUNK_SIZE)
           for (const item of chunk) {
             await tx.customerTagAssignment.upsert({
               where: {
@@ -257,48 +257,48 @@ export class CustomerTagService {
               update: {},
             })
           }
-        })
+        }
+        processedAssignmentsCount = validCustomerIds.length
+      } else {
+        // REMOVE action
+        for (let i = 0; i < validCustomerIds.length; i += CHUNK_SIZE) {
+          const chunkIds = validCustomerIds.slice(i, i + CHUNK_SIZE)
+          await tx.customerTagAssignment.deleteMany({
+            where: {
+              organizationId,
+              customerId: { in: chunkIds },
+              tagId: { in: resolvedTagIds },
+            },
+          })
+        }
+        processedAssignmentsCount = validCustomerIds.length
       }
-      processedAssignmentsCount = validCustomerIds.length
-    } else {
-      // REMOVE action
-      for (let i = 0; i < validCustomerIds.length; i += CHUNK_SIZE) {
-        const chunkIds = validCustomerIds.slice(i, i + CHUNK_SIZE)
-        await prisma.customerTagAssignment.deleteMany({
-          where: {
-            organizationId,
-            customerId: { in: chunkIds },
-            tagId: { in: resolvedTagIds },
+
+      // 4. Log Audit Event
+      await tx.auditLogBusiness.create({
+        data: {
+          entity: 'CustomerProfile',
+          entityId: validCustomerIds[0] || 'bulk',
+          action: action === 'ASSIGN' ? 'bulk_tags_assigned' : 'bulk_tags_removed',
+          actorId: actorUserId || 'SYSTEM',
+          organizationId,
+          metadata: {
+            action,
+            customerCount: validCustomerIds.length,
+            totalRequested: customerIds.length,
+            tags: resolvedTagNames,
+            tagIds: resolvedTagIds,
           },
-        })
-      }
-      processedAssignmentsCount = validCustomerIds.length
-    }
-
-    // 4. Log Audit Event
-    await prisma.auditLogBusiness.create({
-      data: {
-        entity: 'CustomerProfile',
-        entityId: validCustomerIds[0] || 'bulk',
-        action: action === 'ASSIGN' ? 'bulk_tags_assigned' : 'bulk_tags_removed',
-        actorId: actorUserId || 'SYSTEM',
-        organizationId,
-        metadata: {
-          action,
-          customerCount: validCustomerIds.length,
-          totalRequested: customerIds.length,
-          tags: resolvedTagNames,
-          tagIds: resolvedTagIds,
         },
-      },
-    })
+      })
 
-    return {
-      success: true,
-      processedCount: processedAssignmentsCount,
-      totalRequested: customerIds.length,
-      failedCount: invalidCount,
-      tagsProcessed: resolvedTagNames,
-    }
+      return {
+        success: true,
+        processedCount: processedAssignmentsCount,
+        totalRequested: customerIds.length,
+        failedCount: invalidCount,
+        tagsProcessed: resolvedTagNames,
+      }
+    })
   }
 }

@@ -125,8 +125,14 @@ export function PwaRegister({ featurePwaEnabled = true }: PwaRegisterProps) {
           className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:max-w-sm z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xl flex items-center justify-between gap-3 text-sm animate-fade-in"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white shrink-0 font-bold">
-              S
+            <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 dark:border-slate-700 flex items-center justify-center p-1.5 shrink-0 shadow-xs overflow-hidden">
+              <img
+                src="/logo-icon.png"
+                alt="STUVIN"
+                width={40}
+                height={40}
+                className="w-full h-full object-contain"
+              />
             </div>
             <div className="min-w-0">
               <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -141,14 +147,14 @@ export function PwaRegister({ featurePwaEnabled = true }: PwaRegisterProps) {
             <button
               type="button"
               onClick={handleInstallClick}
-              className="px-3 py-2 min-h-[44px] min-w-[44px] bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white text-xs font-semibold rounded-lg shadow-sm transition-colors"
+              className="px-3 py-2 min-h-[44px] min-w-[44px] bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
             >
               {isVi ? 'Cài đặt' : 'Install'}
             </button>
             <button
               type="button"
               onClick={() => setShowInstallBanner(false)}
-              className="p-2 min-h-[44px] min-w-[44px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              className="p-2 min-h-[44px] min-w-[44px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
               aria-label={isVi ? 'Đóng thông báo' : 'Dismiss banner'}
             >
               ✕
@@ -164,8 +170,16 @@ export function PwaRegister({ featurePwaEnabled = true }: PwaRegisterProps) {
           className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:max-w-md z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xl text-sm"
         >
           <div className="flex items-start justify-between gap-3 mb-2">
-            <div className="flex items-center gap-2">
-              <span className="text-lg" role="img" aria-label="iPhone icon">📱</span>
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 dark:border-slate-700 flex items-center justify-center p-1 shrink-0 shadow-xs overflow-hidden">
+                <img
+                  src="/logo-icon.png"
+                  alt="STUVIN"
+                  width={32}
+                  height={32}
+                  className="w-full h-full object-contain"
+                />
+              </div>
               <p className="font-semibold text-slate-900 dark:text-slate-100">
                 {isVi ? 'Thêm STUVIN vào Màn hình chính' : 'Add STUVIN to Home Screen'}
               </p>

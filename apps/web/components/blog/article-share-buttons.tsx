@@ -15,7 +15,7 @@ export function ArticleShareButtons({ url, title }: ArticleShareButtonsProps) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(url)
+    navigator.clipboard?.writeText(url).catch(() => {})
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -77,17 +77,20 @@ export function ArticleShareButtons({ url, title }: ArticleShareButtonsProps) {
       <button
         type="button"
         onClick={handleCopy}
-        aria-label={isVi ? 'Sao chép liên kết' : 'Copy link'}
+        aria-label={copied ? (isVi ? 'Đã sao chép liên kết' : 'Copied link') : (isVi ? 'Sao chép liên kết' : 'Copy link')}
         style={{
           border: '1px solid #E2E8F0',
           backgroundColor: copied ? '#F0FDFA' : '#FFFFFF',
           color: copied ? '#0D9488' : '#475569',
         }}
-        className="p-2.5 rounded-full hover:border-[#CBD5E1] hover:bg-[#F8FAFC] transition-all duration-150 shadow-xs cursor-pointer"
-        title={isVi ? 'Sao chép liên kết' : 'Copy link'}
+        className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-full hover:border-[#CBD5E1] hover:bg-[#F8FAFC] transition-all duration-150 shadow-xs cursor-pointer"
+        title={copied ? (isVi ? 'Đã sao chép' : 'Copied') : (isVi ? 'Sao chép liên kết' : 'Copy link')}
       >
         {copied ? (
-          <Check className="w-4 h-4 text-[#0D9488]" weight="bold" />
+          <>
+            <Check className="w-4 h-4 text-[#0D9488]" weight="bold" />
+            <span className="text-xs font-semibold text-[#0D9488]">{isVi ? 'Đã sao chép' : 'Copied'}</span>
+          </>
         ) : (
           <LinkIcon className="w-4 h-4" weight="bold" />
         )}

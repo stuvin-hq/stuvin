@@ -21,7 +21,7 @@ export function SafeAreaView({ style, children, ...rest }: SafeAreaViewProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 24 : 44,
+    paddingTop: Platform.OS === 'android' ? Math.max(StatusBar.currentHeight ?? 0, 36) : 48,
     paddingBottom: 24,
   },
 })

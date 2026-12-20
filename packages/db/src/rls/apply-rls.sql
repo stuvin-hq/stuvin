@@ -53,7 +53,17 @@ BEGIN
     'class_checkout_review_commands',
     'payment_plan_commands',
     'bank_receipt_applications',
-    'bank_application_cancellations'
+    'bank_application_cancellations',
+    'progression_tracks',
+    'belt_levels',
+    'customer_level_progress',
+    'promotion_events',
+    'studio_expenses',
+    'pos_shifts',
+    'cash_drawer_movements',
+    'studio_api_keys',
+    'webhook_endpoints',
+    'webhook_deliveries'
   ] LOOP
     IF to_regclass(format('public.%I', tenant_table)) IS NOT NULL THEN
       EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tenant_table);

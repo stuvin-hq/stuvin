@@ -37,6 +37,8 @@ import {
   DeleteStaffModal,
   type StaffAccountItem,
 } from '../components/staff-modals'
+import { useStudioPermissions } from '@/components/studio-permissions'
+import { matchesScopedPermission } from '@stuvin/auth/permission-match'
 
 interface PermissionItem {
   key: string
@@ -58,11 +60,14 @@ interface StaffDetailResponse {
   staff: StaffAccountItem & {
     permissionCategories: PermissionCategory[]
   }
+  customRoles?: Array<{ id: string; key: string; label: string }>
 }
 
 export default function StaffDetailPage() {
   const params = useParams()
   const router = useRouter()
+  const permissions = useStudioPermissions()
+  const canManageMembers = permissions.some((p) => matchesScopedPermission(p, 'org.members.manage'))
   const queryClient = useQueryClient()
   const locale = useLocale()
   const isVi = locale !== 'en'
@@ -114,7 +119,7 @@ export default function StaffDetailPage() {
       })
       setIsActionsOpen(false)
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       setNotification({
         type: 'error',
         message: err.message || (isVi ? 'Lỗi khi yêu cầu đặt lại mật khẩu' : 'Error requesting password reset'),
@@ -192,7 +197,8 @@ export default function StaffDetailPage() {
           </h1>
         </div>
 
-        {/* Actions Dropdown */}
+        {/* Actions Dropdown (requires org.members.manage) */}
+        {canManageMembers && (
         <div className="relative">
           <button
             type="button"
@@ -256,8 +262,9 @@ export default function StaffDetailPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={resetPasswordMutation.isPending}
                   onClick={() => resetPasswordMutation.mutate()}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-warning-text)] hover:bg-[var(--state-warning-bg)] transition-colors cursor-pointer font-medium"
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-warning-text)] hover:bg-[var(--state-warning-bg)] transition-colors cursor-pointer font-medium disabled:opacity-50"
                 >
                   <ChatCircleDots size={15} />
                   {isVi ? 'Yêu cầu đặt lại mật khẩu' : 'Request password reset'}
@@ -278,6 +285,7 @@ export default function StaffDetailPage() {
             </>
           )}
         </div>
+        )}
       </div>
 
       {notification && (
@@ -457,6 +465,7 @@ export default function StaffDetailPage() {
       {isEditRolesOpen && (
         <EditStaffRolesModal
           member={staff}
+          customRoles={data.customRoles}
           onClose={() => setIsEditRolesOpen(false)}
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: ['staff-detail', memberId] })

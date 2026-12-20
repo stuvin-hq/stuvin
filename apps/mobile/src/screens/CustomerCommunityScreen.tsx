@@ -27,6 +27,7 @@ import { type OrganizationMembership } from "../services/auth";
 import { colors } from "../theme/tokens";
 import { StuvinIcon } from "../components/StuvinIcon";
 import { type AppScreen, type RouteParams } from "../navigation/routes";
+import { useLanguage } from "../i18n";
 
 export interface CustomerCommunityScreenProps {
   onNavigate?: (screen: AppScreen, params?: RouteParams) => void;
@@ -39,6 +40,7 @@ export function CustomerCommunityScreen({
 }: CustomerCommunityScreenProps) {
   const isDarkMode = useColorScheme() === "dark";
   const theme = isDarkMode ? colors.dark : colors.light;
+  const { l, dateLocale } = useLanguage();
   const activeTenant = tenantService.getActiveTenant();
   const [hosts, setHosts] = useState<OrganizationMembership[]>([]);
 
@@ -55,6 +57,9 @@ export function CustomerCommunityScreen({
     loadMore,
   } = useCursorResource<CommunityPost>(
     useCallback(async (cursor, signal) => {
+      if (!tenantService.getActiveTenant()) {
+        return { items: [], nextCursor: null };
+      }
       const response = await mobileApiClient.portal.communityFeed(
         { ...(cursor ? { cursor } : {}) },
         { signal },
@@ -93,10 +98,18 @@ export function CustomerCommunityScreen({
         ]}
       >
         <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
-          Feed
+          {l("Bảng tin", "Feed")}
         </Text>
         <Text style={[styles.headerSub, { color: theme.textSecondary }]}>
-          Bản tin cộng đồng & thông báo từ {activeTenant?.name || "STUVIN"}
+          {activeTenant
+            ? l(
+                `Bản tin cộng đồng & thông báo từ ${activeTenant.name}`,
+                `Community updates & announcements from ${activeTenant.name}`,
+              )
+            : l(
+                "Bản tin cộng đồng & thông báo từ các studio bạn theo dõi",
+                "Community updates & announcements from studios you follow",
+              )}
         </Text>
 
         {/* STUVIN Hosts Avatar Row */}
@@ -125,7 +138,7 @@ export function CustomerCommunityScreen({
               style={[styles.hostNameLabel, { color: theme.textSecondary }]}
               numberOfLines={1}
             >
-              Khám phá
+              {l("Khám phá", "Explore")}
             </Text>
           </Pressable>
 
@@ -196,7 +209,7 @@ export function CustomerCommunityScreen({
         ListHeaderComponent={
           <View style={styles.sectionHeadingRow}>
             <Text style={[styles.sectionHeading, { color: theme.textPrimary }]}>
-              Posts
+              {l("Bài viết", "Posts")}
             </Text>
           </View>
         }
@@ -216,10 +229,10 @@ export function CustomerCommunityScreen({
               >
                 <Text style={[styles.loadMoreBtnText, { color: theme.primary }]}>
                   {loading
-                    ? "Đang tải…"
+                    ? l("Đang tải…", "Loading…")
                     : loadError
-                      ? "Thử lại"
-                      : "Xem thêm bài viết"}
+                      ? l("Thử lại", "Retry")
+                      : l("Xem thêm bài viết", "Load more posts")}
                 </Text>
               </Pressable>
             ) : null}
@@ -232,11 +245,39 @@ export function CustomerCommunityScreen({
                 <StuvinIcon name="Newspaper" size={36} color={theme.primary} />
               </View>
               <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
-                {loadError || "Studio chưa đăng bài viết nào."}
+                {loadError ||
+                  (activeTenant
+                    ? l("Studio chưa đăng bài viết nào.", "No posts from this studio yet.")
+                    : l("Bạn chưa theo dõi studio nào.", "You haven't joined any studio yet."))}
               </Text>
-              <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-                Các tin tức và sự kiện mới từ studio sẽ hiển thị tại đây
+              <Text style={[styles.emptySub, { color: theme.textSecondary, textAlign: "center" }]}>
+                {activeTenant
+                  ? l(
+                      "Các tin tức và sự kiện mới từ studio sẽ hiển thị tại đây",
+                      "Studio news and upcoming events will appear here",
+                    )
+                  : l(
+                      "Khám phá và tham gia studio trên STUVIN để xem bảng tin cộng đồng",
+                      "Discover and join a studio on STUVIN to see community updates",
+                    )}
               </Text>
+              {!activeTenant && onNavigate ? (
+                <Pressable
+                  onPress={() => onNavigate("DiscoverStudios")}
+                  accessibilityRole="button"
+                  style={{
+                    marginTop: 16,
+                    backgroundColor: theme.primary,
+                    paddingHorizontal: 20,
+                    paddingVertical: 11,
+                    borderRadius: 20,
+                  }}
+                >
+                  <Text style={{ color: "#ffffff", fontWeight: "700", fontSize: 14 }}>
+                    {l("Khám phá studio", "Discover studios")}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : null
         }
@@ -259,16 +300,16 @@ export function CustomerCommunityScreen({
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.postStudioName, { color: theme.textPrimary }]}>
-                  {activeTenant?.name || "STUVIN Studio"}
+                  {activeTenant?.name || "Studio"}
                 </Text>
                 <Text style={[styles.postTimeText, { color: theme.textMuted }]}>
                   {item.publishedAt
-                    ? new Date(item.publishedAt).toLocaleDateString("vi-VN", {
+                    ? new Date(item.publishedAt).toLocaleDateString(dateLocale, {
                         day: "2-digit",
                         month: "2-digit",
                         year: "numeric",
                       })
-                    : "Mới đăng"}
+                    : l("Mới đăng", "Just posted")}
                 </Text>
               </View>
             </View>
@@ -321,7 +362,7 @@ export function CustomerCommunityScreen({
                       { color: theme.textSecondary },
                     ]}
                   >
-                    {item.commentCount} bình luận
+                    {item.commentCount} {l("bình luận", "comments")}
                   </Text>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -334,7 +375,7 @@ export function CustomerCommunityScreen({
 
               <Pressable onPress={() => handleOpenPost(item.id)}>
                 <Text style={[styles.readMoreText, { color: theme.primary }]}>
-                  Xem chi tiết ›
+                  {l("Xem chi tiết ›", "Read more ›")}
                 </Text>
               </Pressable>
             </View>

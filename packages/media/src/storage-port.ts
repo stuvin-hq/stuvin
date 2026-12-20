@@ -716,18 +716,24 @@ export function createMediaStorageAdapter(options?: {
 
   if (isProduction) {
     // When NODE_ENV=production (and not in E2E testing), LocalMock is strictly forbidden, even if MEDIA_STORAGE_DRIVER=local
-    const r2Bucket = process.env.STORAGE_R2_BUCKET_NAME || process.env.S3_BUCKET_NAME
-    const r2AccessKey = process.env.STORAGE_R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID
+    const r2Bucket =
+      process.env.STORAGE_R2_BUCKET_NAME || process.env.R2_BUCKET_NAME || process.env.S3_BUCKET_NAME
+    const r2AccessKey =
+      process.env.STORAGE_R2_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID
     const r2SecretKey =
-      process.env.STORAGE_R2_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY
-    const r2AccountId = process.env.STORAGE_R2_ACCOUNT_ID
-    const r2Endpoint = process.env.STORAGE_R2_ENDPOINT || process.env.S3_ENDPOINT
-    const r2Region = process.env.STORAGE_R2_REGION || process.env.AWS_REGION || 'auto'
+      process.env.STORAGE_R2_SECRET_ACCESS_KEY ||
+      process.env.R2_SECRET_ACCESS_KEY ||
+      process.env.AWS_SECRET_ACCESS_KEY
+    const r2AccountId = process.env.STORAGE_R2_ACCOUNT_ID || process.env.R2_ACCOUNT_ID
+    const r2Endpoint =
+      process.env.STORAGE_R2_ENDPOINT || process.env.R2_ENDPOINT || process.env.S3_ENDPOINT
+    const r2Region =
+      process.env.STORAGE_R2_REGION || process.env.R2_REGION || process.env.AWS_REGION || 'auto'
     const signingSecret = process.env.MEDIA_SIGNING_SECRET
 
     if (!r2Bucket || !r2AccessKey || !r2SecretKey) {
       throw new StorageConfigurationError(
-        'Production media storage requires STORAGE_R2_* or S3_* configuration. LocalMockMediaStorageAdapter is strictly forbidden in production.',
+        'Production media storage requires STORAGE_R2_* (or R2_*) or S3_* configuration. LocalMockMediaStorageAdapter is strictly forbidden in production.',
       )
     }
 
@@ -762,19 +768,24 @@ export function createMediaStorageAdapter(options?: {
     return new LocalMockMediaStorageAdapter(signingSecret)
   }
 
-  const r2Bucket = process.env.STORAGE_R2_BUCKET_NAME || process.env.S3_BUCKET_NAME
-  const r2AccessKey = process.env.STORAGE_R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID
+  const r2Bucket =
+    process.env.STORAGE_R2_BUCKET_NAME || process.env.R2_BUCKET_NAME || process.env.S3_BUCKET_NAME
+  const r2AccessKey =
+    process.env.STORAGE_R2_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID
   const r2SecretKey =
-    process.env.STORAGE_R2_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY
+    process.env.STORAGE_R2_SECRET_ACCESS_KEY ||
+    process.env.R2_SECRET_ACCESS_KEY ||
+    process.env.AWS_SECRET_ACCESS_KEY
 
   if (r2Bucket && r2AccessKey && r2SecretKey) {
     return new S3R2MediaStorageAdapter({
       bucketName: r2Bucket,
       accessKeyId: r2AccessKey,
       secretAccessKey: r2SecretKey,
-      accountId: process.env.STORAGE_R2_ACCOUNT_ID ?? undefined,
-      endpoint: process.env.STORAGE_R2_ENDPOINT || process.env.S3_ENDPOINT || undefined,
-      region: process.env.STORAGE_R2_REGION || process.env.AWS_REGION || 'auto',
+      accountId: process.env.STORAGE_R2_ACCOUNT_ID || process.env.R2_ACCOUNT_ID || undefined,
+      endpoint:
+        process.env.STORAGE_R2_ENDPOINT || process.env.R2_ENDPOINT || process.env.S3_ENDPOINT || undefined,
+      region: process.env.STORAGE_R2_REGION || process.env.R2_REGION || process.env.AWS_REGION || 'auto',
       signingSecret,
     })
   }

@@ -164,8 +164,25 @@ export class AuthService {
     return cookie
   }
 
+  private async prepareFreshAuth(): Promise<void> {
+    if (this.isAuthenticated()) {
+      await this.logout()
+      return
+    }
+    this.pendingChallenge = ''
+    await this.serializeMutation(async () => {
+      const stored = await secureStorage.getAuthToken()
+      const cookie = nativeSessionCookie(stored ?? '')
+      if (cookie) {
+        await nativeAuthRequest(env.API_BASE_URL, '/api/auth/sign-out', cookie, {}).catch(() => {})
+      }
+      await secureStorage.clearAuthSecrets().catch(() => {})
+      mobileCache.purgeAll()
+    })
+  }
+
   async signIn(email: string, password: string): Promise<'AUTHENTICATED' | 'TWO_FACTOR_REQUIRED'> {
-    await this.logout()
+    await this.prepareFreshAuth()
     const generation = this.incrementGeneration()
     this.pendingChallenge = ''
     const response = await nativeAuthRequest(env.API_BASE_URL, '/api/auth/sign-in/email', '', { email: email.trim().toLowerCase(), password })
@@ -185,7 +202,7 @@ export class AuthService {
     password: string,
     phone?: string,
   ): Promise<'AUTHENTICATED'> {
-    await this.logout()
+    await this.prepareFreshAuth()
     const generation = this.incrementGeneration()
     const cleanEmail = email.trim().toLowerCase()
     const cleanName = name.trim()
@@ -199,11 +216,26 @@ export class AuthService {
     )
     if (generation !== this.activeGeneration) throw new Error('Yêu cầu đăng ký đã được hủy.')
 
+    // In production (requireEmailVerification: true), Better Auth skips auto-sign-in on
+    // /api/auth/sign-up/email even when our server hook marked emailVerified = true from the OTP proof.
+    // Obtain the real signed session cookie via /api/auth/sign-in/email.
+    let authCookies = response.cookies
+    if (!nativeSessionCookie(authCookies)) {
+      const signInResponse = await nativeAuthRequest(
+        env.API_BASE_URL,
+        '/api/auth/sign-in/email',
+        '',
+        { email: cleanEmail, password },
+      )
+      if (generation !== this.activeGeneration) throw new Error('Yêu cầu đăng ký đã được hủy.')
+      authCookies = signInResponse.cookies
+    }
+
     // 2. Fetch session snapshot
     const snapshot = await nativeAuthRequest(
       env.API_BASE_URL,
       '/api/mobile/session',
-      response.cookies,
+      authCookies,
     )
     const sessionCookie = await this.adoptServerSession(
       nativeSessionSchema.parse(snapshot.body),
@@ -227,6 +259,21 @@ export class AuthService {
     }
 
     return 'AUTHENTICATED'
+  }
+
+  async checkEmailExists(email: string): Promise<boolean> {
+    const cleanEmail = email.trim().toLowerCase()
+    if (!cleanEmail) return false
+    try {
+      const response = await nativeAuthRequest(
+        env.API_BASE_URL,
+        `/api/auth/check-email?email=${encodeURIComponent(cleanEmail)}`,
+        '',
+      )
+      return Boolean((response.body as { exists?: boolean } | null)?.exists)
+    } catch {
+      return false
+    }
   }
 
   async sendVerificationCode(email: string, locale: 'vi' | 'en' = 'vi'): Promise<{ success: boolean; message: string; retryAfter?: number }> {
@@ -282,18 +329,20 @@ export class AuthService {
     }
   }
 
-  async followStudio(organizationId: string): Promise<void> {
+  async followStudio(organizationId: string): Promise<boolean> {
     const token = await secureStorage.getAuthToken()
-    if (!token) return
+    if (!token) return false
     try {
       await nativeAuthRequest(
         env.API_BASE_URL,
-        `/api/portal/organizations/${organizationId}/follow`,
+        '/api/customer/join',
         token,
-        {},
+        { organizationId },
       )
+      await this.refreshSession().catch(() => null)
+      return true
     } catch {
-      // Best-effort follow on mobile
+      return false
     }
   }
 

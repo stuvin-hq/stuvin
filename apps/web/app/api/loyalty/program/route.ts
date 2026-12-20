@@ -1,6 +1,7 @@
 import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
+import { requirePlanCapability } from '@/lib/app-gate'
 import { handleApiError } from '@/lib/api-response'
 import { auth, requirePermission, getUserPermissions, ForbiddenError } from '@stuvin/auth'
 import { createLoyaltyService } from '@/lib/service-factory'
@@ -18,6 +19,7 @@ export async function GET(): Promise<Response> {
     if (!permissions.includes('org.settings.read') && !permissions.includes('customer.read')) {
       throw new ForbiddenError('org.settings.read')
     }
+    await requirePlanCapability(webCtx.organizationId, 'loyalty', 'PRO')
 
     const service = createLoyaltyService()
     const program = await service.getOrCreateProgram(webCtx.organizationId)
@@ -36,6 +38,7 @@ export async function PUT(req: NextRequest): Promise<Response> {
     }
 
     await requirePermission(session.user.id, webCtx.organizationId, 'org.settings.write')
+    await requirePlanCapability(webCtx.organizationId, 'loyalty', 'PRO')
 
     const body = await req.json()
     const input = updateProgramSchema.parse(body)

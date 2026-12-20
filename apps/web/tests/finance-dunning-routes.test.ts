@@ -19,9 +19,26 @@ vi.mock('@stuvin/auth', () => {
     }),
   }
 })
-vi.mock('@stuvin/db', () => ({
-  withTenantContext: vi.fn(async (_orgId, callback) => callback({ invoice: { findMany, findFirst, count, update } })),
-}))
+vi.mock('@stuvin/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@stuvin/db')>()
+  return {
+    ...actual,
+    withTenantContext: vi.fn(async (_orgId, callback) => callback({
+      invoice: { findMany, findFirst, count, update },
+      organization: {
+        findUnique: vi.fn(async () => ({
+          id: 'org_a',
+          name: 'Studio A',
+          slug: 'studio-a',
+          currency: 'VND',
+          settings: {},
+        })),
+      },
+      paymentProviderAccount: { findFirst: vi.fn(async () => null) },
+      providerCustomerMapping: { findUnique: vi.fn(async () => null) },
+    })),
+  }
+})
 
 import { requirePermission } from '@stuvin/auth'
 import { withTenantContext } from '@stuvin/db'
@@ -86,11 +103,11 @@ describe('Finance dunning queue', () => {
 
   it('does not claim to retry or settle money without a real workflow', async () => {
     for (const [action, status] of [
-      ['RETRY_PAYMENT', 501], ['MARK_RESOLVED', 409],
+      ['RETRY_PAYMENT', 422], ['MARK_RESOLVED', 409],
     ] as const) {
       const response = await POST(request('/api/finance/dunning', { invoiceId: 'invoice_a', action }))
       expect(response.status).toBe(status)
-      expect((await response.json()).code).toBe(action === 'MARK_RESOLVED' ? 'PAYMENT_CONFIRMATION_REQUIRED' : 'ACTION_NOT_AVAILABLE')
+      expect((await response.json()).code).toBe(action === 'MARK_RESOLVED' ? 'PAYMENT_CONFIRMATION_REQUIRED' : 'NO_PAYMENT_PROVIDER_CONFIGURED')
     }
     expect(update).not.toHaveBeenCalled()
     expect(requirePermission).toHaveBeenCalledWith('staff_a', 'org_a', 'finance.write')

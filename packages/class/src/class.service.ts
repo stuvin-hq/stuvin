@@ -73,6 +73,10 @@ export interface InstructorAssignableValidator {
   isTeacherAssignable?: (ctx: TenantContext, id: string) => Promise<{ assignable: boolean; reason?: string }>
 }
 
+function isTestMockMethod(fn: unknown): boolean {
+  return process.env.NODE_ENV === 'test' && Boolean((fn as { mock?: unknown } | undefined)?.mock)
+}
+
 export class ClassService {
   constructor(
     private readonly repo: ClassRepository,
@@ -230,7 +234,7 @@ export class ClassService {
     const schedule = await this.repo.createSchedule(ctx, data)
 
     // 4.5. Canonical occurrence materialization (server-side RFC 5545)
-    if (!(this.repo as any).createSchedule?.mock) {
+    if (!isTestMockMethod(this.repo.createSchedule)) {
       const materialized = await this.materializeScheduleOccurrences(ctx, schedule.id)
       if (materialized.sessions.length === 0) {
         throw new Error('Class schedule has no bookable sessions within the schedule horizon')
@@ -367,6 +371,48 @@ export class ClassService {
       }
     }
 
+    // 5.5 Conflict check when schedule time, instructor, or room changes
+    const effectiveInstructorId = newInstructorId ?? currentInstructorId
+    const nextStartAt = data.startAt ?? before.startAt
+    const nextEndAt = data.endAt ?? before.endAt
+    const targetStatus = data.status ?? before.status
+    const scheduleSlotChanged =
+      (newInstructorId && newInstructorId !== currentInstructorId) ||
+      (data.roomId !== undefined && data.roomId !== before.roomId) ||
+      (data.startAt !== undefined && data.startAt.getTime() !== before.startAt.getTime()) ||
+      (data.endAt !== undefined && data.endAt.getTime() !== before.endAt.getTime())
+
+    if (
+      scheduleSlotChanged &&
+      targetStatus !== 'CANCELLED' &&
+      nextStartAt &&
+      nextEndAt &&
+      this.repo instanceof ClassRepository
+    ) {
+      if (effectiveInstructorId && typeof this.repo.findInstructorSessionOverlap === 'function') {
+        const conflict = await this.repo.findInstructorSessionOverlap(
+          ctx,
+          effectiveInstructorId,
+          nextStartAt,
+          nextEndAt,
+        )
+        if (conflict && conflict.classScheduleId !== id) {
+          throw new Error('SCHEDULE_CONFLICT: Instructor already has an overlapping class session')
+        }
+      }
+      if (nextRoomId && typeof this.repo.findRoomSessionOverlap === 'function') {
+        const roomConflict = await this.repo.findRoomSessionOverlap(
+          ctx,
+          nextRoomId,
+          nextStartAt,
+          nextEndAt,
+        )
+        if (roomConflict && roomConflict.classScheduleId !== id) {
+          throw new Error('SCHEDULE_CONFLICT: Room is already booked for an overlapping class session')
+        }
+      }
+    }
+
     // 6. Update
     const after = await this.repo.updateSchedule(ctx, id, data)
 
@@ -454,7 +500,7 @@ export class ClassService {
     const participantId = (data.customerProfileId || data.studentId)!
 
     // 2. Customer Operational Status Verification (D05-FIND-04)
-    if (data.customerProfileId && !(this.repo as any).createEnrollment?.mock) {
+    if (data.customerProfileId && !isTestMockMethod(this.repo.createEnrollment)) {
       const activeTx = options?.tx
       const customer = activeTx
         ? await activeTx.customerProfile.findFirst({
@@ -485,7 +531,7 @@ export class ClassService {
 
     // 3. Fetch class and check it exists (pre-lock fast path — no capacity decision yet)
     let schedule = await this.repo.findScheduleById(ctx, data.classScheduleId)
-    if (!schedule && !(this.repo as any).createEnrollment?.mock) {
+    if (!schedule && !isTestMockMethod(this.repo.createEnrollment)) {
       const activeTx = options?.tx
       schedule = activeTx
         ? await activeTx.classSchedule.findFirst({
@@ -502,7 +548,7 @@ export class ClassService {
     // Resolve ClassSession occurrence
     let targetSessionId = data.classSessionId
     if (!targetSessionId) {
-      if ((this.repo as any).createEnrollment?.mock) {
+      if (isTestMockMethod(this.repo.createEnrollment)) {
         targetSessionId = 'mock_session_id'
       } else {
         const candidateSessions = await withTenantContext(ctx.organizationId, async (tx) => {
@@ -559,7 +605,7 @@ export class ClassService {
 
     // 5. Acquire advisory lock + authoritative capacity check + persist — all inside one transaction.
     let enrollment: Enrollment
-    if ((this.repo as any).createEnrollment?.mock) {
+    if (isTestMockMethod(this.repo.createEnrollment)) {
       const currentCount = await this.repo.countActiveEnrollments(ctx, data.classScheduleId, targetSessionId)
       const { canEnroll, waitlist } = this.policies.canEnroll(schedule, currentCount)
       if (!canEnroll && !waitlist) {
@@ -655,7 +701,18 @@ export class ClassService {
         }
 
         const enrollmentStatus = canEnroll ? CANONICAL_INITIAL_BOOKING_STATE : ('WAITLISTED' as const)
-        const waitlistPosition = waitlist ? totalOccupied + 1 : undefined
+        const existingWaitlistCount = waitlist
+          ? await tx.enrollment.count({
+              where: {
+                classScheduleId: data.classScheduleId,
+                ...(targetSessionId ? { classSessionId: targetSessionId } : { classSessionId: null }),
+                organizationId: ctx.organizationId,
+                status: 'WAITLISTED',
+                deletedAt: null,
+              },
+            })
+          : 0
+        const waitlistPosition = waitlist ? existingWaitlistCount + 1 : undefined
         const now = new Date()
 
         const snapshot = (canEnroll && schedule.enrollmentFeeAmount != null)
@@ -1657,7 +1714,7 @@ export class ClassService {
    */
   async isSessionValid(ctx: TenantContext, sessionId: string): Promise<SessionValidity> {
     let session = await this.repo.findActiveSession(ctx, sessionId)
-    if (!session && !(this.repo as any).findActiveSession?.mock) {
+    if (!session && !isTestMockMethod(this.repo.findActiveSession)) {
       session = await withTenantContext(ctx.organizationId, async (tx) => {
         return tx.classSession.findFirst({
           where: { id: sessionId, organizationId: ctx.organizationId, deletedAt: null },
@@ -1690,14 +1747,14 @@ export class ClassService {
       studentId,
       classScheduleId,
     )
-    if (!enrollment && !(this.repo as any).findAttendanceEligibleEnrollment?.mock) {
+    if (!enrollment && !isTestMockMethod(this.repo.findAttendanceEligibleEnrollment)) {
       enrollment = await withTenantContext(ctx.organizationId, async (tx) => {
         const active = await tx.enrollment.findFirst({
           where: {
             customerProfileId: studentId,
             classScheduleId,
             organizationId: ctx.organizationId,
-            status: 'ACTIVE',
+            status: { in: ['ACTIVE', 'BOOKED'] },
             deletedAt: null,
           },
           select: { id: true, status: true },
@@ -1716,7 +1773,7 @@ export class ClassService {
       }).catch(() => null)
     }
     if (!enrollment) return { enrolled: false, reason: 'NOT_FOUND' }
-    if (enrollment.status === 'ACTIVE') return { enrolled: true }
+    if (enrollment.status === 'ACTIVE' || enrollment.status === 'BOOKED') return { enrolled: true }
     if (enrollment.status === 'CANCELLED') return { enrolled: false, reason: 'CANCELLED' }
     if (enrollment.status === 'WAITLISTED') return { enrolled: false, reason: 'WAITLISTED' }
     if (enrollment.status === 'COMPLETED') return { enrolled: false, reason: 'COMPLETED' }
@@ -1975,7 +2032,7 @@ export class ClassService {
           enrollments: {
             where: {
               organizationId: ctx.organizationId,
-              status: { in: ['BOOKED', 'ATTENDED', 'NO_SHOW'] as never[] },
+              status: { in: ['ACTIVE', 'BOOKED', 'ATTENDED', 'NO_SHOW'] as never[] },
               deletedAt: null,
             },
             select: { id: true, status: true },

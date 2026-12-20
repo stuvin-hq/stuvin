@@ -102,7 +102,7 @@ describe('Analytics page never invents business records or unknown metrics', () 
     state.business.classAttendance = [{ id: 'unknown_capacity', name: 'STUVIN capacity fixture', capacity: null, booked: 1, attended: 1, fillRatePct: null }]
     const html = renderToStaticMarkup(React.createElement(BusinessReportsPage))
     expect(html).toContain('font-mono">—</td>'); expect(html).not.toContain('null%'); expect(html).not.toContain('>0%<')
-    expect(html).toContain('text-indigo-800">—</span>')
+    expect(html).toContain('text-[var(--brand-text)]">—</span>')
   })
   it('business report formats exact decimal totals and category amounts in the selected English locale', () => {
     state.locale = 'en'; state.business.totalRevenue = '1000000000000059.99'

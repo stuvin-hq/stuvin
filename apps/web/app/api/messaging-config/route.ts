@@ -7,21 +7,23 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { platformPrisma as prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import { encryptField, decryptField } from '@stuvin/inbox'
 import { requireTenant } from '@/lib/tenant'
 import { auth, requirePermission } from '@stuvin/auth'
 import { handleApiError } from '@/lib/api-response'
 import { isTelnyxPublicKey } from '@/lib/telnyx-webhook-signature'
+import { assertSafeOutboundUrl } from '@/lib/ssrf-guard'
 
 export const runtime = 'nodejs'
 
-// Mask sensitive field: chỉ hiện 4 ký tự cuối
+// Mask sensitive field: chỉ hiện 4 ký tự cuối (hỗ trợ cả giá trị mã hoá lẫn plaintext legacy)
 function maskSecret(value: string | null | undefined): string | null {
   if (!value) return null
   const decrypted = decryptField(value)
-  if (!decrypted) return null
-  return `••••••${decrypted.slice(-4)}`
+  const raw = decrypted || value
+  if (!raw) return null
+  return `••••••${raw.slice(-4)}`
 }
 
 export async function GET(_req: NextRequest) {
@@ -35,9 +37,11 @@ export async function GET(_req: NextRequest) {
 
     await requirePermission(session.user.id, organizationId, 'org.settings.read')
 
-    const config = await prisma.orgMessagingConfig.findUnique({
-      where: { organizationId },
-    })
+    const config = await withTenantContext(organizationId, (tx) =>
+      tx.orgMessagingConfig.findUnique({
+        where: { organizationId },
+      }),
+    )
 
     if (!config) {
       return NextResponse.json({
@@ -80,6 +84,7 @@ export async function GET(_req: NextRequest) {
         appSecret: maskSecret(config.zaloAppSecretEnc),
         tokenExpiresAt: config.zaloTokenExpiresAt?.toISOString() ?? null,
         hasAccessToken: !!config.zaloAccessTokenEnc,
+        hasRefreshToken: !!config.zaloRefreshTokenEnc,
         webhookSecret: maskSecret(config.zaloWebhookSecret),
       },
       updatedAt: config.updatedAt.toISOString(),
@@ -184,7 +189,17 @@ export async function PUT(req: NextRequest) {
     if (body.androidGw) {
       const ag = body.androidGw
       if (ag.enabled !== undefined) updateData.androidGwEnabled = ag.enabled
-      if (ag.url !== undefined) updateData.androidGwUrl = ag.url || null
+      if (ag.url !== undefined) {
+        const trimmedUrl = ag.url.trim()
+        if (trimmedUrl) {
+          // Allow studio local Wi-Fi LAN HTTP/HTTPS while blocking loopback & cloud metadata SSRF
+          await assertSafeOutboundUrl(trimmedUrl, {
+            allowHttp: true,
+            allowPrivateLan: true,
+          })
+        }
+        updateData.androidGwUrl = trimmedUrl || null
+      }
       if (ag.phoneNumber !== undefined) updateData.androidGwPhoneNumber = ag.phoneNumber || null
       const encKey = maybeEncrypt(ag.apiKey)
       if (encKey !== undefined) updateData.androidGwApiKeyEnc = encKey
@@ -207,14 +222,16 @@ export async function PUT(req: NextRequest) {
       if (encRefresh !== undefined) updateData.zaloRefreshTokenEnc = encRefresh
     }
 
-    const updated = await prisma.orgMessagingConfig.upsert({
-      where: { organizationId },
-      create: {
-        organizationId,
-        ...updateData,
-      },
-      update: updateData,
-    })
+    const updated = await withTenantContext(organizationId, (tx) =>
+      tx.orgMessagingConfig.upsert({
+        where: { organizationId },
+        create: {
+          organizationId,
+          ...updateData,
+        },
+        update: updateData,
+      }),
+    )
 
     return NextResponse.json({ success: true, updatedAt: updated.updatedAt.toISOString() })
   } catch (err) {

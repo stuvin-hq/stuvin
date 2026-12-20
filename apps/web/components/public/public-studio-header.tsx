@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { User, CaretDown, Check } from '@phosphor-icons/react'
 import { useLocale } from 'next-intl'
@@ -17,7 +17,7 @@ export function PublicStudioHeader({ studioName, logoUrl, slug }: PublicStudioHe
   const intlLocale = useLocale()
   const [locale, setLocale] = useState(intlLocale || 'vi')
 
-  React.useEffect(() => {
+  useEffect(() => {
     const match = document.cookie.match(/(?:^|;\s*)stuvin_locale=([^;]+)/)
     if (match?.[1]) {
       setLocale(match[1])
@@ -25,6 +25,15 @@ export function PublicStudioHeader({ studioName, logoUrl, slug }: PublicStudioHe
       setLocale(intlLocale)
     }
   }, [intlLocale])
+
+  useEffect(() => {
+    if (!langOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLangOpen(false)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [langOpen])
 
   const setLocaleCookie = (newLocale: 'vi' | 'en') => {
     setLocale(newLocale)
@@ -98,6 +107,9 @@ export function PublicStudioHeader({ studioName, logoUrl, slug }: PublicStudioHe
         {/* Language Selector */}
         <div style={{ position: 'relative' }}>
           <button
+            type="button"
+            aria-expanded={langOpen}
+            aria-label={locale === 'vi' ? 'Chọn ngôn ngữ' : 'Select language'}
             onClick={() => setLangOpen(!langOpen)}
             style={{
               display: 'flex',
@@ -119,64 +131,72 @@ export function PublicStudioHeader({ studioName, logoUrl, slug }: PublicStudioHe
           </button>
 
           {langOpen && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 4px)',
-                right: 0,
-                width: '150px',
-                backgroundColor: '#FFFFFF',
-                border: '1px solid var(--color-border, #E2E8F0)',
-                borderRadius: '8px',
-                boxShadow: 'var(--shadow-dropdown, 0 10px 15px -3px rgba(0,0,0,0.1))',
-                padding: '4px',
-                zIndex: 100,
-                fontFamily: 'var(--font-inter)',
-              }}
-            >
-              <button
-                onClick={() => setLocaleCookie('vi')}
+            <>
+              <div
+                style={{ position: 'fixed', inset: 0, zIndex: 90 }}
+                onClick={() => setLangOpen(false)}
+              />
+              <div
                 style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 10px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: locale === 'vi' ? '#EEF2FF' : 'transparent',
-                  color: locale === 'vi' ? '#4F46E5' : '#0F172A',
-                  fontSize: '13px',
-                  fontWeight: locale === 'vi' ? 600 : 400,
-                  cursor: 'pointer',
-                  textAlign: 'left',
+                  position: 'absolute',
+                  top: 'calc(100% + 4px)',
+                  right: 0,
+                  width: '150px',
+                  backgroundColor: '#FFFFFF',
+                  border: '1px solid var(--color-border, #E2E8F0)',
+                  borderRadius: '8px',
+                  boxShadow: 'var(--shadow-dropdown, 0 10px 15px -3px rgba(0,0,0,0.1))',
+                  padding: '4px',
+                  zIndex: 100,
+                  fontFamily: 'var(--font-inter)',
                 }}
               >
-                <span>🇻🇳 Tiếng Việt</span>
-                {locale === 'vi' && <Check size={14} weight="bold" />}
-              </button>
-              <button
-                onClick={() => setLocaleCookie('en')}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 10px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  backgroundColor: locale === 'en' ? '#EEF2FF' : 'transparent',
-                  color: locale === 'en' ? '#4F46E5' : '#0F172A',
-                  fontSize: '13px',
-                  fontWeight: locale === 'en' ? 600 : 400,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                }}
-              >
-                <span>🇺🇸 English</span>
-                {locale === 'en' && <Check size={14} weight="bold" />}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setLocaleCookie('vi')}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: locale === 'vi' ? '#EEF2FF' : 'transparent',
+                    color: locale === 'vi' ? '#4F46E5' : '#0F172A',
+                    fontSize: '13px',
+                    fontWeight: locale === 'vi' ? 600 : 400,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span>🇻🇳 Tiếng Việt</span>
+                  {locale === 'vi' && <Check size={14} weight="bold" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLocaleCookie('en')}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: locale === 'en' ? '#EEF2FF' : 'transparent',
+                    color: locale === 'en' ? '#4F46E5' : '#0F172A',
+                    fontSize: '13px',
+                    fontWeight: locale === 'en' ? 600 : 400,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span>🇺🇸 English</span>
+                  {locale === 'en' && <Check size={14} weight="bold" />}
+                </button>
+              </div>
+            </>
           )}
         </div>
 

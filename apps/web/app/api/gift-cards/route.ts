@@ -6,6 +6,7 @@ import { handleApiError, stripUndefined } from '@/lib/api-response'
 import { auth, getUserPermissions } from '@stuvin/auth'
 import { createGiftCardService } from '@/lib/service-factory'
 import { requireFeatureFlag } from '@/lib/feature-flags'
+import { requirePlanCapability } from '@/lib/app-gate'
 
 const CreateGiftCardSchema = z.object({
   code: z.string().optional(),
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   try {
     const webCtx = await requireTenant()
     await requireFeatureFlag(webCtx.organizationId, 'feature_pos_enabled')
+    await requirePlanCapability(webCtx.organizationId, 'pos.gift_cards', 'PRO')
     const ctx = await buildCtx(webCtx.organizationId)
     const service = createGiftCardService(webCtx.organizationId)
 
@@ -59,6 +61,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   try {
     const webCtx = await requireTenant()
     await requireFeatureFlag(webCtx.organizationId, 'feature_pos_enabled')
+    await requirePlanCapability(webCtx.organizationId, 'pos.gift_cards', 'PRO')
     const ctx = await buildCtx(webCtx.organizationId)
     const service = createGiftCardService(webCtx.organizationId)
 

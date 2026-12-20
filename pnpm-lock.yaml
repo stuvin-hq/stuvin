@@ -302,6 +302,9 @@ importers:
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
       react:
         specifier: ^19.2.0
         version: 19.2.0
@@ -333,6 +336,9 @@ importers:
       '@types/node':
         specifier: ^22.15.3
         version: 22.15.3
+      '@types/qrcode':
+        specifier: ^1.5.5
+        version: 1.5.6
       '@types/react':
         specifier: 19.2.2
         version: 19.2.2
@@ -1158,6 +1164,9 @@ importers:
       '@stuvin/events':
         specifier: workspace:*
         version: link:../events
+      nodemailer:
+        specifier: 10.1.4
+        version: 10.1.4
       zod:
         specifier: ^3.23.0
         version: 3.25.76(patch_hash=d123975a6cbde2df256d02f11f610a531397f80e5177cbdeb4807955012d9db7)
@@ -1604,6 +1613,9 @@ importers:
       '@stuvin/class':
         specifier: workspace:*
         version: link:../../packages/class
+      '@stuvin/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@stuvin/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -1632,9 +1644,6 @@ importers:
       '@stuvin/auth':
         specifier: workspace:*
         version: link:../../packages/auth
-      '@stuvin/crypto':
-        specifier: workspace:*
-        version: link:../../packages/crypto
       '@stuvin/events':
         specifier: workspace:*
         version: link:../../packages/events
@@ -6516,6 +6525,10 @@ packages:
   node-releases@2.0.51:
     resolution: {integrity: sha512-wRNIrw4DmVLKQlbgOMdkMx27Wrpzes2hh5Jtbi2bjPd+4wJstWIqP5A+lscnqbm0xxmT5Bpg8Lec5ItEBwx6BQ==}
     engines: {node: '>=18'}
+
+  nodemailer@10.1.4:
+    resolution: {integrity: sha512-EsMnOR2oRv4LGnWvHgcVYkkQ4O2j8KO4WTw6l+PHR4sOXo8SAgIraxtEnGDmotjbhv0hDsu3IuDIFZm8iXwO4A==}
+    engines: {node: '>=20.0.0'}
 
   normalize-path@3.0.0:
     resolution: {integrity: sha512-6eZs5Ls3WtCisHWp9S2GUy8dqkpGi4BVSz3GaqiE6ezub0512ESztXUwUB6C6IKbQkY2Pnb/mD4WYojCRwcwLA==}
@@ -13409,6 +13422,8 @@ snapshots:
   node-int64@0.4.0: {}
 
   node-releases@2.0.51: {}
+
+  nodemailer@10.1.4: {}
 
   normalize-path@3.0.0: {}
 

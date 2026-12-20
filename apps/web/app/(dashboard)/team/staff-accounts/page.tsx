@@ -7,8 +7,9 @@
  * Real DB persistence, zero mock data.
  */
 
-import React, { useState } from 'react'
+import React, { useState, Suspense } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
+import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import {
@@ -56,9 +57,11 @@ function formatDate(dateStr: string | null | undefined, isVi: boolean): string {
   }
 }
 
-export default function StaffAccountsPage() {
+function StaffAccountsContent() {
   const locale = useLocale()
   const isVi = locale !== 'en'
+  const searchParams = useSearchParams()
+  const roleParam = searchParams.get('role')?.trim().toUpperCase() || ''
   const [search, setSearch] = useState('')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
@@ -73,12 +76,36 @@ export default function StaffAccountsPage() {
   // Toast / alert banner
   const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
 
-  const { data, isLoading, isError, refetch } = useQuery<StaffAccountsResponse>({
+  const { data, isLoading, isError, error: loadError, refetch } = useQuery<StaffAccountsResponse>({
     queryKey: ['staff-accounts'],
     queryFn: async () => {
       const res = await fetch('/api/staff-accounts')
+      if (res.status === 401) {
+        if (typeof window !== 'undefined') {
+          const returnUrl = encodeURIComponent(window.location.href)
+          window.location.replace(`/login?error=session_expired&returnUrl=${returnUrl}`)
+        }
+        throw new Error(
+          isVi
+            ? 'Phiên đăng nhập đã hết hạn. Đang chuyển hướng tới trang đăng nhập...'
+            : 'Your session has expired. Redirecting to sign in...'
+        )
+      }
+      if (res.status === 403) {
+        throw new Error(
+          isVi
+            ? 'Bạn không có quyền xem danh sách tài khoản nhân viên của Studio này.'
+            : 'You do not have permission to view staff accounts for this studio.'
+        )
+      }
       if (!res.ok) throw new Error(isVi ? 'Không thể tải danh sách tài khoản nhân viên' : 'Failed to load staff accounts')
       return res.json()
+    },
+    retry: (failureCount, err) => {
+      if (err instanceof Error && (err.message.includes('session') || err.message.includes('hết hạn') || err.message.includes('permission') || err.message.includes('quyền'))) {
+        return false
+      }
+      return failureCount < 2
     },
     staleTime: 30 * 1000,
   })
@@ -114,12 +141,16 @@ export default function StaffAccountsPage() {
   })
 
   const staffList = data?.staff ?? []
-  const filteredStaff = staffList.filter(
-    (m) =>
+  const filteredStaff = staffList.filter((m) => {
+    if (roleParam && m.role.toUpperCase() !== roleParam && (m.roleDisplay || '').toUpperCase() !== roleParam) {
+      return false
+    }
+    return (
       m.name.toLowerCase().includes(search.toLowerCase()) ||
       m.email.toLowerCase().includes(search.toLowerCase()) ||
-      (m.roleDisplay || m.role).toLowerCase().includes(search.toLowerCase()),
-  )
+      (m.roleDisplay || m.role).toLowerCase().includes(search.toLowerCase())
+    )
+  })
 
   const isAllSelected = filteredStaff.length > 0 && filteredStaff.every((m) => selectedIds.has(m.id))
 
@@ -245,7 +276,13 @@ export default function StaffAccountsPage() {
                   <td colSpan={8} className="px-4 py-16 text-center">
                     <div className="flex flex-col items-center gap-2 text-[var(--state-danger-text)]">
                       <WarningCircle size={24} />
-                      <p className="text-xs font-semibold">{isVi ? 'Không thể tải tài khoản nhân viên' : 'Cannot load staff accounts'}</p>
+                      <p className="text-xs font-semibold">
+                        {loadError instanceof Error && loadError.message
+                          ? loadError.message
+                          : isVi
+                            ? 'Không thể tải tài khoản nhân viên'
+                            : 'Cannot load staff accounts'}
+                      </p>
                       <button
                         type="button"
                         onClick={() => refetch()}
@@ -488,5 +525,13 @@ export default function StaffAccountsPage() {
         />
       )}
     </div>
+  )
+}
+
+export default function StaffAccountsPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-[var(--text-muted)]">Loading...</div>}>
+      <StaffAccountsContent />
+    </Suspense>
   )
 }

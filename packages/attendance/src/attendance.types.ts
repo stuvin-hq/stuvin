@@ -68,6 +68,7 @@ export type AttendanceWriteResult =
         | 'SESSION_VERSION_MISMATCH'
         | 'FEATURE_FLAG_DISABLED'
         | 'IDEMPOTENCY_CONFLICT'
+        | 'ENTITLEMENT_INACTIVE'
     }
 
 /**

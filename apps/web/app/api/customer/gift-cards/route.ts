@@ -2,7 +2,7 @@
 import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@stuvin/auth'
-import { platformPrisma as prisma } from '@stuvin/db'
+import { platformPrisma as prisma, withTenantContext } from '@stuvin/db'
 
 export async function GET(req: NextRequest): Promise<Response> {
   try {
@@ -31,23 +31,52 @@ export async function GET(req: NextRequest): Promise<Response> {
       return Response.json({ success: true, giftCardTiers: [] })
     }
 
-    const organization = await prisma.organization.findFirst({
-      where: { id: organizationId, deletedAt: null },
-      select: { id: true, name: true },
+    const code = params.get('code')?.trim()
+    const tenantData = await withTenantContext(organizationId, async (tx) => {
+      const organization = await tx.organization.findFirst({
+        where: { id: organizationId, deletedAt: null },
+        select: { id: true, name: true },
+      })
+      if (!organization) return { kind: 'ORG_NOT_FOUND' as const }
+
+      if (code) {
+        const card = await tx.giftCard.findFirst({
+          where: { organizationId, code: { equals: code, mode: 'insensitive' }, deletedAt: null },
+          select: { code: true, currentBalance: true, currency: true, status: true, expiresAt: true },
+        })
+        if (!card) return { kind: 'CARD_NOT_FOUND' as const }
+        return { kind: 'CARD' as const, card, organization }
+      }
+
+      const now = new Date()
+      const offerings = await tx.offering.findMany({
+        where: { organizationId, type: 'GIFT_CARD', status: 'ACTIVE', deletedAt: null },
+        include: {
+          prices: {
+            where: {
+              organizationId,
+              status: 'ACTIVE',
+              deletedAt: null,
+              effectiveFrom: { lte: now },
+              OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+            },
+            orderBy: { effectiveFrom: 'desc' },
+            take: 1,
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      })
+      return { kind: 'TIERS' as const, offerings }
     })
-    if (!organization) {
+
+    if (tenantData.kind === 'ORG_NOT_FOUND') {
       return Response.json({ error: 'Studio không tồn tại' }, { status: 404 })
     }
-
-    const code = params.get('code')?.trim()
-    if (code) {
-      const card = await prisma.giftCard.findFirst({
-        where: { organizationId, code: { equals: code, mode: 'insensitive' }, deletedAt: null },
-        select: { code: true, currentBalance: true, currency: true, status: true, expiresAt: true },
-      })
-      if (!card) {
-        return Response.json({ success: false, error: 'Mã quà tặng không tồn tại' }, { status: 404 })
-      }
+    if (tenantData.kind === 'CARD_NOT_FOUND') {
+      return Response.json({ success: false, error: 'Mã quà tặng không tồn tại' }, { status: 404 })
+    }
+    if (tenantData.kind === 'CARD') {
+      const { card, organization } = tenantData
       const expired = card.expiresAt !== null && card.expiresAt <= new Date()
       return Response.json({
         success: true,
@@ -62,25 +91,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       })
     }
 
-    const now = new Date()
-    const offerings = await prisma.offering.findMany({
-      where: { organizationId, type: 'GIFT_CARD', status: 'ACTIVE', deletedAt: null },
-      include: {
-        prices: {
-          where: {
-            organizationId,
-            status: 'ACTIVE',
-            deletedAt: null,
-            effectiveFrom: { lte: now },
-            OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
-          },
-          orderBy: { effectiveFrom: 'desc' },
-          take: 1,
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    })
-    const giftCardTiers = offerings.flatMap((offering) => {
+    const giftCardTiers = tenantData.offerings.flatMap((offering) => {
       const price = offering.prices[0]
       return price && Number(price.amount) > 0 ? [{
         id: offering.id,

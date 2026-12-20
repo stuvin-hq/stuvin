@@ -39,9 +39,36 @@ export function mergeNativeAuthCookies(previous: string, headers: Headers): stri
   return [...cookies].map(([name, content]) => `${name}=${content}`).join('; ')
 }
 
+function mapAuthErrorMessage(status: number, body: unknown): string {
+  const payload = body && typeof body === 'object' ? (body as { code?: unknown; error?: unknown; message?: unknown }) : null
+  const code = typeof payload?.code === 'string' ? payload.code : ''
+  const rawError = typeof payload?.error === 'string' ? payload.error.trim() : ''
+  const rawMessage = typeof payload?.message === 'string' ? payload.message.trim() : ''
+
+  if (status === 429) return rawError || 'Quá nhiều yêu cầu. Vui lòng thử lại sau.'
+  if (code === 'EMAIL_NOT_VERIFIED') return 'Email chưa được xác thực. Vui lòng hoàn tất xác thực email trước khi đăng nhập.'
+  if (code === 'USER_ALREADY_EXISTS' || code === 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL') {
+    return 'Email này đã được đăng ký. Vui lòng quay lại và đăng nhập.'
+  }
+  if (code === 'PASSWORD_TOO_SHORT') return 'Mật khẩu phải có ít nhất 8 ký tự.'
+  if (code === 'INVALID_EMAIL_OR_PASSWORD' || status === 401) {
+    return 'Thông tin đăng nhập hoặc mã xác thực không hợp lệ.'
+  }
+  if (rawError) return rawError
+  if (rawMessage && !rawMessage.toLowerCase().startsWith('internal')) return rawMessage
+  return 'Không thể xác thực phiên. Vui lòng thử lại.'
+}
+
 export class NativeAuthError extends Error {
-  constructor(readonly status: number, readonly cookies: string) {
-    super(status === 429 ? 'Quá nhiều yêu cầu. Vui lòng thử lại sau.' : status === 401 ? 'Thông tin đăng nhập hoặc mã xác thực không hợp lệ.' : 'Không thể xác thực phiên. Vui lòng thử lại.')
+  constructor(readonly status: number, readonly cookies: string, message?: string) {
+    super(
+      message ||
+        (status === 429
+          ? 'Quá nhiều yêu cầu. Vui lòng thử lại sau.'
+          : status === 401
+          ? 'Thông tin đăng nhập hoặc mã xác thực không hợp lệ.'
+          : 'Không thể xác thực phiên. Vui lòng thử lại.'),
+    )
   }
 }
 
@@ -67,7 +94,10 @@ export async function nativeAuthRequest(baseUrl: string, path: string, cookies =
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     const updated = mergeNativeAuthCookies(cookies, response.headers)
-    if (!response.ok) throw new NativeAuthError(response.status, updated)
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => null)
+      throw new NativeAuthError(response.status, updated, mapAuthErrorMessage(response.status, errorBody))
+    }
     return { body: (await response.json()) as unknown, cookies: updated }
   } finally {
     clearTimeout(timeoutId)

@@ -89,6 +89,11 @@ export async function POST(req: NextRequest): Promise<Response> {
             timeStyle: 'short',
             timeZone: org.timezone,
           })
+          const appBaseDomain = (process.env.NEXT_PUBLIC_APP_DOMAIN || 'stuvin.com').trim()
+          const isLocal = appBaseDomain.includes('localhost')
+          const studioOrigin = isLocal
+            ? `http://${studioSlug}.${appBaseDomain}`
+            : `https://${studioSlug}.${appBaseDomain}`
           await sendStuvinEmail({
             authority: { kind: 'TENANT', organizationId: ctx.organizationId },
             commandKey: emailCommandKey('class-assignment', classSchedule.id),
@@ -100,9 +105,9 @@ export async function POST(req: NextRequest): Promise<Response> {
               studioName: orgName,
               className: classSchedule.name,
               classDateTime: formattedDate,
-              classLink: `http://${studioSlug}.localhost:4000/classes/${classSchedule.id}`,
-              dashboardUrl: `http://${studioSlug}.localhost:4000/dashboard`,
-              unsubscribeUrl: `http://${studioSlug}.localhost:4000/settings`,
+              classLink: `${studioOrigin}/classes/${classSchedule.id}`,
+              dashboardUrl: `${studioOrigin}/dashboard`,
+              unsubscribeUrl: `${studioOrigin}/settings`,
             },
           }).catch((err) => console.warn('[POST /api/classes] Teacher email warning:', err))
         }

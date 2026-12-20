@@ -1,7 +1,7 @@
 import { CampaignDetailClient } from './campaign-detail-client'
 
 export const metadata = {
-  title: 'Campaign Details & Delivery Report | STUVIN Marketing',
+  title: 'Campaign Details & Delivery Report',
   description: 'Manage campaign schedule, immutable recipient snapshot, and delivery audit.',
 }
 

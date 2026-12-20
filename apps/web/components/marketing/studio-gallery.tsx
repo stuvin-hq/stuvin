@@ -86,6 +86,7 @@ const row2Cards = [
   studioCards[1],  // Pilates
   studioCards[2],  // Dance
   studioCards[3],  // Spinning
+  studioCards[4],  // Barre
 ] as typeof studioCards
 
 interface MarqueeRowProps {

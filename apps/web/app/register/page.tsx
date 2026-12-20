@@ -25,50 +25,55 @@ import { getTimezoneOptions, getCurrencyOptions } from '@/lib/i18n-options'
 
 // Industry Options
 const INDUSTRY_OPTIONS = [
-  { value: 'yoga', label: 'Yoga' },
-  { value: 'pilates', label: 'Pilates' },
-  { value: 'dance', label: 'Dance' },
-  { value: 'fitness_gym', label: 'Fitness / Gym' },
-  { value: 'martial_arts', label: 'Martial Arts' },
-  { value: 'boxing', label: 'Boxing / Kickboxing' },
-  { value: 'swimming', label: 'Swimming' },
-  { value: 'climbing', label: 'Climbing' },
-  { value: 'crossfit', label: 'CrossFit' },
-  { value: 'personal_training', label: 'Personal Training' },
-  { value: 'wellness_spa', label: 'Wellness / Spa' },
-  { value: 'other', label: 'Other' },
+  { value: 'yoga', labelEn: 'Yoga', labelVi: 'Yoga' },
+  { value: 'pilates', labelEn: 'Pilates', labelVi: 'Pilates' },
+  { value: 'dance', labelEn: 'Dance', labelVi: 'Dance / Khiêu vũ' },
+  { value: 'fitness_gym', labelEn: 'Fitness / Gym', labelVi: 'Fitness / Gym' },
+  { value: 'martial_arts', labelEn: 'Martial Arts', labelVi: 'Võ thuật' },
+  { value: 'boxing', labelEn: 'Boxing / Kickboxing', labelVi: 'Boxing / Kickboxing' },
+  { value: 'swimming', labelEn: 'Swimming', labelVi: 'Bơi lội' },
+  { value: 'climbing', labelEn: 'Climbing', labelVi: 'Leo núi trong nhà' },
+  { value: 'crossfit', labelEn: 'CrossFit', labelVi: 'CrossFit' },
+  { value: 'personal_training', labelEn: 'Personal Training', labelVi: 'Huấn luyện cá nhân (PT)' },
+  { value: 'wellness_spa', labelEn: 'Wellness / Spa', labelVi: 'Wellness / Spa' },
+  { value: 'other', labelEn: 'Other', labelVi: 'Khác' },
 ]
 
 // Number of Employees Options
 const EMPLOYEE_OPTIONS = [
-  { value: 'not_opened', label: "I Haven't Opened Yet" },
-  { value: 'only_me', label: 'Only Me' },
-  { value: 'less_than_3', label: 'Less than 3' },
-  { value: '3_5', label: '3-5' },
-  { value: '6_10', label: '6-10' },
-  { value: '11_15', label: '11-15' },
-  { value: '16_25', label: '16-25' },
-  { value: '26_plus', label: '26+' },
+  { value: 'not_opened', labelEn: "I Haven't Opened Yet", labelVi: 'Chưa khai trương' },
+  { value: 'only_me', labelEn: 'Only Me', labelVi: 'Chỉ mình tôi' },
+  { value: 'less_than_3', labelEn: 'Less than 3', labelVi: 'Dưới 3 người' },
+  { value: '3_5', labelEn: '3-5', labelVi: '3 - 5 người' },
+  { value: '6_10', labelEn: '6-10', labelVi: '6 - 10 người' },
+  { value: '11_15', labelEn: '11-15', labelVi: '11 - 15 người' },
+  { value: '16_25', labelEn: '16-25', labelVi: '16 - 25 người' },
+  { value: '26_plus', labelEn: '26+', labelVi: 'Trên 26 người' },
 ]
 
 // How did you find out about us Options
 const LEAD_SOURCE_OPTIONS = [
-  { value: 'facebook_group', label: 'Facebook Group' },
-  { value: 'referral', label: 'Referral' },
-  { value: 'facebook_ad', label: 'Facebook Ad' },
-  { value: 'instagram_ad', label: 'Instagram Ad' },
-  { value: 'internet_search', label: 'Internet search' },
-  { value: 'sales_team', label: 'STUVIN Sales Team' },
-  { value: 'partner', label: 'STUVIN Partner' },
-  { value: 'other', label: 'Other' },
+  { value: 'facebook_group', labelEn: 'Facebook Group', labelVi: 'Nhóm Facebook' },
+  { value: 'referral', labelEn: 'Referral', labelVi: 'Bạn bè / Đối tác giới thiệu' },
+  { value: 'facebook_ad', labelEn: 'Facebook Ad', labelVi: 'Quảng cáo Facebook' },
+  { value: 'instagram_ad', labelEn: 'Instagram Ad', labelVi: 'Quảng cáo Instagram' },
+  { value: 'internet_search', labelEn: 'Internet search', labelVi: 'Tìm kiếm trên Internet' },
+  { value: 'sales_team', labelEn: 'STUVIN Sales Team', labelVi: 'Đội ngũ tư vấn STUVIN' },
+  { value: 'partner', labelEn: 'STUVIN Partner', labelVi: 'Đối tác STUVIN' },
+  { value: 'other', labelEn: 'Other', labelVi: 'Khác' },
 ]
 
 function RegisterContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const initialType = searchParams.get('type')
+  const hostIdParam = searchParams.get('hostId') || undefined
+  const refParam = searchParams.get('ref') || undefined
   const t = useTranslations('auth.register')
   const locale = useLocale()
+  const { data: sessionData } = authClient.useSession()
+  const signedInUser = sessionData?.user ?? null
+  const isAuthenticated = Boolean(signedInUser)
 
   // Account Type Selection View: 'CHOOSE' | 'CUSTOMER' | 'STUDIO'
   const rawPlanParam = (searchParams.get('plan') || '').trim().toLowerCase()
@@ -101,7 +106,7 @@ function RegisterContent() {
   const [accountType, setAccountType] = useState<'CHOOSE' | 'CUSTOMER' | 'STUDIO'>(
     initialType === 'customer'
       ? 'CUSTOMER'
-      : initialType === 'studio' || Boolean(normalizedPlanParam)
+      : initialType === 'studio' || initialType === 'demo' || Boolean(normalizedPlanParam)
       ? 'STUDIO'
       : 'CHOOSE'
   )
@@ -132,8 +137,13 @@ function RegisterContent() {
   const [emailChecking, setEmailChecking] = useState(false)
   const [emailExists, setEmailExists] = useState(false)
 
-  // Real-time debounced check of studio email uniqueness
+  // Real-time debounced check of studio email uniqueness (skipped when creating a studio under an already signed-in account)
   useEffect(() => {
+    if (isAuthenticated) {
+      setEmailExists(false)
+      setEmailChecking(false)
+      return
+    }
     const cleanEmail = studioEmail.trim().toLowerCase()
     if (!cleanEmail || !cleanEmail.includes('@') || cleanEmail.length < 5) {
       setEmailExists(false)
@@ -155,7 +165,7 @@ function RegisterContent() {
     }, 400)
 
     return () => clearTimeout(timer)
-  }, [studioEmail])
+  }, [studioEmail, isAuthenticated])
 
   // Auto-detect Operating Timezone and Currency Unit based on user's IP / Location
   useEffect(() => {
@@ -199,6 +209,128 @@ function RegisterContent() {
   // Shared UI state
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [switchingAccount, setSwitchingAccount] = useState(false)
+
+  // Email verification (5-digit OTP) state for brand-new unauthenticated accounts
+  const [otpFlow, setOtpFlow] = useState<'CUSTOMER' | 'STUDIO' | null>(null)
+  const [otpEmail, setOtpEmail] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [otpSending, setOtpSending] = useState(false)
+  const [otpCooldown, setOtpCooldown] = useState(0)
+  const [otpInfo, setOtpInfo] = useState('')
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return
+    const timer = setInterval(() => {
+      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [otpCooldown])
+
+  async function requestEmailOtp(targetEmail: string, flow: 'CUSTOMER' | 'STUDIO'): Promise<boolean> {
+    setOtpSending(true)
+    setError('')
+    setOtpInfo('')
+    try {
+      const res = await fetch('/api/auth/send-verification-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: targetEmail.trim().toLowerCase(),
+          locale: locale === 'en' ? 'en' : 'vi',
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.success !== true) {
+        if (typeof data.retryAfter === 'number' && data.retryAfter > 0) {
+          setOtpCooldown(data.retryAfter)
+        }
+        setError(
+          data.error ||
+            (locale === 'vi'
+              ? 'Không thể gửi mã xác thực email. Vui lòng thử lại.'
+              : 'Unable to send verification code. Please try again.')
+        )
+        return false
+      }
+      setOtpEmail(targetEmail.trim().toLowerCase())
+      setOtpFlow(flow)
+      setOtpCode('')
+      setOtpCooldown(20)
+      setOtpInfo(
+        locale === 'vi'
+          ? `Mã xác thực 5 chữ số đã được gửi tới ${targetEmail.trim().toLowerCase()}. Vui lòng kiểm tra hộp thư (kể cả Spam).`
+          : `A 5-digit verification code has been sent to ${targetEmail.trim().toLowerCase()}. Please check your inbox (including Spam).`
+      )
+      return true
+    } catch {
+      setError(locale === 'vi' ? 'Lỗi kết nối máy chủ khi gửi mã xác thực.' : 'Network error while sending verification code.')
+      return false
+    } finally {
+      setOtpSending(false)
+    }
+  }
+
+  async function verifyEmailOtp(targetEmail: string, code: string): Promise<boolean> {
+    const res = await fetch('/api/auth/verify-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: targetEmail.trim().toLowerCase(),
+        code: code.trim(),
+      }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data.verified !== true) {
+      setError(
+        data.error ||
+          (locale === 'vi'
+            ? 'Mã xác thực không chính xác hoặc đã hết hạn.'
+            : 'Verification code is invalid or has expired.')
+      )
+      return false
+    }
+    return true
+  }
+
+  // When an already-authenticated user visits /register, route directly into "Create New Studio" under their active account
+  useEffect(() => {
+    if (!signedInUser) return
+    if (signedInUser.email) {
+      setStudioEmail(signedInUser.email)
+      setEmailExists(false)
+      setEmailChecking(false)
+    }
+    if (signedInUser.name) {
+      const nameParts = signedInUser.name.trim().split(/\s+/).filter(Boolean)
+      if (nameParts.length >= 2) {
+        setOwnerLastName((prev) => prev || nameParts[0] || '')
+        setOwnerFirstName((prev) => prev || nameParts.slice(1).join(' '))
+      } else if (nameParts.length === 1) {
+        setOwnerFirstName((prev) => prev || nameParts[0] || '')
+      }
+    }
+    if (accountType === 'CHOOSE' || accountType === 'CUSTOMER') {
+      setAccountType('STUDIO')
+    }
+  }, [signedInUser, accountType])
+
+  async function handleSwitchAccountForRegister() {
+    if (switchingAccount) return
+    setSwitchingAccount(true)
+    try {
+      await authClient.signOut()
+      setStudioEmail('')
+      setOwnerFirstName('')
+      setOwnerLastName('')
+      setStudioPassword('')
+      setEmailExists(false)
+      setAccountType(initialType === 'customer' ? 'CUSTOMER' : initialType === 'studio' ? 'STUDIO' : 'CHOOSE')
+      setStudioTab(1)
+    } finally {
+      setSwitchingAccount(false)
+    }
+  }
 
   // Timezones and Currencies full options (populated post-mount so Node/browser ICU CLDR differences never cause hydration mismatches)
   const [mounted, setMounted] = useState(false)
@@ -290,7 +422,7 @@ function RegisterContent() {
     return () => clearTimeout(timer)
   }, [slug])
 
-  // --- Handle Customer Registration (4 Fields) ---
+  // --- Handle Customer Registration (4 Fields + 5-digit Email OTP Verification) ---
   async function handleCustomerSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
@@ -300,7 +432,8 @@ function RegisterContent() {
       return
     }
 
-    if (!custEmail.trim() || !custEmail.includes('@')) {
+    const cleanEmail = custEmail.trim().toLowerCase()
+    if (!cleanEmail || !cleanEmail.includes('@')) {
       setError(locale === 'vi' ? 'Vui lòng nhập địa chỉ email hợp lệ' : 'Please enter a valid email address')
       return
     }
@@ -310,13 +443,31 @@ function RegisterContent() {
       return
     }
 
+    // Step 1: Send 5-digit email verification code before creating the account
+    if (otpFlow !== 'CUSTOMER' || otpEmail !== cleanEmail) {
+      await requestEmailOtp(cleanEmail, 'CUSTOMER')
+      return
+    }
+
+    // Step 2: Verify 5-digit code
+    if (otpCode.trim().length < 5) {
+      setError(locale === 'vi' ? 'Vui lòng nhập đủ mã xác thực 5 chữ số đã gửi về email.' : 'Please enter the 5-digit verification code sent to your email.')
+      return
+    }
+
     setLoading(true)
 
     try {
+      const otpValid = await verifyEmailOtp(cleanEmail, otpCode)
+      if (!otpValid) {
+        setLoading(false)
+        return
+      }
+
       const fullName = [custLastName.trim(), custFirstName.trim()].filter(Boolean).join(' ')
 
       const res = await authClient.signUp.email({
-        email: custEmail.trim(),
+        email: cleanEmail,
         password: custPassword,
         name: fullName || 'Customer',
       })
@@ -336,15 +487,41 @@ function RegisterContent() {
         return
       }
 
+      // Guard: never proceed to customer workspace provisioning if Better Auth did not establish a session for the new user
+      if (!res.data?.token) {
+        setError(
+          locale === 'vi'
+            ? 'Email chưa được xác thực hoàn tất để tạo phiên đăng nhập. Vui lòng thử gửi lại mã xác thực.'
+            : 'Email verification did not establish a session. Please resend the verification code and try again.'
+        )
+        setLoading(false)
+        return
+      }
+
       // Initialize Customer Workspace and profile
-      await fetch('/api/auth/register-customer', {
+      const custRes = await fetch('/api/auth/register-customer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           firstName: custFirstName.trim(),
           lastName: custLastName.trim(),
+          locale: locale === 'en' ? 'en' : 'vi',
+          hostId: hostIdParam,
+          ref: refParam,
         }),
-      }).catch(() => {})
+      })
+
+      if (!custRes.ok) {
+        const custErr = await custRes.json().catch(() => null)
+        setError(
+          custErr?.message ||
+            (locale === 'vi'
+              ? 'Không thể khởi tạo hồ sơ học viên. Vui lòng thử lại.'
+              : 'Unable to initialize your member profile. Please try again.')
+        )
+        setLoading(false)
+        return
+      }
 
       router.push('/customer/classes')
     } catch {
@@ -376,7 +553,7 @@ function RegisterContent() {
       )
       return
     }
-    if (!studioEmail.trim() || !studioEmail.includes('@') || emailExists) {
+    if (!isAuthenticated && (!studioEmail.trim() || !studioEmail.includes('@') || emailExists)) {
       setError(
         locale === 'vi'
           ? 'Email không hợp lệ hoặc đã được đăng ký'
@@ -424,18 +601,20 @@ function RegisterContent() {
       return
     }
 
-    if (!studioEmail.trim() || !studioEmail.includes('@')) {
-      setError(locale === 'vi' ? 'Vui lòng nhập địa chỉ email hợp lệ' : 'Please enter a valid email address')
-      return
-    }
+    if (!isAuthenticated) {
+      if (!studioEmail.trim() || !studioEmail.includes('@')) {
+        setError(locale === 'vi' ? 'Vui lòng nhập địa chỉ email hợp lệ' : 'Please enter a valid email address')
+        return
+      }
 
-    if (emailExists) {
-      setError(
-        locale === 'vi'
-          ? 'Email này đã có tài khoản trong hệ thống. Vui lòng đăng nhập hoặc sử dụng email khác.'
-          : 'This email is already registered. Please log in or use another email.'
-      )
-      return
+      if (emailExists) {
+        setError(
+          locale === 'vi'
+            ? 'Email này đã có tài khoản trong hệ thống. Vui lòng đăng nhập hoặc sử dụng email khác.'
+            : 'This email is already registered. Please log in or use another email.'
+        )
+        return
+      }
     }
 
     setStudioTab(2)
@@ -464,7 +643,7 @@ function RegisterContent() {
     setStudioTab(3)
   }
 
-  // --- Submit Tab 3: Create Owner Account & Launch Studio ---
+  // --- Submit Tab 3: Verify Email OTP (for new accounts), Create Owner Account & Launch Studio ---
   async function handleFinalStudioSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
@@ -474,14 +653,32 @@ function RegisterContent() {
       return
     }
 
-    if (!ownerFirstName.trim() || !ownerLastName.trim()) {
+    if (!isAuthenticated && (!ownerFirstName.trim() || !ownerLastName.trim())) {
       setError(locale === 'vi' ? 'Vui lòng nhập đầy đủ họ và tên' : 'Please enter your full name')
       return
     }
 
-    if (studioPassword.length < 8) {
+    if (!isAuthenticated && studioPassword.length < 8) {
       setError(locale === 'vi' ? 'Mật khẩu phải chứa ít nhất 8 ký tự' : 'Password must be at least 8 characters')
       return
+    }
+
+    const cleanStudioEmail = (isAuthenticated ? signedInUser?.email || studioEmail : studioEmail).trim().toLowerCase()
+
+    // For brand-new accounts, require 5-digit email OTP verification before creating the account
+    if (!isAuthenticated) {
+      if (otpFlow !== 'STUDIO' || otpEmail !== cleanStudioEmail) {
+        await requestEmailOtp(cleanStudioEmail, 'STUDIO')
+        return
+      }
+      if (otpCode.trim().length < 5) {
+        setError(
+          locale === 'vi'
+            ? 'Vui lòng nhập đủ mã xác thực 5 chữ số đã gửi về email của bạn.'
+            : 'Please enter the 5-digit verification code sent to your email.'
+        )
+        return
+      }
     }
 
     setLoading(true)
@@ -489,20 +686,39 @@ function RegisterContent() {
     try {
       const fullName = [ownerLastName.trim(), ownerFirstName.trim()].filter(Boolean).join(' ')
 
-      // 1. Sign up user account
-      const authRes = await authClient.signUp.email({
-        email: studioEmail.trim(),
-        password: studioPassword,
-        name: fullName || businessName.trim(),
-      })
+      // 1. Verify OTP & sign up user account ONLY if unauthenticated (logged-in owners reuse their active session)
+      if (!isAuthenticated) {
+        const otpValid = await verifyEmailOtp(cleanStudioEmail, otpCode)
+        if (!otpValid) {
+          setLoading(false)
+          return
+        }
 
-      if (authRes.error) {
-        setError(authRes.error.message ?? (locale === 'vi' ? 'Đăng ký tài khoản thất bại' : 'Account creation failed'))
-        setLoading(false)
-        return
+        const authRes = await authClient.signUp.email({
+          email: cleanStudioEmail,
+          password: studioPassword,
+          name: fullName || businessName.trim(),
+        })
+
+        if (authRes.error) {
+          setError(authRes.error.message ?? (locale === 'vi' ? 'Đăng ký tài khoản thất bại' : 'Account creation failed'))
+          setLoading(false)
+          return
+        }
+
+        // Strict session-identity guard: never create the studio under a stale/missing session cookie
+        if (!authRes.data?.token) {
+          setError(
+            locale === 'vi'
+              ? 'Email chưa được xác thực hoàn tất để tạo phiên đăng nhập mới. Vui lòng thử gửi lại mã xác thực.'
+              : 'Email verification did not establish a new session. Please resend the verification code and try again.'
+          )
+          setLoading(false)
+          return
+        }
       }
 
-      // 2. Register studio organization with all collected details
+      // 2. Register studio organization with all collected details + expectedOwnerEmail guard
       const orgRes = await fetch('/api/auth/register-organization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -511,11 +727,13 @@ function RegisterContent() {
           slug: slug.trim().toLowerCase(),
           timezone,
           currency,
+          locale: locale === 'en' ? 'en' : 'vi-VN',
           industry,
           employeeCount,
           leadSource,
           phone: phone.trim(),
           website: website.trim(),
+          expectedOwnerEmail: cleanStudioEmail || undefined,
         }),
       })
 
@@ -563,7 +781,7 @@ function RegisterContent() {
           ? `${cleanSlug}.localhost${port}`
           : `${cleanSlug}.${process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'stuvin.com'}`
 
-        window.location.href = handoffToken
+        window.location.href = isLocalhost && handoffToken
           ? `${protocol}//${targetHost}/api/auth/session-handoff?token=${encodeURIComponent(handoffToken)}&redirect=${encodeURIComponent(targetPath)}`
           : `${protocol}//${targetHost}${targetPath}`
       }, 1500)
@@ -595,7 +813,25 @@ function RegisterContent() {
       >
         {/* Top Bar with Back and Language Switcher */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-          {accountType !== 'CHOOSE' ? (
+          {isAuthenticated ? (
+            <Link
+              href="/workspace-selector"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                color: '#94A3B8',
+                fontSize: '13px',
+                fontWeight: 500,
+                textDecoration: 'none',
+                padding: '4px 0',
+                transition: 'color 150ms',
+              }}
+            >
+              <ArrowLeft size={14} weight="bold" />
+              <span>{locale === 'vi' ? 'Quay lại Workspace' : 'Back to Workspaces'}</span>
+            </Link>
+          ) : accountType !== 'CHOOSE' ? (
             <button
               type="button"
               onClick={() => {
@@ -853,6 +1089,31 @@ function RegisterContent() {
                 boxShadow: '0 20px 40px rgba(0, 0, 0, 0.4)',
               }}
             >
+              {refParam && (
+                <div
+                  style={{
+                    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                    borderRadius: '8px',
+                    padding: '10px 14px',
+                    color: '#6EE7B7',
+                    fontSize: '12.5px',
+                    marginBottom: '16px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                  }}
+                >
+                  <span>
+                    {locale === 'vi' ? 'Đang áp dụng mã giới thiệu STUVIN' : 'Applying STUVIN referral code'}
+                  </span>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#ECFDF5' }}>
+                    {refParam}
+                  </span>
+                </div>
+              )}
+
               {error && (
                 <div
                   style={{
@@ -978,6 +1239,15 @@ function RegisterContent() {
                     />
                     <button
                       type="button"
+                      aria-label={
+                        showCustPassword
+                          ? locale === 'vi'
+                            ? 'Ẩn mật khẩu'
+                            : 'Hide password'
+                          : locale === 'vi'
+                            ? 'Hiện mật khẩu'
+                            : 'Show password'
+                      }
                       onClick={() => setShowCustPassword(!showCustPassword)}
                       style={{
                         position: 'absolute',
@@ -1024,20 +1294,107 @@ function RegisterContent() {
                   )}
                 </p>
 
+                {/* Inline 5-Digit Email OTP Verification Panel (Customer) */}
+                {otpFlow === 'CUSTOMER' && otpEmail === custEmail.trim().toLowerCase() && (
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(79, 70, 229, 0.14)',
+                      border: '1px solid rgba(129, 140, 248, 0.35)',
+                      borderRadius: '10px',
+                      padding: '14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                    }}
+                  >
+                    <p style={{ margin: 0, fontSize: '12.5px', color: '#E0E7FF', lineHeight: 1.5 }}>
+                      {otpInfo ||
+                        (locale === 'vi'
+                          ? `Nhập mã xác thực 5 chữ số đã gửi tới ${otpEmail}:`
+                          : `Enter the 5-digit verification code sent to ${otpEmail}:`)}
+                    </p>
+                    <input
+                      id="cust-otp-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={5}
+                      required
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                      placeholder="12345"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                        border: '1px solid rgba(129, 140, 248, 0.5)',
+                        borderRadius: '8px',
+                        color: 'white',
+                        fontSize: '18px',
+                        fontWeight: 700,
+                        letterSpacing: '0.35em',
+                        textAlign: 'center',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                      <button
+                        type="button"
+                        disabled={otpSending || otpCooldown > 0}
+                        onClick={() => void requestEmailOtp(custEmail, 'CUSTOMER')}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: otpCooldown > 0 ? '#94A3B8' : '#A5B4FC',
+                          cursor: otpCooldown > 0 ? 'not-allowed' : 'pointer',
+                          padding: 0,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {otpCooldown > 0
+                          ? locale === 'vi'
+                            ? `Gửi lại mã (${otpCooldown}s)`
+                            : `Resend code (${otpCooldown}s)`
+                          : locale === 'vi'
+                            ? 'Gửi lại mã xác thực'
+                            : 'Resend code'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpFlow(null)
+                          setOtpCode('')
+                          setOtpInfo('')
+                        }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: '#94A3B8',
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      >
+                        {locale === 'vi' ? 'Đổi email' : 'Change email'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Submit Button */}
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || otpSending}
                   style={{
                     width: '100%',
                     padding: '11px',
-                    backgroundColor: loading ? '#4338CA' : '#4F46E5',
+                    backgroundColor: loading || otpSending ? '#4338CA' : '#4F46E5',
                     border: 'none',
                     borderRadius: '8px',
                     color: 'white',
                     fontSize: '14.5px',
                     fontWeight: 600,
-                    cursor: loading ? 'not-allowed' : 'pointer',
+                    cursor: loading || otpSending ? 'not-allowed' : 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -1046,18 +1403,41 @@ function RegisterContent() {
                   }}
                 >
                   <Lock size={15} weight="bold" />
-                  <span>{loading ? t('customerSubmitting') : t('customerSubmit')}</span>
-                  {!loading && <ArrowRight size={16} weight="bold" />}
+                  <span>
+                    {otpSending
+                      ? locale === 'vi'
+                        ? 'Đang gửi mã xác thực...'
+                        : 'Sending verification code...'
+                      : loading
+                        ? t('customerSubmitting')
+                        : otpFlow === 'CUSTOMER' && otpEmail === custEmail.trim().toLowerCase()
+                          ? locale === 'vi'
+                            ? 'Xác nhận mã & Hoàn tất đăng ký'
+                            : 'Verify code & Complete sign up'
+                          : locale === 'vi'
+                            ? 'Gửi mã xác thực Email'
+                            : 'Send verification code'}
+                  </span>
+                  {!loading && !otpSending && <ArrowRight size={16} weight="bold" />}
                 </button>
               </form>
             </div>
 
-            <p style={{ textAlign: 'center', color: '#94A3B8', fontSize: '13.5px', marginTop: '20px' }}>
-              {t('alreadyHaveAccount')}{' '}
-              <Link href="/login" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'none' }}>
-                {t('loginHere')}
-              </Link>
-            </p>
+            {isAuthenticated ? (
+              <p style={{ textAlign: 'center', color: '#94A3B8', fontSize: '13.5px', marginTop: '20px' }}>
+                {locale === 'vi' ? 'Muốn quay lại không gian đã có?' : 'Want to return to an existing workspace?'}{' '}
+                <Link href="/workspace-selector" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'none' }}>
+                  {locale === 'vi' ? 'Mở danh sách Workspace' : 'Open Workspace Selector'}
+                </Link>
+              </p>
+            ) : (
+              <p style={{ textAlign: 'center', color: '#94A3B8', fontSize: '13.5px', marginTop: '20px' }}>
+                {t('alreadyHaveAccount')}{' '}
+                <Link href="/login" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'none' }}>
+                  {t('loginHere')}
+                </Link>
+              </p>
+            )}
           </div>
         )}
 
@@ -1158,6 +1538,53 @@ function RegisterContent() {
                     {locale === 'vi' ? 'Dùng Free trước' : 'Start Free instead'}
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Signed-in Owner Context Banner */}
+            {isAuthenticated && signedInUser && studioTab !== 4 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                  marginBottom: '14px',
+                  padding: '11px 14px',
+                  borderRadius: '12px',
+                  background: 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid rgba(52, 211, 153, 0.35)',
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ color: '#A7F3D0', fontSize: '12.5px', fontWeight: 700 }}>
+                    {locale === 'vi'
+                      ? 'Đang tạo Studio mới cho tài khoản hiện tại'
+                      : 'Creating a new Studio under your signed-in account'}
+                  </div>
+                  <div style={{ color: '#D1FAE5', fontSize: '12px', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {signedInUser.name ? `${signedInUser.name} · ` : ''}{signedInUser.email}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={switchingAccount}
+                  onClick={handleSwitchAccountForRegister}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: '1px solid rgba(167, 243, 208, 0.35)',
+                    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+                    color: '#D1FAE5',
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    cursor: switchingAccount ? 'wait' : 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  {locale === 'vi' ? 'Đổi tài khoản' : 'Switch account'}
+                </button>
               </div>
             )}
 
@@ -1295,7 +1722,13 @@ function RegisterContent() {
                     3
                   </div>
                   <span style={{ fontSize: '12px', color: studioTab >= 3 ? 'white' : '#64748B', fontWeight: studioTab === 3 ? 600 : 400 }}>
-                    {locale === 'vi' ? 'Tài khoản' : 'Account'}
+                    {isAuthenticated
+                      ? locale === 'vi'
+                        ? 'Liên hệ'
+                        : 'Contact'
+                      : locale === 'vi'
+                        ? 'Tài khoản'
+                        : 'Account'}
                   </span>
                 </button>
               </div>
@@ -1469,23 +1902,32 @@ function RegisterContent() {
                       </label>
                       {/* Realtime status indicator */}
                       <div style={{ fontSize: '11.5px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        {emailChecking && (
-                          <span style={{ color: '#94A3B8', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <CircleNotch size={13} className="animate-spin" />
-                            <span>{t('emailChecking')}</span>
-                          </span>
-                        )}
-                        {!emailChecking && studioEmail.includes('@') && emailExists === false && (
+                        {isAuthenticated ? (
                           <span style={{ color: '#34D399', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
                             <CheckCircle size={13} weight="fill" />
-                            <span>{t('emailAvailable')}</span>
+                            <span>{locale === 'vi' ? 'Tài khoản đang đăng nhập' : 'Signed-in account'}</span>
                           </span>
-                        )}
-                        {!emailChecking && emailExists === true && (
-                          <span style={{ color: '#F87171', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '3px' }}>
-                            <WarningCircle size={13} weight="fill" />
-                            <span>{t('emailTaken')}</span>
-                          </span>
+                        ) : (
+                          <>
+                            {emailChecking && (
+                              <span style={{ color: '#94A3B8', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <CircleNotch size={13} className="animate-spin" />
+                                <span>{t('emailChecking')}</span>
+                              </span>
+                            )}
+                            {!emailChecking && studioEmail.includes('@') && emailExists === false && (
+                              <span style={{ color: '#34D399', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '3px' }}>
+                                <CheckCircle size={13} weight="fill" />
+                                <span>{t('emailAvailable')}</span>
+                              </span>
+                            )}
+                            {!emailChecking && emailExists === true && (
+                              <span style={{ color: '#F87171', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '3px' }}>
+                                <WarningCircle size={13} weight="fill" />
+                                <span>{t('emailTaken')}</span>
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1493,28 +1935,34 @@ function RegisterContent() {
                       id="studio-email"
                       type="email"
                       required
+                      readOnly={isAuthenticated}
                       value={studioEmail}
-                      onChange={(e) => setStudioEmail(e.target.value)}
+                      onChange={(e) => {
+                        if (!isAuthenticated) setStudioEmail(e.target.value)
+                      }}
                       placeholder="owner@yourstudio.com"
                       style={{
                         width: '100%',
                         padding: '10px 12px',
-                        backgroundColor: 'rgba(15, 23, 42, 0.8)',
+                        backgroundColor: isAuthenticated ? 'rgba(15, 23, 42, 0.5)' : 'rgba(15, 23, 42, 0.8)',
                         border: `1px solid ${
-                          emailExists
+                          isAuthenticated
+                            ? '#10B981'
+                            : emailExists
                             ? '#EF4444'
                             : studioEmail.includes('@') && emailExists === false
                             ? '#10B981'
                             : 'rgba(255, 255, 255, 0.15)'
                         }`,
                         borderRadius: '8px',
-                        color: 'white',
+                        color: isAuthenticated ? '#CBD5E1' : 'white',
                         fontSize: '14px',
                         outline: 'none',
                         boxSizing: 'border-box',
+                        cursor: isAuthenticated ? 'not-allowed' : 'text',
                       }}
                     />
-                    {emailExists && (
+                    {!isAuthenticated && emailExists && (
                       <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#F87171', lineHeight: 1.4 }}>
                         {locale === 'vi' ? (
                           <>
@@ -1677,7 +2125,7 @@ function RegisterContent() {
                     >
                       {INDUSTRY_OPTIONS.map((item) => (
                         <option key={item.value} value={item.value}>
-                          {item.label}
+                          {locale === 'vi' ? item.labelVi : item.labelEn}
                         </option>
                       ))}
                     </select>
@@ -1705,7 +2153,7 @@ function RegisterContent() {
                     >
                       {EMPLOYEE_OPTIONS.map((item) => (
                         <option key={item.value} value={item.value}>
-                          {item.label}
+                          {locale === 'vi' ? item.labelVi : item.labelEn}
                         </option>
                       ))}
                     </select>
@@ -1733,7 +2181,7 @@ function RegisterContent() {
                     >
                       {LEAD_SOURCE_OPTIONS.map((item) => (
                         <option key={item.value} value={item.value}>
-                          {item.label}
+                          {locale === 'vi' ? item.labelVi : item.labelEn}
                         </option>
                       ))}
                     </select>
@@ -1854,104 +2302,117 @@ function RegisterContent() {
                     </div>
                   </div>
 
-                  {/* First name & Last name */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  {/* First name & Last name (only required for new accounts; pre-filled for signed-in users) */}
+                  {!isAuthenticated && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#CBD5E1', marginBottom: '6px' }}>
+                          {t('firstNameLabel')}
+                        </label>
+                        <input
+                          id="studio-first-name"
+                          type="text"
+                          required
+                          value={ownerFirstName}
+                          onChange={(e) => setOwnerFirstName(e.target.value)}
+                          placeholder={t('firstNamePlaceholder')}
+                          style={{
+                            width: '100%',
+                            padding: '10px 12px',
+                            backgroundColor: 'rgba(15, 23, 42, 0.8)',
+                            border: '1px solid rgba(255, 255, 255, 0.15)',
+                            borderRadius: '8px',
+                            color: 'white',
+                            fontSize: '14px',
+                            outline: 'none',
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#CBD5E1', marginBottom: '6px' }}>
+                          {t('lastNameLabel')}
+                        </label>
+                        <input
+                          id="studio-last-name"
+                          type="text"
+                          required
+                          value={ownerLastName}
+                          onChange={(e) => setOwnerLastName(e.target.value)}
+                          placeholder={t('lastNamePlaceholder')}
+                          style={{
+                            width: '100%',
+                            padding: '10px 12px',
+                            backgroundColor: 'rgba(15, 23, 42, 0.8)',
+                            border: '1px solid rgba(255, 255, 255, 0.15)',
+                            borderRadius: '8px',
+                            color: 'white',
+                            fontSize: '14px',
+                            outline: 'none',
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Password (only required for new accounts) */}
+                  {!isAuthenticated && (
                     <div>
                       <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#CBD5E1', marginBottom: '6px' }}>
-                        {t('firstNameLabel')}
+                        {t('passwordLabel')}
                       </label>
-                      <input
-                        id="studio-first-name"
-                        type="text"
-                        required
-                        value={ownerFirstName}
-                        onChange={(e) => setOwnerFirstName(e.target.value)}
-                        placeholder={t('firstNamePlaceholder')}
-                        style={{
-                          width: '100%',
-                          padding: '10px 12px',
-                          backgroundColor: 'rgba(15, 23, 42, 0.8)',
-                          border: '1px solid rgba(255, 255, 255, 0.15)',
-                          borderRadius: '8px',
-                          color: 'white',
-                          fontSize: '14px',
-                          outline: 'none',
-                          boxSizing: 'border-box',
-                        }}
-                      />
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          id="studio-password"
+                          type={showStudioPassword ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          value={studioPassword}
+                          onChange={(e) => setStudioPassword(e.target.value)}
+                          placeholder={t('passwordPlaceholder')}
+                          style={{
+                            width: '100%',
+                            padding: '10px 40px 10px 12px',
+                            backgroundColor: 'rgba(15, 23, 42, 0.8)',
+                            border: '1px solid rgba(255, 255, 255, 0.15)',
+                            borderRadius: '8px',
+                            color: 'white',
+                            fontSize: '14px',
+                            outline: 'none',
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                        <button
+                          type="button"
+                          aria-label={
+                            showStudioPassword
+                              ? locale === 'vi'
+                                ? 'Ẩn mật khẩu'
+                                : 'Hide password'
+                              : locale === 'vi'
+                                ? 'Hiện mật khẩu'
+                                : 'Show password'
+                          }
+                          onClick={() => setShowStudioPassword(!showStudioPassword)}
+                          style={{
+                            position: 'absolute',
+                            right: '12px',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            background: 'none',
+                            border: 'none',
+                            color: '#94A3B8',
+                            cursor: 'pointer',
+                            padding: '4px',
+                          }}
+                        >
+                          {showStudioPassword ? <EyeSlash size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
                     </div>
-
-                    <div>
-                      <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#CBD5E1', marginBottom: '6px' }}>
-                        {t('lastNameLabel')}
-                      </label>
-                      <input
-                        id="studio-last-name"
-                        type="text"
-                        required
-                        value={ownerLastName}
-                        onChange={(e) => setOwnerLastName(e.target.value)}
-                        placeholder={t('lastNamePlaceholder')}
-                        style={{
-                          width: '100%',
-                          padding: '10px 12px',
-                          backgroundColor: 'rgba(15, 23, 42, 0.8)',
-                          border: '1px solid rgba(255, 255, 255, 0.15)',
-                          borderRadius: '8px',
-                          color: 'white',
-                          fontSize: '14px',
-                          outline: 'none',
-                          boxSizing: 'border-box',
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Password */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, color: '#CBD5E1', marginBottom: '6px' }}>
-                      {t('passwordLabel')}
-                    </label>
-                    <div style={{ position: 'relative' }}>
-                      <input
-                        id="studio-password"
-                        type={showStudioPassword ? 'text' : 'password'}
-                        required
-                        minLength={8}
-                        value={studioPassword}
-                        onChange={(e) => setStudioPassword(e.target.value)}
-                        placeholder={t('passwordPlaceholder')}
-                        style={{
-                          width: '100%',
-                          padding: '10px 40px 10px 12px',
-                          backgroundColor: 'rgba(15, 23, 42, 0.8)',
-                          border: '1px solid rgba(255, 255, 255, 0.15)',
-                          borderRadius: '8px',
-                          color: 'white',
-                          fontSize: '14px',
-                          outline: 'none',
-                          boxSizing: 'border-box',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowStudioPassword(!showStudioPassword)}
-                        style={{
-                          position: 'absolute',
-                          right: '12px',
-                          top: '50%',
-                          transform: 'translateY(-50%)',
-                          background: 'none',
-                          border: 'none',
-                          color: '#94A3B8',
-                          cursor: 'pointer',
-                          padding: '4px',
-                        }}
-                      >
-                        {showStudioPassword ? <EyeSlash size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Extra notes: No credit card required & Terms */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', margin: '4px 0 2px' }}>
@@ -1987,11 +2448,99 @@ function RegisterContent() {
                     </p>
                   </div>
 
+                  {/* Inline 5-Digit Email OTP Verification Panel (New Studio Owner) */}
+                  {!isAuthenticated && otpFlow === 'STUDIO' && otpEmail === studioEmail.trim().toLowerCase() && (
+                    <div
+                      style={{
+                        backgroundColor: 'rgba(79, 70, 229, 0.14)',
+                        border: '1px solid rgba(129, 140, 248, 0.35)',
+                        borderRadius: '10px',
+                        padding: '14px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                      }}
+                    >
+                      <p style={{ margin: 0, fontSize: '12.5px', color: '#E0E7FF', lineHeight: 1.5 }}>
+                        {otpInfo ||
+                          (locale === 'vi'
+                            ? `Nhập mã xác thực 5 chữ số đã gửi tới ${otpEmail} để kích hoạt tài khoản STUVIN:`
+                            : `Enter the 5-digit verification code sent to ${otpEmail} to activate your STUVIN account:`)}
+                      </p>
+                      <input
+                        id="studio-otp-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={5}
+                        required
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                        placeholder="12345"
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                          border: '1px solid rgba(129, 140, 248, 0.5)',
+                          borderRadius: '8px',
+                          color: 'white',
+                          fontSize: '18px',
+                          fontWeight: 700,
+                          letterSpacing: '0.35em',
+                          textAlign: 'center',
+                          outline: 'none',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                        <button
+                          type="button"
+                          disabled={otpSending || otpCooldown > 0}
+                          onClick={() => void requestEmailOtp(studioEmail, 'STUDIO')}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: otpCooldown > 0 ? '#94A3B8' : '#A5B4FC',
+                            cursor: otpCooldown > 0 ? 'not-allowed' : 'pointer',
+                            padding: 0,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {otpCooldown > 0
+                            ? locale === 'vi'
+                              ? `Gửi lại mã (${otpCooldown}s)`
+                              : `Resend code (${otpCooldown}s)`
+                            : locale === 'vi'
+                              ? 'Gửi lại mã xác thực'
+                              : 'Resend code'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOtpFlow(null)
+                            setOtpCode('')
+                            setOtpInfo('')
+                            setStudioTab(1)
+                          }}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#94A3B8',
+                            cursor: 'pointer',
+                            padding: 0,
+                          }}
+                        >
+                          {locale === 'vi' ? 'Đổi email ở Bước 1' : 'Change email in Step 1'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Actions: Back & Submit */}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '12px', marginTop: '6px' }}>
                     <button
                       type="button"
-                      disabled={loading}
+                      disabled={loading || otpSending}
                       onClick={() => {
                         setError('')
                         setStudioTab(2)
@@ -2004,7 +2553,7 @@ function RegisterContent() {
                         color: '#CBD5E1',
                         fontSize: '14px',
                         fontWeight: 500,
-                        cursor: loading ? 'not-allowed' : 'pointer',
+                        cursor: loading || otpSending ? 'not-allowed' : 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -2020,16 +2569,16 @@ function RegisterContent() {
 
                     <button
                       type="submit"
-                      disabled={loading}
+                      disabled={loading || otpSending}
                       style={{
                         padding: '11px',
-                        backgroundColor: loading ? '#4338CA' : '#4F46E5',
+                        backgroundColor: loading || otpSending ? '#4338CA' : '#4F46E5',
                         border: 'none',
                         borderRadius: '8px',
                         color: 'white',
                         fontSize: '14.5px',
                         fontWeight: 600,
-                        cursor: loading ? 'not-allowed' : 'pointer',
+                        cursor: loading || otpSending ? 'not-allowed' : 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -2040,7 +2589,12 @@ function RegisterContent() {
                       onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#4338CA')}
                       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#4F46E5')}
                     >
-                      {loading ? (
+                      {otpSending ? (
+                        <>
+                          <CircleNotch size={16} className="animate-spin" />
+                          <span>{locale === 'vi' ? 'Đang gửi mã xác thực...' : 'Sending code...'}</span>
+                        </>
+                      ) : loading ? (
                         <>
                           <CircleNotch size={16} className="animate-spin" />
                           <span>{t('submittingStudio')}</span>
@@ -2048,7 +2602,17 @@ function RegisterContent() {
                       ) : (
                         <>
                           <Sparkle size={16} weight="fill" />
-                          <span>{t('submitStudio')}</span>
+                          <span>
+                            {!isAuthenticated && (otpFlow !== 'STUDIO' || otpEmail !== studioEmail.trim().toLowerCase())
+                              ? locale === 'vi'
+                                ? 'Gửi mã xác thực & Tạo Studio'
+                                : 'Verify Email & Launch Studio'
+                              : !isAuthenticated
+                                ? locale === 'vi'
+                                  ? 'Xác nhận mã & Khởi tạo Studio'
+                                  : 'Verify Code & Launch Studio'
+                                : t('submitStudio')}
+                          </span>
                         </>
                       )}
                     </button>
@@ -2090,12 +2654,21 @@ function RegisterContent() {
               )}
             </div>
 
-            <p style={{ textAlign: 'center', color: '#94A3B8', fontSize: '13.5px', marginTop: '20px' }}>
-              {t('alreadyHaveAccount')}{' '}
-              <Link href="/login" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'none' }}>
-                {t('loginHere')}
-              </Link>
-            </p>
+            {isAuthenticated ? (
+              <p style={{ textAlign: 'center', color: '#94A3B8', fontSize: '13.5px', marginTop: '20px' }}>
+                {locale === 'vi' ? 'Muốn quay lại không gian đã có?' : 'Want to return to an existing workspace?'}{' '}
+                <Link href="/workspace-selector" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'none' }}>
+                  {locale === 'vi' ? 'Mở danh sách Workspace' : 'Open Workspace Selector'}
+                </Link>
+              </p>
+            ) : (
+              <p style={{ textAlign: 'center', color: '#94A3B8', fontSize: '13.5px', marginTop: '20px' }}>
+                {t('alreadyHaveAccount')}{' '}
+                <Link href="/login" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'none' }}>
+                  {t('loginHere')}
+                </Link>
+              </p>
+            )}
           </div>
         )}
       </div>

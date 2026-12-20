@@ -13,8 +13,15 @@ import {
   type PlatformSubscription,
 } from '@stuvin/db'
 import * as stuvinAuth from '@stuvin/auth'
-import { resolveEffectivePlanTier, normalizePlanTier } from '@stuvin/auth'
+import { resolveEffectivePlanTier, normalizePlanTier, getPlanDefinition } from '@stuvin/auth'
 import { emitBillingSignal } from './billing-observability.ts'
+import {
+  calculateUpgradeProration,
+  classifyPlanTransition,
+  evaluateDowngradeQuotaImpact,
+  evaluateOverdueLifecycleStage,
+  toCanonicalPlanTier,
+} from './plan-transition-policy.ts'
 
 const getDb = () => platformPrisma ?? prisma
 
@@ -102,6 +109,8 @@ export interface PlatformVietQRAccount {
   bankCode: string
   bankAccount: string
   accountName: string
+  /** Optional SePay VA / sub-account prefix required in transfer memo (e.g. "TKPSTV") */
+  transferPrefix?: string
   isPrimary?: boolean
 }
 
@@ -179,8 +188,18 @@ export function parsePlatformVietQRAccount(value: unknown): PlatformVietQRAccoun
   }
   const id = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : `${bankCode}_${bankAccount.slice(-4)}`
   const label = typeof record.label === 'string' && record.label.trim() ? record.label.trim() : undefined
+  const rawPrefix = typeof record.transferPrefix === 'string' ? record.transferPrefix.trim().toUpperCase() : ''
+  const transferPrefix = rawPrefix && /^[A-Z0-9]{2,24}$/.test(rawPrefix) ? rawPrefix : undefined
   const isPrimary = record.isPrimary === true
-  return { id, ...(label ? { label } : {}), bankCode, bankAccount, accountName, ...(isPrimary ? { isPrimary: true } : {}) }
+  return {
+    id,
+    ...(label ? { label } : {}),
+    bankCode,
+    bankAccount,
+    accountName,
+    ...(transferPrefix ? { transferPrefix } : {}),
+    ...(isPrimary ? { isPrimary: true } : {}),
+  }
 }
 
 export function parsePlatformVietQRAccounts(value: unknown): PlatformVietQRAccount[] {
@@ -495,6 +514,20 @@ export function generatePaymentCode(): string {
 }
 
 /**
+ * Build canonical VietQR transfer memo. Prepends SePay VA prefix (e.g. "TKPSTV") when configured.
+ */
+export function buildVietQRTransferMemo(
+  paymentCode: string,
+  account?: PlatformVietQRAccount | null,
+): string {
+  const cleanCode = paymentCode.trim()
+  const prefix = account?.transferPrefix?.trim().toUpperCase()
+  if (!prefix) return cleanCode
+  if (cleanCode.toUpperCase().startsWith(prefix)) return cleanCode
+  return `${prefix} ${cleanCode}`
+}
+
+/**
  * Build VietQR transfer URL.
  */
 export function buildVietQRUrl(params: {
@@ -503,10 +536,11 @@ export function buildVietQRUrl(params: {
   account?: PlatformVietQRAccount | null
 }): string {
   const account = requireVietQRAccount(params.account)
+  const transferMemo = buildVietQRTransferMemo(params.paymentCode, account)
   const base = 'https://img.vietqr.io/image'
   const queryParams = new URLSearchParams({
     amount: String(params.amount),
-    addInfo: params.paymentCode,
+    addInfo: transferMemo,
     accountName: account.accountName,
   })
   return `${base}/${account.bankCode}-${account.bankAccount}-compact2.jpg?${queryParams.toString()}`
@@ -522,12 +556,13 @@ export function buildTransferInstructions(params: {
   account?: PlatformVietQRAccount | null
 }): string {
   const account = requireVietQRAccount(params.account)
+  const transferMemo = buildVietQRTransferMemo(params.paymentCode, account)
   return [
     `Ngân hàng: ${account.bankCode}`,
     `Số tài khoản: ${account.bankAccount}`,
     `Chủ tài khoản: ${account.accountName}`,
     `Số tiền: ${params.amount.toLocaleString('vi-VN')} ${params.currency ?? 'VND'}`,
-    `Nội dung chuyển khoản: ${params.paymentCode}`,
+    `Nội dung chuyển khoản: ${transferMemo}`,
   ].join('\n')
 }
 
@@ -556,7 +591,7 @@ export class StudioSubscriptionService {
    * Get studio subscription overview, card on file, and billing history from canonical Platform models.
    */
   static async getBillingOverview(organizationId: string) {
-    const [org, platformInvoices] = await Promise.all([
+    const [org, platformInvoices, locationsCount, studentsCount, staffCount, instructorsCount, quotaOverrides] = await Promise.all([
       getDb().organization.findUnique({
         where: { id: organizationId },
         select: {
@@ -575,13 +610,16 @@ export class StudioSubscriptionService {
               status: true,
               currentPeriodStart: true,
               currentPeriodEnd: true,
+              trialEndsAt: true,
               currentPaymentCode: true,
               preferredProvider: true,
+              billingExecutionMode: true,
               stripeSubscriptionId: true,
               pendingPlanTier: true,
               pendingPlanInvoiceId: true,
               pendingPlanEffectiveAt: true,
               cancelAtPeriodEnd: true,
+              canceledAt: true,
             },
           },
         },
@@ -604,13 +642,65 @@ export class StudioSubscriptionService {
           paidAt: true,
         },
       }),
+      typeof getDb().location?.count === 'function'
+        ? getDb().location.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().customerProfile?.count === 'function'
+        ? getDb().customerProfile.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().membership?.count === 'function'
+        ? getDb().membership.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().instructorProfile?.count === 'function'
+        ? getDb().instructorProfile.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().tenantQuotaOverride?.findMany === 'function'
+        ? getDb().tenantQuotaOverride.findMany({
+            where: {
+              organizationId,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+            },
+            select: { resourceKey: true, overrideLimit: true },
+          })
+        : Promise.resolve([]),
     ])
 
     if (!org) {
       return null
     }
 
-    const effectiveTier = resolveEffectivePlanTier(org)
+    // Normalize legacy aliases (ENTERPRISE -> SCALE, PROFESSIONAL -> PRO) so UI & catalog always align
+    const effectiveTier = normalizePlanTier(resolveEffectivePlanTier(org))
+    const planDef = getPlanDefinition(effectiveTier)
+    const overrideMap = new Map<string, number>()
+    for (const ov of quotaOverrides) {
+      overrideMap.set(ov.resourceKey, ov.overrideLimit)
+    }
+    const resolveLimit = (keys: string[], fallback: number): number => {
+      for (const k of keys) {
+        const val = overrideMap.get(k)
+        if (val !== undefined) return val
+      }
+      return fallback
+    }
+    const usageSummary = {
+      locations: {
+        used: locationsCount,
+        limit: resolveLimit(['locations', 'max_locations'], planDef.quotas.locations),
+      },
+      activeStudents: {
+        used: studentsCount,
+        limit: resolveLimit(['active_students', 'max_students', 'student'], planDef.quotas.active_students),
+      },
+      staffAccounts: {
+        used: staffCount,
+        limit: resolveLimit(['staff_accounts', 'max_staff', 'staff'], planDef.quotas.staff_accounts),
+      },
+      instructors: {
+        used: instructorsCount,
+        limit: resolveLimit(['instructors', 'teacher'], planDef.quotas.instructors),
+      },
+    }
     const settingsObj = (typeof org.settings === 'object' && org.settings !== null ? org.settings : {}) as Record<
       string,
       unknown
@@ -649,6 +739,9 @@ export class StudioSubscriptionService {
         dueAt: inv.dueAt ? inv.dueAt.toISOString() : null,
         paidAt: inv.paidAt ? inv.paidAt.toISOString() : null,
         paymentCode: inv.paymentCode,
+        transferMemo: canTransfer && inv.paymentCode
+          ? buildVietQRTransferMemo(inv.paymentCode, vietqrAccount)
+          : inv.paymentCode,
         provider: inv.provider,
         qrImageUrl: canTransfer
           ? buildVietQRUrl({ amount: amountNum, paymentCode: inv.paymentCode!, account: vietqrAccount })
@@ -679,6 +772,29 @@ export class StudioSubscriptionService {
       billingHistory = billingSettings.history as never
     }
 
+    const nowMs = Date.now()
+    const sub = org.platformSubscription
+    const normalizedSubTier = sub ? toCanonicalPlanTier(sub.planTier) : null
+    const normalizedPendingTier = sub?.pendingPlanTier ? toCanonicalPlanTier(sub.pendingPlanTier) : null
+    const daysRemaining = sub
+      ? Math.ceil((sub.currentPeriodEnd.getTime() - nowMs) / 86_400_000)
+      : null
+    const isPeriodExpired = Boolean(
+      sub && effectiveTier !== 'FREE' && sub.currentPeriodEnd.getTime() < nowMs,
+    )
+    const lifecycleStage = evaluateOverdueLifecycleStage({
+      planTier: effectiveTier,
+      status: sub?.status ?? 'ACTIVE',
+      currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+    })
+    const scheduledChange = (
+      typeof billingSettings.scheduledChange === 'object' && billingSettings.scheduledChange !== null
+        ? billingSettings.scheduledChange
+        : null
+    ) as { targetTier?: string; targetCycle?: string; effectiveAt?: string } | null
+    const isScheduledDowngrade = Boolean(sub?.pendingPlanTier && !sub?.pendingPlanInvoiceId)
+    const latestPaidInv = platformInvoices.find((inv) => inv.status === 'PAID')
+
     return {
       organization: {
         id: org.id,
@@ -687,23 +803,49 @@ export class StudioSubscriptionService {
         planTier: effectiveTier,
         currency: org.currency || 'USD',
       },
-      subscription: org.platformSubscription
+      subscription: sub && normalizedSubTier
         ? {
-            id: org.platformSubscription.id,
-            planId: org.platformSubscription.planTier.toLowerCase(),
-            planTier: org.platformSubscription.planTier,
-            status: org.platformSubscription.status,
-            pendingPlanTier: org.platformSubscription.pendingPlanTier ?? null,
-            pendingPlanInvoiceId: org.platformSubscription.pendingPlanInvoiceId ?? null,
-            pendingPlanEffectiveAt: org.platformSubscription.pendingPlanEffectiveAt?.toISOString() ?? null,
-            billingCycle: org.platformSubscription.billingCycle,
-            preferredProvider: org.platformSubscription.preferredProvider ?? null,
-            autoRenewActive: Boolean(org.platformSubscription.stripeSubscriptionId),
-            currentPeriodStart: org.platformSubscription.currentPeriodStart.toISOString(),
-            currentPeriodEnd: org.platformSubscription.currentPeriodEnd.toISOString(),
-            currentPaymentCode: org.platformSubscription.currentPaymentCode,
+            id: sub.id,
+            planId: normalizedSubTier.toLowerCase(),
+            planTier: normalizedSubTier,
+            rawPlanTier: sub.planTier,
+            status: sub.status,
+            pendingPlanTier: normalizedPendingTier,
+            pendingPlanInvoiceId: sub.pendingPlanInvoiceId ?? null,
+            pendingPlanEffectiveAt: sub.pendingPlanEffectiveAt?.toISOString() ?? null,
+            isScheduledDowngrade,
+            scheduledBillingCycle:
+              scheduledChange?.targetCycle === 'YEARLY'
+                ? 'YEARLY'
+                : scheduledChange?.targetCycle === 'MONTHLY'
+                  ? 'MONTHLY'
+                  : null,
+            billingCycle: sub.billingCycle,
+            preferredProvider: sub.preferredProvider ?? null,
+            billingExecutionMode: sub.billingExecutionMode ?? null,
+            autoRenewActive: Boolean(sub.stripeSubscriptionId),
+            cancelAtPeriodEnd: Boolean(sub.cancelAtPeriodEnd),
+            canceledAt: sub.canceledAt?.toISOString() ?? null,
+            trialEndsAt: sub.trialEndsAt?.toISOString() ?? null,
+            currentPeriodStart: sub.currentPeriodStart.toISOString(),
+            currentPeriodEnd: sub.currentPeriodEnd.toISOString(),
+            daysRemaining,
+            isPeriodExpired,
+            lifecycle: lifecycleStage,
+            currentPaymentCode: sub.currentPaymentCode,
+            lastPaidInvoice: latestPaidInv
+              ? {
+                  id: latestPaidInv.id,
+                  amount: Number(latestPaidInv.amount),
+                  currency: latestPaidInv.currency,
+                  paidAt: (latestPaidInv.paidAt ?? latestPaidInv.createdAt).toISOString(),
+                  provider: latestPaidInv.provider,
+                  paymentCode: latestPaidInv.paymentCode,
+                }
+              : null,
           }
         : null,
+      usageSummary,
       card: null,
       paymentGateways: {
         stripe: billingConfig.stripeReady,
@@ -807,8 +949,8 @@ export class StudioSubscriptionService {
           priceMonthlyUSD: PLAN_PRICING_USD.FREE,
           priceAnnualUSD: PLAN_PRICING_ANNUAL_USD.FREE,
           priceAnnualMonthlyUSD: 0,
-          description: catalog?.FREE?.description ?? 'Dành cho HLV cá nhân, CLB nhỏ và dùng thử trên STUVIN Cloud',
-          descriptionEn: catalog?.FREE?.descriptionEn ?? 'For solo instructors, small clubs, and testing on STUVIN Cloud',
+          description: catalog?.FREE?.description ?? 'Dành cho HLV cá nhân và CLB nhỏ — Miễn phí trọn đời trên STUVIN Cloud',
+          descriptionEn: catalog?.FREE?.descriptionEn ?? 'For solo instructors and small clubs — Free forever on STUVIN Cloud',
         },
         {
           id: 'starter',
@@ -949,8 +1091,93 @@ export class StudioSubscriptionService {
   }
 
   /**
-   * Process tier upgrade with atomic PlatformSubscription, synchronized planTier projection,
-   * and canonical PlatformInvoice creation.
+   * Preview any plan or billing cycle change (upgrade, downgrade, renewal, cycle switch)
+   * with real-time proration credit and quota impact analysis.
+   */
+  static async previewPlanChange(
+    organizationId: string,
+    params: { targetTier: string; targetCycle?: BillingCycle | string | undefined },
+  ) {
+    const [org, locationsCount, studentsCount, staffCount, instructorsCount] = await Promise.all([
+      getDb().organization.findUnique({
+        where: { id: organizationId },
+        include: { platformSubscription: true },
+      }),
+      typeof getDb().location?.count === 'function'
+        ? getDb().location.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().customerProfile?.count === 'function'
+        ? getDb().customerProfile.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().membership?.count === 'function'
+        ? getDb().membership.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().instructorProfile?.count === 'function'
+        ? getDb().instructorProfile.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+    ])
+
+    if (!org) return null
+
+    const sub = org.platformSubscription
+    const now = new Date()
+    const currentTier = sub ? toCanonicalPlanTier(sub.planTier) : toCanonicalPlanTier(org.planTier)
+    const targetTier = toCanonicalPlanTier(params.targetTier)
+    const targetCycle: 'MONTHLY' | 'YEARLY' =
+      targetTier === 'FREE'
+        ? 'MONTHLY'
+        : String(params.targetCycle || 'MONTHLY').toUpperCase() === 'YEARLY'
+          ? 'YEARLY'
+          : 'MONTHLY'
+
+    const classification = classifyPlanTransition({
+      currentTier,
+      currentCycle: sub?.billingCycle ?? 'MONTHLY',
+      currentStatus: sub?.status ?? 'ACTIVE',
+      currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+      targetTier,
+      targetCycle,
+      now,
+    })
+
+    const proration = calculateUpgradeProration({
+      fromTier: classification.fromTier,
+      fromCycle: classification.fromCycle,
+      toTier: classification.toTier,
+      toCycle: classification.toCycle,
+      currentPeriodStart: sub?.currentPeriodStart ?? null,
+      currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+      eligibleForProration: classification.eligibleForProration,
+      now,
+    })
+
+    const quotaImpact = evaluateDowngradeQuotaImpact(
+      {
+        locations: locationsCount,
+        activeStudents: studentsCount,
+        staffAccounts: staffCount,
+        instructors: instructorsCount,
+      },
+      targetTier,
+    )
+
+    const effectiveAt =
+      classification.appliesAtPeriodEnd && sub?.currentPeriodEnd
+        ? sub.currentPeriodEnd.toISOString()
+        : now.toISOString()
+
+    return {
+      organizationId: org.id,
+      classification,
+      proration,
+      quotaImpact,
+      effectiveAt,
+    }
+  }
+
+  /**
+   * Process any plan/cycle transition (Upgrade, Renewal, Cycle Upgrade, Scheduled Downgrade,
+   * Scheduled Cycle Downgrade, Immediate Downgrade to Free when expired, or Immediate Downgrade Checkout).
    * STRICT INVARIANT: ZERO writes to legacy `Subscription` or `settings.billing.history`.
    */
   static async processTierUpgrade(
@@ -961,6 +1188,7 @@ export class StudioSubscriptionService {
       billingCycle?: BillingCycle | undefined
       preferredProvider?: PlatformPaymentProvider | undefined
       vietqrAccountId?: string | undefined
+      actorId?: string | undefined
       stripeClient?: {
         invoices: {
           retrieve: (id: string) => Promise<{ status: string | null }>
@@ -969,34 +1197,35 @@ export class StudioSubscriptionService {
       }
     },
   ) {
-    const org = await getDb().organization.findUnique({
-      where: { id: organizationId },
-      include: { platformSubscription: true },
-    })
+    const [org, locationsCount, studentsCount, staffCount, instructorsCount] = await Promise.all([
+      getDb().organization.findUnique({
+        where: { id: organizationId },
+        include: { platformSubscription: true },
+      }),
+      typeof getDb().location?.count === 'function'
+        ? getDb().location.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().customerProfile?.count === 'function'
+        ? getDb().customerProfile.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().membership?.count === 'function'
+        ? getDb().membership.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+      typeof getDb().instructorProfile?.count === 'function'
+        ? getDb().instructorProfile.count({ where: { organizationId, deletedAt: null } })
+        : Promise.resolve(0),
+    ])
 
     if (!org) {
       return null
     }
 
-    const normalizedTier = String(data.tier || data.planId || 'STARTER').toUpperCase()
-    let targetTier: PlanTier = 'STARTER'
-    let planName = 'Starter'
-
-    if (normalizedTier === 'BUSINESS' || normalizedTier === 'PROFESSIONAL' || normalizedTier === 'PRO') {
-      targetTier = 'PRO'
-      planName = 'Pro'
-    } else if (normalizedTier === 'ENTERPRISE' || normalizedTier === 'SCALE') {
-      targetTier = 'SCALE'
-      planName = 'Scale'
-    } else if (normalizedTier === 'FREE') {
-      targetTier = 'FREE'
-      planName = 'Free'
-    }
-
-    const targetCycle: BillingCycle = data.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'
+    const targetTier = toCanonicalPlanTier(String(data.tier || data.planId || 'STARTER'))
+    const planDef = getPlanDefinition(targetTier)
+    const planName = planDef.displayName
+    const targetCycle: 'MONTHLY' | 'YEARLY' =
+      targetTier === 'FREE' ? 'MONTHLY' : data.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'
     const isYearly = targetCycle === 'YEARLY'
-    const amountVND = isYearly ? PLAN_PRICING_ANNUAL_VND[targetTier] : PLAN_PRICING_VND[targetTier]
-    const amountUSD = isYearly ? PLAN_PRICING_ANNUAL_USD[targetTier] : PLAN_PRICING_USD[targetTier]
     const now = new Date()
     const periodEnd = new Date(now)
     if (isYearly) {
@@ -1006,26 +1235,48 @@ export class StudioSubscriptionService {
     }
     const dueAt = new Date(now)
     dueAt.setDate(dueAt.getDate() + 7)
-    const invoiceLabel = isYearly
-      ? `STUVIN Studio ${planName} Plan - 1 Year (Save 20%)`
-      : `STUVIN Studio ${planName} Plan - 1 Month`
 
     const existingSub = org.platformSubscription
-    const currentTier = existingSub ? normalizePlanTier(existingSub.planTier) : null
-    if (
-      existingSub &&
-      currentTier === targetTier &&
-      (existingSub.billingCycle ?? 'MONTHLY') === targetCycle &&
-      existingSub.status === 'ACTIVE' &&
-      new Date(existingSub.currentPeriodEnd) > now
-    ) {
+    const currentCanonicalTier = existingSub
+      ? toCanonicalPlanTier(existingSub.planTier)
+      : toCanonicalPlanTier(org.planTier)
+
+    const classification = classifyPlanTransition({
+      currentTier: currentCanonicalTier,
+      currentCycle: existingSub?.billingCycle ?? 'MONTHLY',
+      currentStatus: existingSub?.status ?? 'ACTIVE',
+      currentPeriodEnd: existingSub?.currentPeriodEnd ?? null,
+      targetTier,
+      targetCycle,
+      now,
+    })
+
+    const quotaImpact = evaluateDowngradeQuotaImpact(
+      {
+        locations: locationsCount,
+        activeStudents: studentsCount,
+        staffAccounts: staffCount,
+        instructors: instructorsCount,
+      },
+      targetTier,
+    )
+
+    // 1. NO_OP: Already active on exact tier & cycle (if a scheduled downgrade was pending, cancel it cleanly)
+    if (classification.kind === 'NO_OP' && existingSub) {
+      if (existingSub.pendingPlanTier && !existingSub.pendingPlanInvoiceId) {
+        await StudioSubscriptionService.cancelPendingUpgrade(org.id)
+      }
       return {
         alreadyActive: true,
+        scheduled: false,
+        immediateDowngrade: false,
+        activatedImmediately: false,
+        transitionKind: classification.kind,
         planTier: targetTier,
         subscription: {
           id: existingSub.id,
-          planId: existingSub.planTier.toLowerCase(),
-          planTier: existingSub.planTier,
+          planId: targetTier.toLowerCase(),
+          planTier: targetTier,
           status: existingSub.status,
           currentPeriodStart: existingSub.currentPeriodStart.toISOString(),
           currentPeriodEnd: existingSub.currentPeriodEnd.toISOString(),
@@ -1035,29 +1286,88 @@ export class StudioSubscriptionService {
       }
     }
 
-    // Handle FREE tier
-    if (targetTier === 'FREE') {
+    // 2. SCHEDULED_DOWNGRADE or SCHEDULED_CYCLE_DOWNGRADE (active unexpired paid plan -> lower tier or YEARLY -> MONTHLY)
+    if (
+      (classification.kind === 'SCHEDULED_DOWNGRADE' || classification.kind === 'SCHEDULED_CYCLE_DOWNGRADE') &&
+      existingSub
+    ) {
+      const effectiveAt = new Date(existingSub.currentPeriodEnd)
       const updatedSub = await getDb().$transaction(async (tx) => {
-        const sub = await tx.platformSubscription.upsert({
-          where: { organizationId: org.id },
-          create: {
-            organizationId: org.id,
-            planTier: 'FREE',
-            status: 'ACTIVE',
-            currentPeriodStart: now,
-            currentPeriodEnd: periodEnd,
-          },
-          update: {
-            planTier: 'FREE',
-            status: 'ACTIVE',
-            currentPeriodStart: now,
-            currentPeriodEnd: periodEnd,
+        if (typeof tx.$executeRawUnsafe === 'function') {
+          await tx.$executeRawUnsafe(
+            'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
+            org.id,
+          )
+        }
+
+        if (existingSub.pendingPlanInvoiceId) {
+          await tx.platformInvoice.updateMany({
+            where: { id: existingSub.pendingPlanInvoiceId, status: 'PENDING' },
+            data: { status: 'VOID' },
+          })
+        }
+
+        const sub = await tx.platformSubscription.update({
+          where: { id: existingSub.id },
+          data: {
+            planTier: currentCanonicalTier,
+            pendingPlanTier: targetTier,
+            pendingPlanInvoiceId: null,
+            pendingPlanEffectiveAt: effectiveAt,
+            cancelAtPeriodEnd: targetTier === 'FREE',
           },
         })
 
+        const currentSettings = (
+          typeof org.settings === 'object' && org.settings !== null ? org.settings : {}
+        ) as Record<string, unknown>
+        const currentBilling = (
+          typeof currentSettings.billing === 'object' && currentSettings.billing !== null
+            ? currentSettings.billing
+            : {}
+        ) as Record<string, unknown>
+
         await tx.organization.update({
           where: { id: org.id },
-          data: { planTier: 'FREE' },
+          data: {
+            planTier: currentCanonicalTier,
+            settings: {
+              ...currentSettings,
+              billing: {
+                ...currentBilling,
+                scheduledChange: {
+                  targetTier,
+                  targetCycle,
+                  transitionKind: classification.kind,
+                  scheduledAt: now.toISOString(),
+                  effectiveAt: effectiveAt.toISOString(),
+                },
+              },
+            } as never,
+          },
+        })
+
+        await tx.auditLogBusiness.create({
+          data: {
+            organizationId: org.id,
+            actorId: data.actorId ?? 'studio-owner',
+            action: 'PLATFORM_PLAN_CHANGE_SCHEDULED',
+            entity: 'PlatformSubscription',
+            entityId: sub.id,
+            before: {
+              planTier: currentCanonicalTier,
+              billingCycle: existingSub.billingCycle,
+              cancelAtPeriodEnd: existingSub.cancelAtPeriodEnd,
+            },
+            after: {
+              planTier: currentCanonicalTier,
+              pendingPlanTier: targetTier,
+              targetCycle,
+              pendingPlanEffectiveAt: effectiveAt.toISOString(),
+              cancelAtPeriodEnd: targetTier === 'FREE',
+              quotaImpactOverLimit: quotaImpact.hasOverLimit,
+            },
+          },
         })
 
         return sub
@@ -1065,12 +1375,139 @@ export class StudioSubscriptionService {
 
       return {
         alreadyActive: false,
+        scheduled: true,
+        immediateDowngrade: false,
+        activatedImmediately: false,
+        transitionKind: classification.kind,
+        planTier: currentCanonicalTier,
+        pendingPlanTier: targetTier,
+        effectiveAt: effectiveAt.toISOString(),
+        quotaImpact,
+        subscription: {
+          id: updatedSub.id,
+          planId: currentCanonicalTier.toLowerCase(),
+          planTier: currentCanonicalTier,
+          status: updatedSub.status,
+          pendingPlanTier: targetTier,
+          pendingPlanInvoiceId: null,
+          pendingPlanEffectiveAt: effectiveAt.toISOString(),
+          cancelAtPeriodEnd: updatedSub.cancelAtPeriodEnd,
+          currentPeriodStart: updatedSub.currentPeriodStart.toISOString(),
+          currentPeriodEnd: updatedSub.currentPeriodEnd.toISOString(),
+          currentPaymentCode: updatedSub.currentPaymentCode,
+        },
+        invoice: null,
+      }
+    }
+
+    // 3. IMMEDIATE_DOWNGRADE_TO_FREE (expired / overdue / restricted / suspended / no paid sub -> FREE)
+    if (classification.kind === 'IMMEDIATE_DOWNGRADE_TO_FREE' || targetTier === 'FREE') {
+      const updatedSub = await getDb().$transaction(async (tx) => {
+        if (typeof tx.$executeRawUnsafe === 'function') {
+          await tx.$executeRawUnsafe(
+            'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
+            org.id,
+          )
+        }
+
+        // Void open unpaid invoices & cancel open dunning cases cleanly
+        if (typeof tx.platformInvoice?.updateMany === 'function') {
+          await tx.platformInvoice.updateMany({
+            where: { organizationId: org.id, status: { in: ['PENDING', 'PAST_DUE'] } },
+            data: { status: 'VOID' },
+          })
+        }
+        if (typeof tx.platformDunningCase?.updateMany === 'function') {
+          await tx.platformDunningCase.updateMany({
+            where: { organizationId: org.id, status: 'ACTIVE' },
+            data: { status: 'CANCELLED', resolvedAt: now },
+          })
+        }
+
+        const sub = await tx.platformSubscription.upsert({
+          where: { organizationId: org.id },
+          create: {
+            organizationId: org.id,
+            planTier: 'FREE',
+            billingCycle: 'MONTHLY',
+            status: 'ACTIVE',
+            currentPeriodStart: now,
+            currentPeriodEnd: periodEnd,
+          },
+          update: {
+            planTier: 'FREE',
+            billingCycle: 'MONTHLY',
+            status: 'ACTIVE',
+            pendingPlanTier: null,
+            pendingPlanInvoiceId: null,
+            pendingPlanEffectiveAt: null,
+            cancelAtPeriodEnd: false,
+            canceledAt: null,
+            cancelReason: null,
+            currentPeriodStart: now,
+            currentPeriodEnd: periodEnd,
+          },
+        })
+
+        const currentSettings = (
+          typeof org.settings === 'object' && org.settings !== null ? org.settings : {}
+        ) as Record<string, unknown>
+        const currentBilling = (
+          typeof currentSettings.billing === 'object' && currentSettings.billing !== null
+            ? { ...(currentSettings.billing as Record<string, unknown>) }
+            : {}
+        ) as Record<string, unknown>
+        delete currentBilling.scheduledChange
+
+        await tx.organization.update({
+          where: { id: org.id },
+          data: {
+            planTier: 'FREE',
+            settings: { ...currentSettings, billing: currentBilling } as never,
+          },
+        })
+
+        if (typeof tx.auditLogBusiness?.create === 'function') {
+          await tx.auditLogBusiness.create({
+            data: {
+              organizationId: org.id,
+              actorId: data.actorId ?? 'studio-owner',
+              action: 'PLATFORM_PLAN_DOWNGRADED_TO_FREE',
+              entity: 'PlatformSubscription',
+              entityId: sub.id,
+              before: {
+                planTier: currentCanonicalTier,
+                status: existingSub?.status ?? 'ACTIVE',
+              },
+              after: {
+                planTier: 'FREE',
+                status: 'ACTIVE',
+                quotaImpactOverLimit: quotaImpact.hasOverLimit,
+              },
+            },
+          })
+        }
+
+        return sub
+      })
+
+      return {
+        alreadyActive: false,
+        scheduled: false,
+        immediateDowngrade: true,
+        activatedImmediately: true,
+        transitionKind: classification.kind,
         planTier: 'FREE',
+        pendingPlanTier: null,
+        quotaImpact,
         subscription: {
           id: updatedSub.id,
           planId: 'free',
           planTier: 'FREE',
           status: updatedSub.status,
+          pendingPlanTier: null,
+          pendingPlanInvoiceId: null,
+          pendingPlanEffectiveAt: null,
           currentPeriodStart: updatedSub.currentPeriodStart.toISOString(),
           currentPeriodEnd: updatedSub.currentPeriodEnd.toISOString(),
           currentPaymentCode: null,
@@ -1079,7 +1516,96 @@ export class StudioSubscriptionService {
       }
     }
 
-    // Handle Paid Tiers (STARTER, PRO, SCALE)
+    // 4. Paid Transitions (UPGRADE, CYCLE_UPGRADE, RENEWAL, IMMEDIATE_DOWNGRADE_CHECKOUT)
+    const proration = calculateUpgradeProration({
+      fromTier: classification.fromTier,
+      fromCycle: classification.fromCycle,
+      toTier: classification.toTier,
+      toCycle: classification.toCycle,
+      currentPeriodStart: existingSub?.currentPeriodStart ?? null,
+      currentPeriodEnd: existingSub?.currentPeriodEnd ?? null,
+      eligibleForProration: classification.eligibleForProration,
+      now,
+    })
+
+    const amountVND = proration.netAmountVND
+    const amountUSD = proration.netAmountUSD
+    const invoiceLabel = proration.applied
+      ? isYearly
+        ? `STUVIN Studio ${planName} Plan - 1 Year (Prorated Upgrade)`
+        : `STUVIN Studio ${planName} Plan - 1 Month (Prorated Upgrade)`
+      : isYearly
+        ? `STUVIN Studio ${planName} Plan - 1 Year (Save 20%)`
+        : `STUVIN Studio ${planName} Plan - 1 Month`
+
+    // Zero-net-balance upgrade edge case (e.g. remaining annual credit fully covers first month of higher plan)
+    if (proration.applied && amountVND === 0 && amountUSD === 0 && existingSub) {
+      const updatedSub = await getDb().$transaction(async (tx) => {
+        if (typeof tx.$executeRawUnsafe === 'function') {
+          await tx.$executeRawUnsafe(
+            'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
+            org.id,
+          )
+        }
+        const sub = await tx.platformSubscription.update({
+          where: { id: existingSub.id },
+          data: {
+            planTier: targetTier,
+            billingCycle: targetCycle,
+            status: 'ACTIVE',
+            pendingPlanTier: null,
+            pendingPlanInvoiceId: null,
+            pendingPlanEffectiveAt: null,
+            cancelAtPeriodEnd: false,
+            currentPeriodStart: now,
+            currentPeriodEnd: periodEnd,
+          },
+        })
+        await tx.organization.update({
+          where: { id: org.id },
+          data: { planTier: targetTier },
+        })
+        await tx.auditLogBusiness.create({
+          data: {
+            organizationId: org.id,
+            actorId: data.actorId ?? 'studio-owner',
+            action: 'PLATFORM_PLAN_PRORATED_UPGRADE_ACTIVATED',
+            entity: 'PlatformSubscription',
+            entityId: sub.id,
+            before: { planTier: currentCanonicalTier, billingCycle: existingSub.billingCycle },
+            after: { planTier: targetTier, billingCycle: targetCycle, proration: { ...proration } } as unknown as Prisma.InputJsonValue,
+          },
+        })
+        return sub
+      })
+
+      return {
+        alreadyActive: false,
+        scheduled: false,
+        immediateDowngrade: false,
+        activatedImmediately: true,
+        transitionKind: classification.kind,
+        proration,
+        planTier: targetTier,
+        pendingPlanTier: null,
+        billingCycle: targetCycle,
+        subscription: {
+          id: updatedSub.id,
+          planId: targetTier.toLowerCase(),
+          planTier: targetTier,
+          status: updatedSub.status,
+          pendingPlanTier: null,
+          pendingPlanInvoiceId: null,
+          pendingPlanEffectiveAt: null,
+          currentPeriodStart: updatedSub.currentPeriodStart.toISOString(),
+          currentPeriodEnd: updatedSub.currentPeriodEnd.toISOString(),
+          currentPaymentCode: updatedSub.currentPaymentCode,
+        },
+        invoice: null,
+      }
+    }
+
+    // Handle Paid Tiers (STARTER, PRO, SCALE) requiring checkout / settlement
     const billingConfig = await resolvePlatformBillingConfig()
     const {
       vietqrAccount,
@@ -1152,6 +1678,8 @@ export class StudioSubscriptionService {
     const invoiceCurrency: 'USD' | 'VND' =
       effectiveProvider === 'PAYPAL' || effectiveProvider === 'POLAR' ? 'USD' : 'VND'
     const invoiceAmount = invoiceCurrency === 'USD' ? amountUSD : amountVND
+    const baseInvoiceAmount = invoiceCurrency === 'USD' ? proration.baseAmountUSD : proration.baseAmountVND
+    const discountAmount = invoiceCurrency === 'USD' ? proration.prorationCreditUSD : proration.prorationCreditVND
     const paymentCode = generatePaymentCode()
 
     const { subscription: subResult, invoice: invResult } = await getDb().$transaction(async (tx) => {
@@ -1164,7 +1692,7 @@ export class StudioSubscriptionService {
       }
 
       // 1. Current effective tier and status remain active until invoice is paid
-      const currentEffectiveTier = org.platformSubscription?.planTier ?? 'FREE'
+      const currentEffectiveTier = currentCanonicalTier
       const currentStatus = org.platformSubscription?.status ?? 'ACTIVE'
 
       let subRecord = await tx.platformSubscription.findUnique({
@@ -1177,7 +1705,6 @@ export class StudioSubscriptionService {
           where: { id: subRecord.pendingPlanInvoiceId },
         })
         if (priorPendingInv && priorPendingInv.status === 'PENDING') {
-          // If previous invoice was associated with Stripe, execute Policy A:
           if (priorPendingInv.stripeInvoiceId) {
             let stripe = data.stripeClient
             if (!stripe && process.env.STRIPE_SECRET_KEY) {
@@ -1216,11 +1743,11 @@ export class StudioSubscriptionService {
         subRecord = await tx.platformSubscription.create({
           data: {
             organizationId: org.id,
-            planTier: currentEffectiveTier, // INVARIANT: Remains current tier!
-            status: currentStatus, // INVARIANT: Remains current status!
-            pendingPlanTier: targetTier, // Pending upgrade requested
+            planTier: currentEffectiveTier, // INVARIANT: Remains current tier until settled!
+            status: currentStatus,
+            pendingPlanTier: targetTier,
             pendingPlanEffectiveAt: now,
-            billingCycle: data.billingCycle || 'MONTHLY',
+            billingCycle: targetCycle,
             preferredProvider: effectiveProvider,
             currentPaymentCode: paymentCode,
             currentPeriodStart: now,
@@ -1231,11 +1758,9 @@ export class StudioSubscriptionService {
         subRecord = await tx.platformSubscription.update({
           where: { id: subRecord.id },
           data: {
-            // INVARIANT: Do NOT update planTier to targetTier!
-            // INVARIANT: Do NOT update status to PAST_DUE!
+            // INVARIANT: Do NOT overwrite planTier or billingCycle before payment settles!
             pendingPlanTier: targetTier,
             pendingPlanEffectiveAt: now,
-            billingCycle: data.billingCycle || 'MONTHLY',
             preferredProvider: effectiveProvider,
             currentPaymentCode: paymentCode,
           },
@@ -1251,6 +1776,18 @@ export class StudioSubscriptionService {
           status: 'PENDING',
           planTier: targetTier,
           marketingPlanName: invoiceLabel,
+          billingInterval: targetCycle,
+          unitPrice: new Prisma.Decimal(baseInvoiceAmount),
+          discount: new Prisma.Decimal(discountAmount),
+          finalAmount: new Prisma.Decimal(invoiceAmount),
+          metadata: {
+            transitionKind: classification.kind,
+            fromTier: classification.fromTier,
+            toTier: classification.toTier,
+            fromCycle: classification.fromCycle,
+            toCycle: classification.toCycle,
+            proration,
+          } as never,
           provider: effectiveProvider,
           paymentCode,
           periodStart: now,
@@ -1267,7 +1804,7 @@ export class StudioSubscriptionService {
       // CRITICAL INVARIANT: organization.planTier derived projection MUST REMAIN current effective tier!
       await tx.organization.update({
         where: { id: org.id },
-        data: { planTier: subRecord.planTier },
+        data: { planTier: currentEffectiveTier },
       })
 
       return { subscription: subRecord, invoice: inv }
@@ -1306,6 +1843,9 @@ export class StudioSubscriptionService {
       date: invResult.createdAt.toISOString(),
       paidAt: null,
       paymentCode,
+      transferMemo: useVietQR && selectedVietQRAccount
+        ? buildVietQRTransferMemo(paymentCode, selectedVietQRAccount)
+        : paymentCode,
       provider: effectiveProvider,
       qrImageUrl,
       transferInstructions,
@@ -1339,14 +1879,20 @@ export class StudioSubscriptionService {
 
     return {
       alreadyActive: false,
-      planTier: subResult.planTier, // Current effective tier
-      pendingPlanTier: targetTier, // Pending requested tier
+      scheduled: false,
+      immediateDowngrade: false,
+      activatedImmediately: false,
+      transitionKind: classification.kind,
+      proration,
+      quotaImpact,
+      planTier: currentCanonicalTier,
+      pendingPlanTier: targetTier,
       billingCycle: targetCycle,
       provider: effectiveProvider,
       subscription: {
         id: subResult.id,
-        planId: (subResult.planTier || 'free').toLowerCase(),
-        planTier: subResult.planTier || 'FREE',
+        planId: currentCanonicalTier.toLowerCase(),
+        planTier: currentCanonicalTier,
         status: subResult.status,
         pendingPlanTier: targetTier,
         pendingPlanInvoiceId: invResult.id,
@@ -1362,18 +1908,21 @@ export class StudioSubscriptionService {
   }
 
   /**
-   * Cancel pending plan upgrade.
-   * Voids pending invoice and clears pendingPlanTier without affecting current effective plan.
+   * Cancel pending plan upgrade OR scheduled voluntary downgrade / cycle change.
+   * Voids pending invoice, clears pendingPlanTier & cancelAtPeriodEnd without affecting current effective plan.
    */
-  static async cancelPendingUpgrade(organizationId: string) {
+  static async cancelPendingUpgrade(organizationId: string, actorId?: string) {
     return getDb().$transaction(async (tx) => {
-      await tx.$executeRawUnsafe(
-        'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
-        organizationId,
-      )
-      const sub = await tx.platformSubscription.findUnique({
-        where: { organizationId },
-      })
+      if (typeof tx.$executeRawUnsafe === 'function') {
+        await tx.$executeRawUnsafe(
+          'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
+          organizationId,
+        )
+      }
+      const [sub, org] = await Promise.all([
+        tx.platformSubscription.findUnique({ where: { organizationId } }),
+        tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } }),
+      ])
       if (!sub) return null
 
       if (sub.pendingPlanInvoiceId) {
@@ -1386,19 +1935,54 @@ export class StudioSubscriptionService {
         })
       }
 
+      const canonicalCurrentTier = toCanonicalPlanTier(sub.planTier)
       const updatedSub = await tx.platformSubscription.update({
         where: { id: sub.id },
         data: {
+          planTier: canonicalCurrentTier,
           pendingPlanTier: null,
           pendingPlanInvoiceId: null,
           pendingPlanEffectiveAt: null,
+          cancelAtPeriodEnd: false,
         },
       })
 
-      // Ensure projection is strictly aligned with current effective tier
+      const currentSettings = (
+        typeof org?.settings === 'object' && org?.settings !== null ? org.settings : {}
+      ) as Record<string, unknown>
+      const currentBilling = (
+        typeof currentSettings.billing === 'object' && currentSettings.billing !== null
+          ? { ...(currentSettings.billing as Record<string, unknown>) }
+          : {}
+      ) as Record<string, unknown>
+      delete currentBilling.scheduledChange
+
       await tx.organization.update({
         where: { id: organizationId },
-        data: { planTier: updatedSub.planTier },
+        data: {
+          planTier: canonicalCurrentTier,
+          settings: { ...currentSettings, billing: currentBilling } as never,
+        },
+      })
+
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: actorId ?? 'studio-owner',
+          action: 'PLATFORM_PENDING_PLAN_CHANGE_CANCELED',
+          entity: 'PlatformSubscription',
+          entityId: sub.id,
+          before: {
+            pendingPlanTier: sub.pendingPlanTier,
+            pendingPlanInvoiceId: sub.pendingPlanInvoiceId,
+            cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+          },
+          after: {
+            planTier: canonicalCurrentTier,
+            pendingPlanTier: null,
+            cancelAtPeriodEnd: false,
+          },
+        },
       })
 
       return updatedSub
@@ -1509,19 +2093,35 @@ export class StudioSubscriptionService {
       })
       let updatedSubscription = subscription
       if (activate) {
-        const tier = currentPending
+        const rawTier = currentPending
           ? subscription.pendingPlanTier ?? inv.planTier ?? subscription.planTier
           : subscription.planTier
+        const tier = toCanonicalPlanTier(rawTier)
+        const settledCycle: BillingCycle | undefined =
+          inv.billingInterval === 'YEARLY' || inv.billingInterval === 'MONTHLY' || inv.billingInterval === 'QUARTERLY'
+            ? (inv.billingInterval as BillingCycle)
+            : undefined
         updatedSubscription = await tx.platformSubscription.update({
           where: { id: subscription.id, organizationId: inv.organizationId },
           data: {
-            status: 'ACTIVE', planTier: tier,
+            status: 'ACTIVE',
+            planTier: tier,
+            ...(settledCycle ? { billingCycle: settledCycle } : {}),
+            cancelAtPeriodEnd: false,
+            canceledAt: null,
+            cancelReason: null,
             ...(currentPending ? { pendingPlanTier: null, pendingPlanInvoiceId: null, pendingPlanEffectiveAt: null } : {}),
             currentPeriodStart: inv.periodEnd >= subscription.currentPeriodEnd ? inv.periodStart : subscription.currentPeriodStart,
             currentPeriodEnd: inv.periodEnd >= subscription.currentPeriodEnd ? inv.periodEnd : subscription.currentPeriodEnd,
           },
         })
         await tx.organization.update({ where: { id: inv.organizationId }, data: { planTier: tier } })
+        if (typeof tx.platformDunningCase?.updateMany === 'function') {
+          await tx.platformDunningCase.updateMany({
+            where: { organizationId: inv.organizationId, status: 'ACTIVE' },
+            data: { status: 'RECOVERED', resolvedAt: paymentDate, recoveryMethod: params.provider },
+          })
+        }
       }
       const reconciliationRequired = stale || balance.total.gt(inv.amount)
       await tx.auditLogBusiness.create({

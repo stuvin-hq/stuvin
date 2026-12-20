@@ -19,15 +19,18 @@ import {
 import { tenantService } from '../services/tenant'
 import { authService, type OrganizationMembership } from '../services/auth'
 import { colors } from '../theme/tokens'
+import { useLanguage } from '../i18n'
 
 export interface TenantSwitchScreenProps {
   onSwitched?: ((tenantId: string) => void) | undefined
   onCancel?: (() => void) | undefined
+  onExploreStudios?: (() => void) | undefined
 }
 
-export function TenantSwitchScreen({ onSwitched, onCancel }: TenantSwitchScreenProps) {
+export function TenantSwitchScreen({ onSwitched, onCancel, onExploreStudios }: TenantSwitchScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
   const theme = isDarkMode ? colors.dark : colors.light
+  const { l } = useLanguage()
   const activeTenantId = authService.getActiveTenantId()
   const memberships = tenantService.getPermittedTenants()
 
@@ -45,10 +48,10 @@ export function TenantSwitchScreen({ onSwitched, onCancel }: TenantSwitchScreenP
 
       <View style={styles.header}>
         <Text style={[styles.title, { color: theme.textPrimary }]}>
-          Select a host
+          {l('Chọn studio', 'Select a studio')}
         </Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Chọn không gian studio bạn muốn truy cập và đặt lịch:
+          {l('Chọn không gian studio bạn muốn truy cập và đặt lịch:', 'Choose the studio you want to access and book with:')}
         </Text>
       </View>
 
@@ -56,6 +59,37 @@ export function TenantSwitchScreen({ onSwitched, onCancel }: TenantSwitchScreenP
         data={memberships}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <View style={{ paddingVertical: 32, alignItems: 'center', gap: 12 }}>
+            <Text style={{ fontSize: 15, fontWeight: '600', color: theme.textPrimary, textAlign: 'center' }}>
+              {l('Bạn chưa kết nối với studio nào', "You haven't connected to any studio yet")}
+            </Text>
+            <Text style={{ fontSize: 13, color: theme.textSecondary, textAlign: 'center' }}>
+              {l(
+                'Khám phá danh sách studio trên STUVIN để tham gia lớp học và đặt lịch.',
+                'Explore studios on STUVIN to join classes and book sessions.',
+              )}
+            </Text>
+            {onExploreStudios ? (
+              <Pressable
+                onPress={onExploreStudios}
+                accessibilityRole="button"
+                accessibilityLabel={l('Khám phá studio', 'Explore studios')}
+                style={{
+                  marginTop: 4,
+                  backgroundColor: theme.primary,
+                  paddingHorizontal: 20,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                }}
+              >
+                <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: 14 }}>
+                  {l('Khám phá studio', 'Explore studios')}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        }
         renderItem={({ item }) => {
           const isActive = item.id === activeTenantId
           const initials = item.name
@@ -111,13 +145,13 @@ export function TenantSwitchScreen({ onSwitched, onCancel }: TenantSwitchScreenP
                   {item.name}
                 </Text>
                 <Text style={[styles.itemRole, { color: theme.textSecondary }]}>
-                  {item.role === 'MEMBER' ? 'Hội viên chính thức' : item.role}
+                  {item.role === 'MEMBER' ? l('Hội viên chính thức', 'Official Member') : item.role}
                 </Text>
               </View>
 
               {isActive ? (
                 <View style={[styles.activeBadge, { backgroundColor: theme.primary }]}>
-                  <Text style={styles.activeText}>✓ Active</Text>
+                  <Text style={styles.activeText}>{l('✓ Đang chọn', '✓ Active')}</Text>
                 </View>
               ) : (
                 <Text style={[styles.chevron, { color: theme.textMuted }]}>›</Text>
@@ -133,9 +167,9 @@ export function TenantSwitchScreen({ onSwitched, onCancel }: TenantSwitchScreenP
             onPress={onCancel}
             style={[styles.cancelBtn, { borderColor: theme.borderStrong }]}
             accessibilityRole="button"
-            accessibilityLabel="Đóng chọn studio"
+            accessibilityLabel={l('Đóng chọn studio', 'Close studio picker')}
           >
-            <Text style={[styles.cancelText, { color: theme.textPrimary }]}>Đóng</Text>
+            <Text style={[styles.cancelText, { color: theme.textPrimary }]}>{l('Đóng', 'Close')}</Text>
           </Pressable>
         </View>
       )}

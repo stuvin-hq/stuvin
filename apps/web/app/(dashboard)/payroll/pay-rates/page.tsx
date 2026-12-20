@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { PayRatesClient } from './pay-rates-client'
 
 export const metadata: Metadata = {
-  title: 'Teacher Pay Rates | STUVIN Studio',
+  title: 'Teacher Pay Rates',
   description: 'Cấu hình mức thù lao, phụ cấp sĩ số và lương cứng tối thiểu của giáo viên.',
 }
 

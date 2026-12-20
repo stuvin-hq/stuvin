@@ -4,7 +4,8 @@
  * Destroys session, deletes cookies, and redirects to login or admin.
  */
 import { NextRequest, NextResponse } from 'next/server'
-import { prisma } from '@stuvin/db'
+import { platformPrisma, prisma } from '@stuvin/db'
+import { verifySignedImpersonationToken } from '@stuvin/auth'
 
 export async function POST(request: NextRequest) {
   const rawCookie = request.cookies.get('better-auth.session_token')?.value
@@ -14,6 +15,23 @@ export async function POST(request: NextRequest) {
     await prisma.session.deleteMany({
       where: { token: sessionToken },
     }).catch(() => {})
+  }
+
+  // Close the authoritative PlatformImpersonationSession record in PostgreSQL
+  const signedToken = request.cookies.get('x-impersonate-token')?.value
+  if (signedToken) {
+    const secret = process.env.IMPERSONATE_SECRET || (process.env.NODE_ENV !== 'production' ? 'dev-impersonate-secret-change-in-prod' : '')
+    if (secret) {
+      const claims = verifySignedImpersonationToken(signedToken, secret)
+      if (claims?.sessionId) {
+        await platformPrisma.platformImpersonationSession
+          .updateMany({
+            where: { id: claims.sessionId, endedAt: null },
+            data: { endedAt: new Date() },
+          })
+          .catch(() => {})
+      }
+    }
   }
 
   const response = NextResponse.json({ success: true })

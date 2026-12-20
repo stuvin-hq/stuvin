@@ -29,8 +29,15 @@ const envSchema = z.object({
   SEPAY_WEBHOOK_SECRET: z.string().optional(),
   VIETQR_API_KEY: z.string().optional(),
 
-  // Notifications & Emails
+  // Notifications & Emails (Cloud & Community: Resend, Brevo, or generic SMTP)
+  EMAIL_PROVIDER: z.enum(['resend', 'brevo', 'smtp', 'auto']).default('resend'),
   RESEND_API_KEY: z.string().optional(),
+  BREVO_API_KEY: z.string().optional(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.string().optional(),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_SECURE: z.string().optional(),
 
   // App & Domain
   NEXT_PUBLIC_APP_URL: z.string().default(process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'),
@@ -49,7 +56,14 @@ export const env: Env = envSchema.parse({
   BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
   SEPAY_WEBHOOK_SECRET: process.env.SEPAY_WEBHOOK_SECRET,
   VIETQR_API_KEY: process.env.VIETQR_API_KEY,
+  EMAIL_PROVIDER: process.env.EMAIL_PROVIDER,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
+  BREVO_API_KEY: process.env.BREVO_API_KEY,
+  SMTP_HOST: process.env.SMTP_HOST,
+  SMTP_PORT: process.env.SMTP_PORT,
+  SMTP_USER: process.env.SMTP_USER,
+  SMTP_PASS: process.env.SMTP_PASS,
+  SMTP_SECURE: process.env.SMTP_SECURE,
   NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
   APP_DOMAIN: process.env.APP_DOMAIN,
   NODE_ENV: process.env.NODE_ENV,

@@ -119,12 +119,12 @@ export function OpenSourceClient({ initialStars }: { initialStars: number | null
       metric: 'PostgreSQL 16 + FORCE RLS',
       title: isVi ? 'Cô lập dữ liệu tầng Database' : 'Database-Enforced Isolation',
       desc: isVi
-        ? '190+ bảng nghiệp vụ áp dụng FORCE ROW LEVEL SECURITY, 148 Prisma migrations và sổ cái tài chính bất biến.'
-        : '190+ tenant-scoped tables enforcing FORCE ROW LEVEL SECURITY, 148 Prisma migrations, and immutable financial ledgers.',
+        ? '190+ bảng nghiệp vụ áp dụng FORCE ROW LEVEL SECURITY, 151 Prisma migrations và sổ cái tài chính bất biến.'
+        : '190+ tenant-scoped tables enforcing FORCE ROW LEVEL SECURITY, 151 Prisma migrations, and immutable financial ledgers.',
     },
     {
       icon: Code,
-      metric: '39 Workspaces · TS Strict',
+      metric: '41 Workspaces · TS Strict',
       title: isVi ? 'Kiến trúc Domain-Driven Design' : 'Modular DDD Monorepo',
       desc: isVi
         ? 'Ranh giới domain kiểm soát bằng ESLint boundaries, giao tiếp qua Event Bus và hàng đợi BullMQ Outbox.'
@@ -159,6 +159,7 @@ export function OpenSourceClient({ initialStars }: { initialStars: number | null
           padding: '148px 24px 88px',
           textAlign: 'center',
           position: 'relative',
+          zIndex: 5,
           overflow: 'hidden',
         }}
       >
@@ -273,16 +274,18 @@ export function OpenSourceClient({ initialStars }: { initialStars: number | null
         </div>
       </section>
 
-      {/* MAIN LIGHT CONTENT SHEET */}
+      {/* UPPER CURTAIN SHEET (Lifts off to reveal sticky pre-footer CTA below) */}
       <div
+        id="curtain-upper"
         style={{
           backgroundColor: '#FFFFFF',
           color: '#0F172A',
           borderBottomLeftRadius: '44px',
           borderBottomRightRadius: '44px',
           position: 'relative',
-          zIndex: 2,
+          zIndex: 10,
           padding: '80px 24px 88px',
+          boxShadow: '0 32px 64px -16px rgba(0, 0, 0, 0.45)',
           overflow: 'hidden',
         }}
       >
@@ -606,8 +609,15 @@ export function OpenSourceClient({ initialStars }: { initialStars: number | null
         </div>
       </div>
 
-      {/* PRE-FOOTER CTA (Normal document flow — prevents overlap on any viewport height) */}
-      <div style={{ position: 'relative', zIndex: 2, backgroundColor: '#0F172A' }}>
+      {/* PRE-FOOTER CTA (STICKY REVEAL CURTAIN — MATCHING /features/class-scheduling-booking) */}
+      <div
+        id="wrap-footer-reveal"
+        style={{
+          position: 'sticky',
+          bottom: 0,
+          zIndex: 1,
+        }}
+      >
         <PublicPreFooterCTA
           variant="centered-dark"
           bgImage={null}
@@ -623,10 +633,7 @@ export function OpenSourceClient({ initialStars }: { initialStars: number | null
           }
           ctaText={isVi ? 'Dùng STUVIN Cloud miễn phí' : 'Start on STUVIN Cloud Free'}
           ctaHref="/register"
-          isHomepage={false}
-          minHeight="420px"
-          paddingTop="80px"
-          paddingBottom="80px"
+          isHomepage={true}
         />
       </div>
 

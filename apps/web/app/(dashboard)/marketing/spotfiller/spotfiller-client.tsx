@@ -59,6 +59,7 @@ export function SpotfillerClient() {
   const [spotfillerDiscount, setSpotfillerDiscount] = useState(25) // 25% discount
   const [spotfillerDiscountCode, setSpotfillerDiscountCode] = useState('')
   const [spotfillerSaved, setSpotfillerSaved] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
   const [lastScanResult, setLastScanResult] = useState<ScanResult | null>(null)
 
   // Query Settings
@@ -98,40 +99,44 @@ export function SpotfillerClient() {
   // Save Settings Mutation
   const saveSpotfillerMutation = useMutation({
     mutationFn: async (payload: { threshold: number; hoursBefore: number; discountPercent: number; discountCode: string }) => {
+      setFormError(null)
       const res = await fetch('/api/marketing/spotfiller', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
       const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Failed to save spotfiller')
+      if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to save spotfiller settings' : 'Không thể lưu cấu hình Spotfiller'))
       return json
     },
     onSuccess: () => {
+      setFormError(null)
       setSpotfillerSaved(true)
       void queryClient.invalidateQueries({ queryKey: ['marketing-spotfiller'] })
       setTimeout(() => setSpotfillerSaved(false), 3000)
     },
-    onError: (err: Error) => alert(err.message),
+    onError: (err: Error) => setFormError(err.message),
   })
 
   // Trigger Scan Mutation
   const scanMutation = useMutation({
     mutationFn: async () => {
+      setFormError(null)
       const res = await fetch('/api/marketing/spotfiller/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       })
       const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Failed to scan sessions')
+      if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to scan sessions' : 'Không thể quét ca học'))
       return json.data as ScanResult
     },
     onSuccess: (data) => {
+      setFormError(null)
       setLastScanResult(data)
       queryClient.invalidateQueries({ queryKey: ['spotfiller-sessions'] })
     },
-    onError: (err: Error) => alert(err.message),
+    onError: (err: Error) => setFormError(err.message),
   })
 
   return (
@@ -267,18 +272,36 @@ export function SpotfillerClient() {
               </p>
             </div>
 
+            {formError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-[var(--state-danger-bg)] border border-[var(--state-danger-border)] text-xs text-[var(--state-danger-text)] font-medium"
+              >
+                {formError}
+              </div>
+            )}
+
             <div className="pt-2 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={saveSpotfillerMutation.isPending}
-                onClick={() =>
+                onClick={() => {
+                  const trimmedCode = spotfillerDiscountCode.trim()
+                  if (!trimmedCode) {
+                    setFormError(
+                      isEn
+                        ? 'Please enter an active percentage discount code before saving.'
+                        : 'Vui lòng nhập mã giảm giá theo phần trăm đang hiệu lực trước khi lưu.',
+                    )
+                    return
+                  }
                   saveSpotfillerMutation.mutate({
                     threshold: spotfillerThreshold,
                     hoursBefore: spotfillerHoursBefore,
                     discountPercent: spotfillerDiscount,
-                    discountCode: spotfillerDiscountCode,
+                    discountCode: trimmedCode,
                   })
-                }
+                }}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--text-primary)] hover:opacity-90 text-[var(--text-inverse)] font-bold transition-opacity cursor-pointer disabled:opacity-50"
               >
                 {saveSpotfillerMutation.isPending && <SpinnerGap size={15} className="animate-spin" />}
@@ -402,11 +425,11 @@ export function SpotfillerClient() {
           <div className="flex items-center gap-2 text-xs">
             <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
-              <span>{isEn ? 'Healthy (>= 40%)' : 'Sĩ số tốt (≥ 40%)'}</span>
+              <span>{isEn ? `Healthy (>= ${spotfillerThreshold}%)` : `Sĩ số tốt (≥ ${spotfillerThreshold}%)`}</span>
             </span>
             <span className="flex items-center gap-1.5 text-[var(--text-secondary)] ml-2">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
-              <span>{isEn ? 'Low Occupancy (< 40%)' : 'Cần lấp chỗ (< 40%)'}</span>
+              <span>{isEn ? `Low Occupancy (< ${spotfillerThreshold}%)` : `Cần lấp chỗ (< ${spotfillerThreshold}%)`}</span>
             </span>
           </div>
         </div>
@@ -512,9 +535,9 @@ export function SpotfillerClient() {
                         {isUnderCapacity ? (
                           <button
                             type="button"
-                            disabled={scanMutation.isPending}
+                            disabled={scanMutation.isPending || !spotfillerRes?.data?.discountCode}
                             onClick={() => scanMutation.mutate()}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--brand-surface)] hover:opacity-90 text-[var(--brand-text)] font-bold text-xs transition-opacity cursor-pointer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--brand-surface)] hover:opacity-90 text-[var(--brand-text)] font-bold text-xs transition-opacity cursor-pointer disabled:opacity-50"
                           >
                             <Lightning size={13} weight="fill" />
                             <span>{isEn ? 'Run Scan' : 'Chạy quét'}</span>

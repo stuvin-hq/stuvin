@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { auth } from '@stuvin/auth'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
-import { prisma } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 
 export async function DELETE(
   _req: NextRequest,
@@ -18,22 +18,24 @@ export async function DELETE(
 
     const { id } = await params
 
-    const sub = await prisma.mobilePushSubscription.findFirst({
-      where: {
-        id,
-        organizationId: webCtx.organizationId,
-        endpoint: {
-          userId: session.user.id,
+    await withTenantContext(webCtx.organizationId, async (tx) => {
+      const sub = await tx.mobilePushSubscription.findFirst({
+        where: {
+          id,
+          organizationId: webCtx.organizationId,
+          endpoint: {
+            userId: session.user.id,
+          },
         },
-      },
-    })
-
-    if (sub) {
-      await prisma.mobilePushSubscription.update({
-        where: { id },
-        data: { status: 'REVOKED' },
       })
-    }
+
+      if (sub) {
+        await tx.mobilePushSubscription.update({
+          where: { id },
+          data: { status: 'REVOKED' },
+        })
+      }
+    })
 
     return Response.json({ success: true })
   } catch (error) {

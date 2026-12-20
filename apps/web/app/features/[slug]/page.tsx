@@ -1,12 +1,13 @@
 import React from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { cookies } from 'next/headers'
+import { getLocale } from 'next-intl/server'
 import {
   CalendarCheck,
   Sparkle,
   ArrowRight,
   Lightning,
+  CheckCircle,
 } from '@phosphor-icons/react/dist/ssr'
 import { PublicNavbar } from '@/components/marketing/navbar'
 import { PublicFooter } from '@/components/marketing/footer'
@@ -24,21 +25,20 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>
 }) {
   const { slug } = await params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
 
   const rawFeature = FEATURE_MODULES[slug]
   if (!rawFeature) {
     return {
-      title: isVi ? 'Tính Năng Nền Tảng | STUVIN Platform' : 'Platform Features | STUVIN Platform',
+      title: isVi ? 'Tính Năng Nền Tảng' : 'Platform Features',
       description: isVi ? 'Hệ thống tính năng quản lý studio toàn diện của STUVIN.' : 'Comprehensive studio management feature suite by STUVIN.',
     }
   }
 
   const feature = isVi ? (rawFeature.vi || rawFeature) : (rawFeature.en || rawFeature)
   return {
-    title: `${feature.title} - ${feature.subtitle} | STUVIN`,
+    title: `${feature.title} — ${feature.subtitle}`,
     description: feature.description,
   }
 }
@@ -49,9 +49,8 @@ export default async function FeatureDetailPage({
   params: Promise<{ slug: string }>
 }) {
   const { slug } = await params
-  const cookieStore = await cookies()
-  const locale = cookieStore.get('stuvin_locale')?.value === 'en' ? 'en' : 'vi'
-  const isVi = locale === 'vi'
+  const locale = await getLocale()
+  const isVi = locale !== 'en'
 
   const rawFeature = FEATURE_MODULES[slug]
 
@@ -199,7 +198,7 @@ export default async function FeatureDetailPage({
                 </Link>
 
                 <Link
-                  href="/pricing"
+                  href="/contact?subject=demo"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -242,7 +241,7 @@ export default async function FeatureDetailPage({
                     ? '/images/class-scheduling-booking-1.jpg'
                     : '/images/2-laptop-phone.jpg')
                 }
-                alt="STUVIN Feature Management in Studio"
+                alt={`${feature.title} — STUVIN`}
                 style={{
                   position: 'absolute',
                   inset: 0,
@@ -264,7 +263,7 @@ export default async function FeatureDetailPage({
                 }}
               />
 
-              {/* Floating Live Activity Pills (as in reference image) */}
+              {/* Floating Live Activity / Module KPI Pills */}
               <div
                 style={{
                   position: 'absolute',
@@ -279,6 +278,8 @@ export default async function FeatureDetailPage({
                   width: 'calc(100% - 40px)',
                 }}
               >
+                {feature.slug === 'class-scheduling-booking' ? (
+                  <>
                 {/* Pill 1 */}
                 <div
                   style={{
@@ -461,6 +462,46 @@ export default async function FeatureDetailPage({
                     {isVi ? 'Waitlist ➔ Vào lớp' : 'Waitlist ➔ Enrolled'}
                   </span>
                 </div>
+                  </>
+                ) : (
+                  (feature.keyStats || []).slice(0, 3).map((stat, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                        backdropFilter: 'blur(10px)',
+                        padding: '10px 14px',
+                        borderRadius: '12px',
+                        border: '1px solid rgba(255, 255, 255, 0.9)',
+                        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.12)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        width: '100%',
+                        gap: '12px',
+                      }}
+                    >
+                      <span style={{ fontFamily: 'var(--font-inter)', fontSize: '12px', fontWeight: 600, color: '#334155' }}>
+                        {stat.label}
+                      </span>
+                      <span
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: '9999px',
+                          backgroundColor: idx === 0 ? '#F0FDFA' : idx === 1 ? '#DCFCE7' : '#EEF2FF',
+                          color: idx === 0 ? '#0D9488' : idx === 1 ? '#166534' : '#4338CA',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          fontFamily: 'var(--font-manrope)',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {stat.value}
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -539,7 +580,9 @@ export default async function FeatureDetailPage({
                 lineHeight: 1.2,
               }}
             >
-              {isVi ? 'Tất cả diễn ra tại một nơi' : 'It all happens in one place'}
+              {feature.slug === 'class-scheduling-booking'
+                ? (isVi ? 'Tất cả diễn ra tại một nơi' : 'It all happens in one place')
+                : feature.tagline}
             </h2>
             <p
               style={{
@@ -550,13 +593,16 @@ export default async function FeatureDetailPage({
                 margin: 0,
               }}
             >
-              {isVi
-                ? 'Đơn giản hóa từng tác vụ vận hành, tự động lấp đầy ca học và tối ưu trải nghiệm của học viên'
-                : 'Streamline every operational task, automatically fill sessions, and elevate the student experience'}
+              {feature.slug === 'class-scheduling-booking'
+                ? (isVi
+                    ? 'Đơn giản hóa từng tác vụ vận hành, tự động lấp đầy ca học và tối ưu trải nghiệm của học viên'
+                    : 'Streamline every operational task, automatically fill sessions, and elevate the student experience')
+                : feature.subtitle}
             </p>
           </div>
 
-          {/* 6-Card Bento Grid */}
+          {feature.slug === 'class-scheduling-booking' ? (
+          /* 6-Card Bespoke Scheduling Bento Grid */
           <div
             style={{
               display: 'grid',
@@ -847,7 +893,7 @@ export default async function FeatureDetailPage({
                     </div>
                   </div>
                   <span style={{ padding: '4px 10px', borderRadius: '8px', backgroundColor: '#F0FDFA', color: '#0D9488', fontWeight: 800, fontSize: '13px' }}>
-                    +450.000đ
+                    {isVi ? '+450.000đ' : '+$18.00'}
                   </span>
                 </div>
 
@@ -949,8 +995,12 @@ export default async function FeatureDetailPage({
                   <div style={{ fontSize: '11.5px', color: '#64748B', marginBottom: '10px' }}>
                     {isVi ? '09:00 - 10:00 • Máy số 04' : '09:00 - 10:00 • Machine #04'}
                   </div>
-                  <button
+                  <Link
+                    href="/register?type=studio"
                     style={{
+                      display: 'block',
+                      textAlign: 'center',
+                      textDecoration: 'none',
                       width: '100%',
                       padding: '8px',
                       backgroundColor: '#2DD4BF',
@@ -959,11 +1009,11 @@ export default async function FeatureDetailPage({
                       fontWeight: 700,
                       fontSize: '12.5px',
                       color: '#0F172A',
-                      cursor: 'pointer',
+                      boxSizing: 'border-box',
                     }}
                   >
-                    {isVi ? 'Xác nhận đặt chỗ ⚡' : 'Confirm Reservation ⚡'}
-                  </button>
+                    {isVi ? 'Trải nghiệm đặt chỗ thực tế →' : 'Try live booking flow →'}
+                  </Link>
                 </div>
               </div>
             </div>
@@ -1149,6 +1199,223 @@ export default async function FeatureDetailPage({
               </div>
             </div>
           </div>
+          ) : (
+            /* Tailored Module-Specific Bento Grid powered by FEATURE_MODULES[slug] */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+              {/* Key KPI Strip */}
+              {feature.keyStats && feature.keyStats.length > 0 && (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+                    gap: '18px',
+                  }}
+                >
+                  {feature.keyStats.map((stat, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        backgroundColor: '#F8FAFC',
+                        borderRadius: '22px',
+                        border: '1px solid #E2E8F0',
+                        padding: '28px 24px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontFamily: 'var(--font-manrope)',
+                          fontSize: 'clamp(28px, 3vw, 38px)',
+                          fontWeight: 800,
+                          color: '#0D9488',
+                          letterSpacing: '-0.03em',
+                          marginBottom: '6px',
+                        }}
+                      >
+                        {stat.value}
+                      </div>
+                      <div style={{ fontFamily: 'var(--font-inter)', fontSize: '14px', fontWeight: 600, color: '#475569' }}>
+                        {stat.label}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Deep-Dive Capability Cards */}
+              {feature.deepDives && feature.deepDives.length > 0 && (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(12, 1fr)',
+                    gap: '24px',
+                  }}
+                >
+                  {feature.deepDives.map((dive, idx) => {
+                    const isWide = feature.deepDives.length % 2 === 1 && idx === feature.deepDives.length - 1
+                    return (
+                      <div
+                        key={idx}
+                        className={isWide ? undefined : 'bento-col-6'}
+                        style={{
+                          gridColumn: isWide ? 'span 12' : 'span 6',
+                          backgroundColor: '#F8FAFC',
+                          borderRadius: '28px',
+                          border: '1px solid #E2E8F0',
+                          padding: '36px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          gap: '20px',
+                        }}
+                      >
+                        <div>
+                          {dive.metric && (
+                            <div
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '5px 12px',
+                                borderRadius: '9999px',
+                                backgroundColor: '#F0FDFA',
+                                border: '1px solid #CCFBF1',
+                                color: '#0D9488',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                marginBottom: '14px',
+                                fontFamily: 'var(--font-inter)',
+                              }}
+                            >
+                              <Lightning size={13} weight="fill" />
+                              <span>{dive.metric}</span>
+                            </div>
+                          )}
+                          <h3
+                            style={{
+                              fontFamily: 'var(--font-manrope)',
+                              fontSize: '22px',
+                              fontWeight: 800,
+                              color: '#0F172A',
+                              marginBottom: '10px',
+                              letterSpacing: '-0.02em',
+                            }}
+                          >
+                            {dive.title}
+                          </h3>
+                          <p
+                            style={{
+                              fontFamily: 'var(--font-inter)',
+                              fontSize: '15px',
+                              color: '#64748B',
+                              lineHeight: 1.65,
+                              marginBottom: '20px',
+                            }}
+                          >
+                            {dive.description}
+                          </p>
+                        </div>
+
+                        {dive.bullets && dive.bullets.length > 0 && (
+                          <div
+                            style={{
+                              backgroundColor: '#FFFFFF',
+                              borderRadius: '18px',
+                              border: '1px solid #E2E8F0',
+                              padding: '20px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '12px',
+                            }}
+                          >
+                            {dive.bullets.map((bullet, bIdx) => (
+                              <div
+                                key={bIdx}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  gap: '10px',
+                                  fontFamily: 'var(--font-inter)',
+                                  fontSize: '14px',
+                                  color: '#1E293B',
+                                  lineHeight: 1.5,
+                                }}
+                              >
+                                <CheckCircle size={18} weight="fill" color="#0D9488" style={{ flexShrink: 0, marginTop: '2px' }} />
+                                <span>{bullet}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Module Visual Highlight + Core Benefits */}
+              {feature.benefits && feature.benefits.length > 0 && (
+                <div
+                  className="bento-split-card"
+                  style={{
+                    backgroundColor: '#F8FAFC',
+                    borderRadius: '28px',
+                    border: '1px solid #E2E8F0',
+                    overflow: 'hidden',
+                    display: 'grid',
+                    gridTemplateColumns: '1.15fr 1fr',
+                    alignItems: 'stretch',
+                  }}
+                >
+                  <div style={{ padding: '40px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '20px' }}>
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        backgroundColor: '#F0FDFA',
+                        color: '#0D9488',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        width: 'fit-content',
+                        fontFamily: 'var(--font-inter)',
+                      }}
+                    >
+                      <Sparkle size={14} weight="fill" />
+                      <span>{isVi ? 'LỢI ÍCH CỐT LÕI' : 'CORE ADVANTAGES'}</span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                      {feature.benefits.map((benefit, idx) => (
+                        <div key={idx} style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E2E8F0', padding: '16px 18px' }}>
+                          <div style={{ fontFamily: 'var(--font-manrope)', fontWeight: 800, fontSize: '15.5px', color: '#0F172A', marginBottom: '4px' }}>
+                            {benefit.title}
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-inter)', fontSize: '14px', color: '#64748B', lineHeight: 1.55 }}>
+                            {benefit.description}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ position: 'relative', minHeight: '320px', width: '100%', overflow: 'hidden' }}>
+                    <img
+                      src={feature.images?.bento || '/images/4-reformer-coach.jpg'}
+                      alt={`${feature.title} — STUVIN`}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        objectPosition: '50% 20%',
+                        display: 'block',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* ========================================================================= */}
@@ -1385,7 +1652,7 @@ export default async function FeatureDetailPage({
             isVi
               ? (slug === 'class-scheduling-booking'
                   ? 'Trải nghiệm công cụ xếp lịch & đặt chỗ thông minh trong thực tế'
-                  : `Trải nghiệm thực tế công cụ ${feature.title.toLowerCase().replace(/stuvin/gi, 'STUVIN').replace(/\bapi\b/gi, 'API')} cùng STUVIN`)
+                  : `Trải nghiệm thực tế công cụ ${feature.title.toLowerCase().replace(/stuvin/gi, 'STUVIN').replace(/\b(api|qr|crm|pos|sms|zns|kpi|ai)\b/gi, (m) => m.toUpperCase())} cùng STUVIN`)
               : (slug === 'class-scheduling-booking'
                   ? 'Experience intelligent scheduling & booking in action'
                   : `Experience ${feature.title} in action with STUVIN`)

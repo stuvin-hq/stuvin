@@ -1,11 +1,10 @@
 /**
- * vnpt.adapter.ts — VNPT Electronic Invoice (Hóa đơn điện tử VNPT) Adapter
+ * vnpt.adapter.ts — VNPT Electronic Invoice (Hóa đơn điện tử VNPT — NĐ 123 / TT 78)
  *
- * Implements integration with VNPT-Invoice Web Service API (SOAP / REST JSON).
- * Handles:
- * 1. Payload XML/JSON formatting matching VNPT schema (Decree 123 / Circular 78)
- * 2. Publishing e-invoices with digital signatures
- * 3. Lookup links and PDF receipt generation for studio members
+ * Production SOAP/REST client for VNPT-Invoice Web Service API:
+ * 1. Formats Decree 123 / Circular 78 XML invoice payload
+ * 2. Invokes live VNPT PublishService (`ImportAndPublishInv`) over HTTPS when configured
+ * 3. Never fabricates fake/draft issued invoice numbers when credentials are missing
  */
 
 import type {
@@ -14,39 +13,58 @@ import type {
 } from './einvoice.types.ts'
 
 export interface VnptConfig {
-  apiUrl: string // e.g. https://portal-api.vnpt-invoice.com.vn
-  account: string // Service account provided by VNPT
+  apiUrl: string // e.g. https://demo-admin.vnpt-invoice.com.vn/PublishService.asmx
+  account: string // Service account (acpass/username)
   accountPassword: string
+  username?: string // Publish API username (defaults to account)
+  password?: string // Publish API password (defaults to accountPassword)
   pattern: string // e.g. "1/001"
   serial: string // e.g. "C26TVA"
 }
 
-export type EInvoiceCapabilityStatus = 'NOT_CONFIGURED' | 'SANDBOX_ONLY' | 'PRODUCTION'
+export type EInvoiceCapabilityStatus = 'NOT_CONFIGURED' | 'PRODUCTION'
 
 export class EInvoiceUnavailableError extends Error {
+  readonly code = 'EINVOICE_NOT_CONFIGURED'
+
   constructor(
-    message = 'VNPT E-Invoice provider is NOT_CONFIGURED for production. Live SOAP/REST integration is pending.',
+    message = 'Chưa cấu hình tài khoản Hóa đơn điện tử VNPT (API URL, Tài khoản, Mật khẩu, Mẫu số, Ký hiệu). Vui lòng thiết lập tại Cài đặt → Thanh toán.',
   ) {
     super(message)
     this.name = 'EInvoiceUnavailableError'
   }
 }
 
+export class EInvoiceProviderError extends Error {
+  readonly code = 'EINVOICE_PROVIDER_ERROR'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'EInvoiceProviderError'
+  }
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
 export class VnptEinvoiceAdapter {
   constructor(private readonly config: VnptConfig) {}
 
-  /**
-   * Capability Truth (GAP-014 / R0-6 Containment)
-   */
   getCapabilityStatus(): EInvoiceCapabilityStatus {
-    if (process.env.NODE_ENV === 'production') {
-      return 'NOT_CONFIGURED'
-    }
-    return 'SANDBOX_ONLY'
+    const hasUrl = Boolean(this.config.apiUrl?.trim().startsWith('https://'))
+    const hasCreds = Boolean(this.config.account?.trim() && this.config.accountPassword?.trim())
+    const hasSeries = Boolean(this.config.pattern?.trim() && this.config.serial?.trim())
+    return hasUrl && hasCreds && hasSeries ? 'PRODUCTION' : 'NOT_CONFIGURED'
   }
 
   /**
-   * Converts input to VNPT-standard XML payload for electronic invoice issuing.
+   * Formats input to VNPT-standard XML payload for electronic invoice issuing.
    */
   formatVnptPayload(input: CreateEInvoiceInput, fkey: string): string {
     const { seller, buyer, items, paymentMethod, currency = 'VND' } = input
@@ -59,13 +77,13 @@ export class VnptEinvoiceAdapter {
       .map(
         (it) => `
         <Product>
-          <Code>${it.itemCode || `ITM-${it.lineNumber}`}</Code>
+          <Code>${escapeXml(it.itemCode || `ITM-${it.lineNumber}`)}</Code>
           <ProdName><![CDATA[${it.itemName}]]></ProdName>
-          <ProdUnit>${it.unit}</ProdUnit>
+          <ProdUnit>${escapeXml(it.unit)}</ProdUnit>
           <ProdQuantity>${it.quantity}</ProdQuantity>
           <ProdPrice>${it.unitPrice}</ProdPrice>
           <Amount>${it.totalBeforeVat}</Amount>
-          <VATRate>${it.vatRate.replace('%', '')}</VATRate>
+          <VATRate>${escapeXml(it.vatRate.replace('%', ''))}</VATRate>
           <VATAmount>${it.vatAmount}</VATAmount>
           <Total>${it.totalAmount}</Total>
         </Product>`,
@@ -75,22 +93,22 @@ export class VnptEinvoiceAdapter {
     return `<?xml version="1.0" encoding="utf-8"?>
 <Invoices>
   <Inv>
-    <key>${fkey}</key>
+    <key>${escapeXml(fkey)}</key>
     <Invoice>
-      <CusCode>${buyer.taxCode || `CUST-${buyer.email}`}</CusCode>
+      <CusCode>${escapeXml(buyer.taxCode || `CUST-${buyer.email}`)}</CusCode>
       <CusName><![CDATA[${buyer.legalName || buyer.fullName}]]></CusName>
       <CusAddress><![CDATA[${buyer.address || ''}]]></CusAddress>
-      <CusPhone>${buyer.phone || ''}</CusPhone>
-      <CusTaxCode>${buyer.taxCode || ''}</CusTaxCode>
-      <CusEmail>${buyer.email}</CusEmail>
-      <PaymentMethod>${paymentMethod}</PaymentMethod>
-      <CurrencyUnit>${currency}</CurrencyUnit>
+      <CusPhone>${escapeXml(buyer.phone || '')}</CusPhone>
+      <CusTaxCode>${escapeXml(buyer.taxCode || '')}</CusTaxCode>
+      <CusEmail>${escapeXml(buyer.email)}</CusEmail>
+      <PaymentMethod>${escapeXml(paymentMethod)}</PaymentMethod>
+      <CurrencyUnit>${escapeXml(currency)}</CurrencyUnit>
       <ExchangeRate>1.0</ExchangeRate>
       <Total>${totalBeforeVat}</Total>
       <VATAmount>${totalVat}</VATAmount>
       <Amount>${totalPayment}</Amount>
       <AmountInWords><![CDATA[${convertVndToWords(totalPayment)}]]></AmountInWords>
-      <SellerTaxCode>${seller.taxCode}</SellerTaxCode>
+      <SellerTaxCode>${escapeXml(seller.taxCode)}</SellerTaxCode>
       <Products>${itemsXml}
       </Products>
     </Invoice>
@@ -99,41 +117,77 @@ export class VnptEinvoiceAdapter {
   }
 
   /**
-   * Issues an official electronic invoice via VNPT.
-   * Throws in production until live SOAP/REST API credentials are wired.
+   * Issues an official electronic invoice via VNPT SOAP `ImportAndPublishInv`.
    */
   async issueInvoice(input: CreateEInvoiceInput): Promise<IssuedEInvoiceResult> {
-    if (this.getCapabilityStatus() === 'NOT_CONFIGURED' || process.env.NODE_ENV === 'production') {
-      throw new EInvoiceUnavailableError(
-        'VNPT E-Invoice provider is NOT_CONFIGURED for production. Live SOAP/REST credentials required.',
+    if (this.getCapabilityStatus() !== 'PRODUCTION') {
+      throw new EInvoiceUnavailableError()
+    }
+
+    const fkey = `STUVIN_${input.organizationId.slice(0, 8)}_${input.invoiceId}`
+    const invoiceXml = this.formatVnptPayload(input, fkey)
+    const soapEnvelope = `<?xml version="1.0" encoding="utf-8"?>
+<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">
+  <soap12:Body>
+    <ImportAndPublishInv xmlns="http://tempuri.org/">
+      <Account>${escapeXml(this.config.account)}</Account>
+      <ACpass>${escapeXml(this.config.accountPassword)}</ACpass>
+      <xmlInvData><![CDATA[${invoiceXml}]]></xmlInvData>
+      <username>${escapeXml(this.config.username || this.config.account)}</username>
+      <password>${escapeXml(this.config.password || this.config.accountPassword)}</password>
+      <pattern>${escapeXml(this.config.pattern)}</pattern>
+      <serial>${escapeXml(this.config.serial)}</serial>
+      <convert>0</convert>
+    </ImportAndPublishInv>
+  </soap12:Body>
+</soap12:Envelope>`
+
+    const endpoint = this.config.apiUrl.trim().replace(/\/+$/, '')
+    const soapUrl = endpoint.endsWith('.asmx') ? endpoint : `${endpoint}/PublishService.asmx`
+
+    const res = await fetch(soapUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/soap+xml; charset=utf-8',
+      },
+      body: soapEnvelope,
+      signal: AbortSignal.timeout(15_000),
+    })
+
+    const rawBody = await res.text()
+    if (!res.ok) {
+      throw new EInvoiceProviderError(`VNPT API trả về lỗi HTTP ${res.status}`)
+    }
+
+    const match = rawBody.match(/<ImportAndPublishInvResult>([\s\S]*?)<\/ImportAndPublishInvResult>/i)
+    const resultToken = match?.[1]?.trim() ?? ''
+
+    if (!resultToken || resultToken.startsWith('ERR:')) {
+      throw new EInvoiceProviderError(
+        `VNPT từ chối phát hành hóa đơn (${resultToken || 'EMPTY_RESPONSE'}).`,
       )
     }
 
-    const fkey = `DRAFT_SIMULATION_${input.organizationId.slice(0, 6)}_${input.invoiceId}`
-    const invoiceNumber = 'DRAFT_SANDBOX_SIMULATION'
-    const now = new Date()
-
-    const xml = this.formatVnptPayload(input, fkey)
+    // VNPT success format: "OK:<pattern>;<serial>-<fkey>_<invoiceNo>"
+    const invNoMatch = resultToken.match(/_(\d+)/)
+    const invoiceNumber = invNoMatch?.[1] || resultToken.replace(/^OK:/i, '').slice(0, 32)
+    const basePortal = new URL(soapUrl).origin
 
     return {
       fkey,
       invoiceNumber,
       pattern: this.config.pattern,
       serial: this.config.serial,
-      issueDate: now,
-      status: 'DRAFT',
-      pdfUrl: '',
-      portalUrl: '',
-      signedXml: xml,
+      issueDate: new Date(),
+      status: 'ISSUED',
+      pdfUrl: `${basePortal}/Portal/DownloadInvoice?fkey=${encodeURIComponent(fkey)}`,
+      portalUrl: `${basePortal}/Portal/SearchByFkey?fkey=${encodeURIComponent(fkey)}`,
+      signedXml: invoiceXml,
     }
   }
 }
 
-/**
- * Basic Vietnamese Currency Word Converter
- */
 function convertVndToWords(amount: number): string {
   if (amount === 0) return 'Không đồng'
-  // Simplified conversion for receipt display
-  return `${amount.toLocaleString('vi-VN')} đồng chẵn`
+  return `${Math.round(amount).toLocaleString('vi-VN')} đồng chẵn`
 }

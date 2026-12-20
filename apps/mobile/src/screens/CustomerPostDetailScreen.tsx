@@ -24,6 +24,7 @@ import {
   type CommunityComment,
 } from "@stuvin/api-client";
 import { StuvinIcon } from "../components/StuvinIcon";
+import { useLanguage } from "../i18n";
 
 export interface CustomerPostDetailScreenProps {
   postId: string;
@@ -36,6 +37,7 @@ export function CustomerPostDetailScreen({
   onBack,
 }: CustomerPostDetailScreenProps) {
   const dark = useColorScheme() === "dark";
+  const { l, t, dateLocale } = useLanguage();
   const scope = `${useNativeScope()}:${postId}`;
   const { items, loading, error, refresh } =
     useCursorResource<PostWithComments>(
@@ -46,7 +48,7 @@ export function CustomerPostDetailScreen({
             mobileApiClient.portal.communityComments(postId, { signal }),
           ]);
           if (!detail.data || !Array.isArray(comments.data))
-            throw new Error("Phản hồi bài viết không hợp lệ.");
+            throw new Error(l("Phản hồi bài viết không hợp lệ.", "Invalid post response."));
           return {
             items: [{ ...detail.data, comments: comments.data }],
             nextCursor: null,
@@ -127,7 +129,7 @@ export function CustomerPostDetailScreen({
           error:
             cause instanceof Error
               ? cause.message
-              : "Không thể lưu thay đổi. Vui lòng thử lại.",
+              : l("Không thể lưu thay đổi. Vui lòng thử lại.", "Unable to save changes. Please try again."),
         });
     } finally {
       if (!controller.signal.aborted) {
@@ -137,10 +139,10 @@ export function CustomerPostDetailScreen({
     }
   }
   if (loading && !post)
-    return <LoadingView message="Đang tải chi tiết bài viết..." />;
+    return <LoadingView message={l("Đang tải chi tiết bài viết...", "Loading post details...")} />;
   if (error || !post)
     return (
-      <ErrorView error={error || "Không tìm thấy bài viết"} onRetry={refresh} />
+      <ErrorView error={error || l("Không tìm thấy bài viết", "Post not found")} onRetry={refresh} />
     );
   const comments = post.comments.flatMap((comment) => [
     comment,
@@ -169,7 +171,7 @@ export function CustomerPostDetailScreen({
                   { color: dark ? "#818cf8" : "#4f46e5" },
                 ]}
               >
-                ← Quay lại
+                ← {t("back")}
               </Text>
             </Pressable>
           ) : null}
@@ -191,7 +193,7 @@ export function CustomerPostDetailScreen({
               style={[styles.metaText, { color: dark ? "#94a3b8" : "#64748b" }]}
             >
               {post.publishedAt
-                ? new Date(post.publishedAt).toLocaleString("vi-VN")
+                ? new Date(post.publishedAt).toLocaleString(dateLocale)
                 : ""}
             </Text>
             <Text
@@ -205,8 +207,8 @@ export function CustomerPostDetailScreen({
               accessibilityRole="button"
               accessibilityLabel={
                 post.myReaction === "LIKE"
-                  ? "Bỏ thích bài viết"
-                  : "Thích bài viết"
+                  ? l("Bỏ thích bài viết", "Unlike post")
+                  : l("Thích bài viết", "Like post")
               }
               style={styles.reactionsBar}
             >
@@ -230,7 +232,7 @@ export function CustomerPostDetailScreen({
                     },
                   ]}
                 >
-                  {post.reactionCount} lượt thích
+                  {post.reactionCount} {l("lượt thích", "likes")}
                 </Text>
               </View>
             </Pressable>
@@ -241,7 +243,7 @@ export function CustomerPostDetailScreen({
               { color: dark ? "#f8fafc" : "#0f172a" },
             ]}
           >
-            Bình luận ({post.commentCount})
+            {l("Bình luận", "Comments")} ({post.commentCount})
           </Text>
           <TextInput
             value={draft}
@@ -249,8 +251,8 @@ export function CustomerPostDetailScreen({
             editable={!pending}
             multiline
             maxLength={5000}
-            accessibilityLabel="Nội dung bình luận"
-            placeholder="Viết bình luận..."
+            accessibilityLabel={l("Nội dung bình luận", "Comment content")}
+            placeholder={l("Viết bình luận...", "Write a comment...")}
             placeholderTextColor={dark ? "#94a3b8" : "#64748b"}
             style={[
               styles.commentCard,
@@ -267,7 +269,7 @@ export function CustomerPostDetailScreen({
             style={styles.backButton}
           >
             <Text style={styles.backText}>
-              {pending ? "Đang lưu…" : "Gửi bình luận"}
+              {pending ? l("Đang lưu…", "Saving…") : l("Gửi bình luận", "Post comment")}
             </Text>
           </Pressable>
           {mutationError ? (
@@ -284,7 +286,7 @@ export function CustomerPostDetailScreen({
         <Text
           style={[styles.noComments, { color: dark ? "#94a3b8" : "#64748b" }]}
         >
-          Chưa có bình luận nào.
+          {l("Chưa có bình luận nào.", "No comments yet.")}
         </Text>
       }
       renderItem={({ item: comment }) => (
@@ -313,7 +315,7 @@ export function CustomerPostDetailScreen({
                 { color: dark ? "#94a3b8" : "#64748b" },
               ]}
             >
-              {new Date(comment.createdAt).toLocaleDateString("vi-VN")}
+              {new Date(comment.createdAt).toLocaleDateString(dateLocale)}
             </Text>
           </View>
           <Text

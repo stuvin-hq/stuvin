@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "STUVIN",
-    "slug": "stuvin-customer",
+    "slug": "stuvin",
     "version": "1.0.0",
     "platforms": [
       "ios",
@@ -12,7 +12,12 @@
     "scheme": "stuvin",
     "plugins": [
       "expo-notifications",
-      ["expo-secure-store", { "configureAndroidBackup": true }]
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true
+        }
+      ]
     ],
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -37,6 +42,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "com.stuvin.customer",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "CAMERA",
         "ACCESS_FINE_LOCATION",

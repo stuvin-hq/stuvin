@@ -20,7 +20,7 @@ describe('mapCmsPostsToCustomerStories', () => {
         slug: 'customer-story-video-mad-movement',
         title: 'MAD Movement VI',
         excerpt: 'Quote VI',
-        featuredImage: '/images/4-reformer-coach.jpg',
+        featuredImage: '/images/customer-stories/mad-movement-thumb.jpg',
         authorName: 'Nguyễn Hoàng Long',
         isFeatured: true,
         tags: [{ name: 'Video Story', slug: 'video-story' }],
@@ -38,7 +38,7 @@ describe('mapCmsPostsToCustomerStories', () => {
               fullStory: 'Full VI',
               metricValue: '+38%',
               metricLabel: 'Hội viên',
-              youtubeId: 'sQOaR6t84rs',
+              videoUrl: '/videos/customer-stories/mad-movement-vi.mp4',
             },
           },
           content: [],
@@ -62,7 +62,7 @@ describe('mapCmsPostsToCustomerStories', () => {
                   fullStory: 'Full EN',
                   metricValue: '+38%',
                   metricLabel: 'Active members',
-                  youtubeId: 'sQOaR6t84rs',
+                  videoUrl: '/videos/customer-stories/mad-movement-en.mp4',
                 },
               },
               content: [],
@@ -100,11 +100,18 @@ describe('mapCmsPostsToCustomerStories', () => {
     const enView = mapCmsPostsToCustomerStories(posts, 'en')
     expect(enView.videoStories).toHaveLength(1)
     expect(enView.videoStories[0]?.quote).toBe('Quote EN')
-    expect(enView.videoStories[0]?.youtubeId).toBe('sQOaR6t84rs')
+    expect(enView.videoStories[0]?.videoUrl).toBe('/videos/customer-stories/mad-movement-en.mp4')
+    expect(enView.videoStories[0]?.youtubeId).toBeNull()
+
+    const viView = mapCmsPostsToCustomerStories(posts, 'vi')
+    expect(viView.videoStories[0]?.videoUrl).toBe('/videos/customer-stories/mad-movement-vi.mp4')
 
     expect(enView.studioStories).toHaveLength(1)
     expect(enView.studioStories[0]?.name).toBe('Sunrise Yoga Studio')
     expect(enView.studioStories[0]?.highlights).toEqual(['QR Check-in'])
-    expect(enView.mosaicPhotos).toEqual(['/images/4-reformer-coach.jpg', '/images/1-yoga.jpg'])
+    expect(enView.mosaicPhotos).toEqual([
+      '/images/customer-stories/mad-movement-thumb.jpg',
+      '/images/1-yoga.jpg',
+    ])
   })
 })

@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocale } from 'next-intl'
 import {
@@ -53,10 +53,18 @@ export interface TeacherItem {
 export function TeachersClient() {
   const locale = useLocale()
   const isVi = locale !== 'en'
-  const identity = useStudioIdentity(), permissions = useStudioPermissions(), { data: session } = authClient.useSession()
+  const identity = useStudioIdentity(), permissions = useStudioPermissions(), { data: session, isPending: isSessionPending } = authClient.useSession()
   const [origin, setOrigin] = useState<string | null>(null)
   useEffect(() => { setOrigin(window.location.origin) }, [])
   const canRead = permissions.some(grant => matchesScopedPermission(grant, 'team.read'))
+  if (isSessionPending || origin === null) {
+    return (
+      <div role="status" className="p-8 text-center text-xs text-[var(--text-muted)] flex items-center justify-center gap-2">
+        <SpinnerGap size={16} className="animate-spin text-[var(--brand-primary)]" />
+        <span>{isVi ? 'Đang tải danh sách giáo viên...' : 'Loading instructors...'}</span>
+      </div>
+    )
+  }
   const scope = resolveTeacherListScope(identity, session ? { userId: session.user.id, sessionId: session.session.id } : null, origin, canRead)
   if (!scope) {
     return (
@@ -76,6 +84,7 @@ export function TeachersClient() {
 
 function ScopedTeachersClient({ scope }: { scope: TeacherListScope }) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const queryClient = useQueryClient()
   const locale = useLocale()
   const isVi = locale !== 'en'
@@ -86,8 +95,14 @@ function ScopedTeachersClient({ scope }: { scope: TeacherListScope }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   
   // Modals & Popovers
-  const [showAddModal, setShowAddModal] = useState(false)
+  const [showAddModal, setShowAddModal] = useState(() => searchParams.get('action') === 'create')
   const [showPayRateModal, setShowPayRateModal] = useState(false)
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'create') {
+      setShowAddModal(true)
+    }
+  }, [searchParams])
   const [showContactModal, setShowContactModal] = useState(false)
   const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null)
   
@@ -264,7 +279,7 @@ function ScopedTeachersClient({ scope }: { scope: TeacherListScope }) {
                     <span>{isVi ? 'Thêm định mức lương' : 'Add pay rate'}</span>
                   </button>
                   <Link
-                    href="/payroll?tab=pay-rates"
+                    href="/payroll/pay-rates"
                     onClick={() => setHeaderMenuOpen(false)}
                     className="w-full flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] text-left"
                   >
@@ -794,28 +809,38 @@ function AddPayRateModal({
 }) {
   const locale = useLocale()
   const isVi = locale !== 'en'
+  const queryClient = useQueryClient()
   const [selectedInstructorId, setSelectedInstructorId] = useState<string>(instructors[0]?.id || '')
   const [amount, setAmount] = useState<string>('300000')
   const [type, setType] = useState<'PER_CLASS' | 'HOURLY'>('PER_CLASS')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const parsedAmount = Number(amount)
+  const isValid = Boolean(selectedInstructorId) && amount.trim() !== '' && Number.isFinite(parsedAmount) && parsedAmount >= 0
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedInstructorId || !amount) return
+    if (!isValid) return
     setIsSubmitting(true)
+    setErrorMsg(null)
     try {
       const res = await fetch(`/api/teachers/${selectedInstructorId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          payRateAmount: Number(amount),
+          payRateAmount: Math.round(parsedAmount),
           payRateType: type,
         }),
       })
-      if (!res.ok) throw new Error(isVi ? 'Không thể lưu mức lương' : 'Failed to save pay rate')
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json.error || (isVi ? 'Không thể lưu mức lương' : 'Failed to save pay rate'))
+      }
+      queryClient.invalidateQueries({ queryKey: ['payroll-pay-rates'] })
       onSuccess()
     } catch (err) {
-      alert(err instanceof Error ? err.message : isVi ? 'Có lỗi xảy ra' : 'Error')
+      setErrorMsg(err instanceof Error ? err.message : isVi ? 'Có lỗi xảy ra' : 'Error')
     } finally {
       setIsSubmitting(false)
     }
@@ -841,22 +866,35 @@ function AddPayRateModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="text-xs font-semibold text-[var(--text-primary)] mb-1 block">
-              {isVi ? 'Giáo viên' : 'Instructor'}
-            </label>
-            <select
-              value={selectedInstructorId}
-              onChange={(e) => setSelectedInstructorId(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[#6366F1]"
-            >
-              {instructors.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.fullName} ({i.email || (isVi ? 'Chưa có email' : 'No email')})
-                </option>
-              ))}
-            </select>
-          </div>
+          {errorMsg && (
+            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 font-medium">
+              {errorMsg}
+            </div>
+          )}
+          {instructors.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] py-2">
+              {isVi
+                ? 'Studio chưa có giáo viên nào. Hãy thêm giáo viên trước khi thiết lập định mức lương.'
+                : 'No instructors found in this studio. Add an instructor before setting a pay rate.'}
+            </p>
+          ) : (
+            <div>
+              <label className="text-xs font-semibold text-[var(--text-primary)] mb-1 block">
+                {isVi ? 'Giáo viên' : 'Instructor'}
+              </label>
+              <select
+                value={selectedInstructorId}
+                onChange={(e) => setSelectedInstructorId(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:border-[#6366F1]"
+              >
+                {instructors.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.fullName} ({i.email || (isVi ? 'Chưa có email' : 'No email')})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="text-xs font-semibold text-[var(--text-primary)] mb-1 block">
@@ -912,7 +950,7 @@ function AddPayRateModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={!isValid || isSubmitting}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#6366F1] text-white text-xs font-bold hover:bg-[#4F46E5] disabled:opacity-50"
             >
               {isSubmitting && <SpinnerGap size={14} className="animate-spin" />}

@@ -6,6 +6,7 @@ import {
   useColorScheme,
 } from 'react-native'
 import { StuvinIcon } from '../components/StuvinIcon'
+import { useLanguage } from '../i18n'
 
 export interface NotFoundScreenProps {
   onGoHome?: (() => void) | undefined
@@ -13,6 +14,7 @@ export interface NotFoundScreenProps {
 
 export function NotFoundScreen({ onGoHome }: NotFoundScreenProps) {
   const isDarkMode = useColorScheme() === 'dark'
+  const { l } = useLanguage()
 
   return (
     <View
@@ -30,7 +32,7 @@ export function NotFoundScreen({ onGoHome }: NotFoundScreenProps) {
           { color: isDarkMode ? '#f8fafc' : '#0f172a' },
         ]}
       >
-        Không tìm thấy trang (404)
+        {l('Không tìm thấy trang (404)', 'Page Not Found (404)')}
       </Text>
       <Text
         style={[
@@ -38,7 +40,7 @@ export function NotFoundScreen({ onGoHome }: NotFoundScreenProps) {
           { color: isDarkMode ? '#94a3b8' : '#64748b' },
         ]}
       >
-        Liên kết bạn yêu cầu không tồn tại hoặc đã bị gỡ bỏ.
+        {l('Liên kết bạn yêu cầu không tồn tại hoặc đã bị gỡ bỏ.', 'The link you requested does not exist or has been removed.')}
       </Text>
 
       {onGoHome && (
@@ -49,7 +51,7 @@ export function NotFoundScreen({ onGoHome }: NotFoundScreenProps) {
             { opacity: pressed ? 0.8 : 1 },
           ]}
         >
-          <Text style={styles.buttonText}>Quay về trang chủ</Text>
+          <Text style={styles.buttonText}>{l('Quay về trang chủ', 'Back to Home')}</Text>
         </Pressable>
       )}
     </View>

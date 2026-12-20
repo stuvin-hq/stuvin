@@ -670,6 +670,7 @@ function CreateTemplateModal({ isEn, onClose, onSuccess }: { isEn: boolean; onCl
           name: name.trim(),
           subject: subject.trim(),
           content: content.trim(),
+          channel,
           format,
           status: 'ACTIVE',
         }),

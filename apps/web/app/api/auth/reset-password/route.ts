@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { PasswordResetError, resetPasswordWithToken } from "@stuvin/auth";
 import { z } from "zod";
+import { hasSameRequestOrigin } from "@/lib/request-origin";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +24,9 @@ async function reset(request: NextRequest): Promise<Response> {
   try {
     const origin = request.headers.get("origin"),
       site = request.headers.get("sec-fetch-site");
+    const isSameOrigin = origin ? (origin === request.nextUrl.origin || hasSameRequestOrigin(request)) : false;
     if (
-      (origin && origin !== request.nextUrl.origin && origin !== "stuvin://") ||
+      (origin && !isSameOrigin && origin !== "stuvin://") ||
       (!origin && (site === "cross-site" || site === "same-site"))
     ) {
       return Response.json(

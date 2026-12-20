@@ -17,29 +17,56 @@ import { PayrollPeriodStatus, parsePeriod } from './payroll.types'
 import type { SessionForPayroll, ComponentDraft } from './payroll.types'
 import type { CreatePayConfigInput } from './payroll.validator'
 
+/**
+ * Execute a payroll repository operation inside a transaction-local PostgreSQL
+ * RLS tenant context when running against a real Prisma client, while remaining
+ * transparent to in-memory/mock clients used in unit tests.
+ */
+async function withPayrollTenantDb<T>(
+  db: TenantPrismaClient,
+  organizationId: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  fn: (tx: any) => Promise<T>,
+): Promise<T> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const anyDb = db as any
+  if (typeof anyDb?.$transaction === 'function') {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return anyDb.$transaction(async (tx: any) => {
+      if (typeof tx?.$executeRawUnsafe === 'function') {
+        await tx.$executeRawUnsafe(
+          "SELECT set_config('app.current_organization_id', $1, true)",
+          organizationId,
+        )
+      }
+      return fn(tx)
+    })
+  }
+  return fn(anyDb)
+}
+
 // ================================================================
 // TeacherPayConfigRepository
 // ================================================================
 
 export class TeacherPayConfigRepository {
   constructor(private readonly db: TenantPrismaClient) {}
-  private get anyDb() {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return this.db as any
-  }
 
   /**
    * findForTeacher — tìm tất cả configs của giáo viên, trả về sorted mới nhất trước.
    * Calculator sẽ tự pick config hiệu lực tại periodStart.
    */
   async findForTeacher(ctx: TenantContext, teacherId: string): Promise<TeacherPayConfig[]> {
-    return this.anyDb.teacherPayConfig.findMany({
-      where: {
-        organizationId: ctx.organizationId,
-        OR: [{ instructorProfileId: teacherId }, { teacherId }, { staffProfileId: teacherId }],
-      },
-      orderBy: { effectiveFrom: 'desc' },
-    }) as unknown as TeacherPayConfig[]
+    return withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
+      if (!tx?.teacherPayConfig?.findMany) return []
+      return tx.teacherPayConfig.findMany({
+        where: {
+          organizationId: ctx.organizationId,
+          OR: [{ instructorProfileId: teacherId }, { teacherId }, { staffProfileId: teacherId }],
+        },
+        orderBy: { effectiveFrom: 'desc' },
+      })
+    }) as unknown as Promise<TeacherPayConfig[]>
   }
 
   /**
@@ -47,34 +74,39 @@ export class TeacherPayConfigRepository {
    * Dùng khi calculatePeriod không có teacherIds filter (tính toàn bộ).
    */
   async findTeacherIdsWithConfig(ctx: TenantContext): Promise<string[]> {
-    const configs = (await this.anyDb.teacherPayConfig.findMany({
-      where: { organizationId: ctx.organizationId },
-      distinct: ['teacherId'],
-      select: {
-        teacherId: true,
-        instructorProfileId: true,
-        staffProfileId: true,
-      },
+    const configs = (await withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
+      if (!tx?.teacherPayConfig?.findMany) return []
+      return tx.teacherPayConfig.findMany({
+        where: { organizationId: ctx.organizationId },
+        distinct: ['teacherId'],
+        select: {
+          teacherId: true,
+          instructorProfileId: true,
+          staffProfileId: true,
+        },
+      })
     })) as unknown as { teacherId?: string; instructorProfileId?: string }[]
     return configs.map((c) => c.instructorProfileId ?? c.teacherId ?? '').filter(Boolean)
   }
 
   async create(ctx: TenantContext, data: CreatePayConfigInput): Promise<TeacherPayConfig> {
     const instructorId = data.instructorProfileId ?? data.teacherId!
-    return this.anyDb.teacherPayConfig.create({
-      data: {
-        organizationId: ctx.organizationId,
-        teacherId: instructorId,
-        instructorProfileId: instructorId,
-        staffProfileId: data.staffProfileId ?? null,
-        baseSalary: data.baseSalary ?? null,
-        ratePerSession: data.ratePerSession ?? null,
-        currency: data.currency!,
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.teacherPayConfig.create({
+        data: {
+          organizationId: ctx.organizationId,
+          teacherId: instructorId,
+          instructorProfileId: instructorId,
+          staffProfileId: data.staffProfileId ?? null,
+          baseSalary: data.baseSalary ?? null,
+          ratePerSession: data.ratePerSession ?? null,
+          currency: data.currency!,
 
-        effectiveFrom: data.effectiveFrom ?? new Date(),
-        note: data.note ?? null,
-      },
-    }) as unknown as TeacherPayConfig
+          effectiveFrom: data.effectiveFrom ?? new Date(),
+          note: data.note ?? null,
+        },
+      }),
+    ) as unknown as Promise<TeacherPayConfig>
   }
 
   /**
@@ -82,15 +114,17 @@ export class TeacherPayConfigRepository {
    * Gọi khi admin tạo config mới để thay thế config hiện tại.
    */
   async closeCurrentConfig(ctx: TenantContext, teacherId: string, newEffectiveFrom: Date): Promise<void> {
-    await this.anyDb.teacherPayConfig.updateMany({
-      where: {
-        organizationId: ctx.organizationId,
-        OR: [{ instructorProfileId: teacherId }, { teacherId }, { staffProfileId: teacherId }],
-        effectiveTo: null,
-        effectiveFrom: { lt: newEffectiveFrom },
-      },
-      data: { effectiveTo: newEffectiveFrom },
-    })
+    await withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.teacherPayConfig.updateMany({
+        where: {
+          organizationId: ctx.organizationId,
+          OR: [{ instructorProfileId: teacherId }, { teacherId }, { staffProfileId: teacherId }],
+          effectiveTo: null,
+          effectiveFrom: { lt: newEffectiveFrom },
+        },
+        data: { effectiveTo: newEffectiveFrom },
+      }),
+    )
   }
 }
 
@@ -100,9 +134,10 @@ export class TeacherPayConfigRepository {
 
 export class PayrollPeriodRepository {
   constructor(private readonly db: TenantPrismaClient) {}
-  private get anyDb() {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return this.db as any
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  runInTenant<T>(ctx: TenantContext, fn: (tx: any) => Promise<T>): Promise<T> {
+    return withPayrollTenantDb(this.db, ctx.organizationId, fn)
   }
 
   /**
@@ -111,68 +146,78 @@ export class PayrollPeriodRepository {
    * Nếu đã tồn tại → trả về kỳ hiện có (caller kiểm tra status).
    */
   async findOrCreateDraft(ctx: TenantContext, period: string): Promise<PayrollPeriod> {
-    const existing = (await this.anyDb.payrollPeriod.findUnique({
-      where: {
-        organizationId_period: {
+    return withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
+      const existing = (await tx.payrollPeriod.findUnique({
+        where: {
+          organizationId_period: {
+            organizationId: ctx.organizationId,
+            period,
+          },
+        },
+      })) as unknown as PayrollPeriod | null
+      if (existing) return existing
+
+      return tx.payrollPeriod.create({
+        data: {
           organizationId: ctx.organizationId,
           period,
+          status: PayrollPeriodStatus.DRAFT,
         },
-      },
-    })) as unknown as PayrollPeriod | null
-    if (existing) return existing
-
-    return this.anyDb.payrollPeriod.create({
-      data: {
-        organizationId: ctx.organizationId,
-        period,
-        status: PayrollPeriodStatus.DRAFT,
-      },
-    }) as unknown as PayrollPeriod
+      }) as unknown as PayrollPeriod
+    })
   }
 
   async findById(ctx: TenantContext, id: string): Promise<PayrollPeriod | null> {
-    return this.anyDb.payrollPeriod.findFirst({
-      where: { id, organizationId: ctx.organizationId },
-    }) as unknown as PayrollPeriod | null
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollPeriod.findFirst({
+        where: { id, organizationId: ctx.organizationId },
+      }),
+    ) as unknown as Promise<PayrollPeriod | null>
   }
 
   async findByPeriod(ctx: TenantContext, period: string): Promise<PayrollPeriod | null> {
-    return this.anyDb.payrollPeriod.findUnique({
-      where: {
-        organizationId_period: {
-          organizationId: ctx.organizationId,
-          period,
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollPeriod.findUnique({
+        where: {
+          organizationId_period: {
+            organizationId: ctx.organizationId,
+            period,
+          },
         },
-      },
-    }) as unknown as PayrollPeriod | null
+      }),
+    ) as unknown as Promise<PayrollPeriod | null>
   }
 
   async listPeriods(ctx: TenantContext, limit = 20): Promise<PayrollPeriod[]> {
-    return this.anyDb.payrollPeriod.findMany({
-      where: { organizationId: ctx.organizationId },
-      orderBy: { period: 'desc' },
-      take: limit,
-    }) as unknown as PayrollPeriod[]
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollPeriod.findMany({
+        where: { organizationId: ctx.organizationId },
+        orderBy: { period: 'desc' },
+        take: limit,
+      }),
+    ) as unknown as Promise<PayrollPeriod[]>
   }
 
   async updateStatus(
-    _ctx: TenantContext,
+    ctx: TenantContext,
     id: string,
     status: PayrollPeriodStatus,
     meta?: { processedBy?: string; processedAt?: Date },
   ): Promise<PayrollPeriod> {
-    return this.anyDb.payrollPeriod.update({
-      where: { id },
-      data: {
-        status,
-        ...(meta?.processedBy !== undefined && {
-          processedBy: meta.processedBy,
-        }),
-        ...(meta?.processedAt !== undefined && {
-          processedAt: meta.processedAt,
-        }),
-      },
-    }) as unknown as PayrollPeriod
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollPeriod.update({
+        where: { id },
+        data: {
+          status,
+          ...(meta?.processedBy !== undefined && {
+            processedBy: meta.processedBy,
+          }),
+          ...(meta?.processedAt !== undefined && {
+            processedAt: meta.processedAt,
+          }),
+        },
+      }),
+    ) as unknown as Promise<PayrollPeriod>
   }
 
   /**
@@ -265,8 +310,7 @@ export class PayrollPeriodRepository {
   ): Promise<{ acquired: boolean; previousStatus?: PayrollPeriodStatus }> {
     const STALE_LOCK_TIMEOUT_MS = 5 * 60 * 1000 // 5 minutes
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (this.db as any).$transaction(async (tx: any) => {
+    return withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
       const period = await tx.payrollPeriod.findFirst({
         where: { id: periodId, organizationId: ctx.organizationId },
         select: { id: true, status: true, updatedAt: true, processedAt: true },
@@ -344,16 +388,18 @@ export class PayrollPeriodRepository {
     periodId: string,
     previousStatus: PayrollPeriodStatus,
   ): Promise<boolean> {
-    const res = await this.anyDb.payrollPeriod.updateMany({
-      where: {
-        id: periodId,
-        organizationId: ctx.organizationId,
-        status: PayrollPeriodStatus.PROCESSING,
-      },
-      data: {
-        status: previousStatus,
-      },
-    })
+    const res = await withPayrollTenantDb<{ count: number }>(this.db, ctx.organizationId, (tx) =>
+      tx.payrollPeriod.updateMany({
+        where: {
+          id: periodId,
+          organizationId: ctx.organizationId,
+          status: PayrollPeriodStatus.PROCESSING,
+        },
+        data: {
+          status: previousStatus,
+        },
+      }),
+    )
     return res.count > 0
   }
 
@@ -373,8 +419,7 @@ export class PayrollPeriodRepository {
     }>,
     meta: { processedBy: string; processedAt: Date },
   ): Promise<void> {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (this.db as any).$transaction(async (tx: any) => {
+    await withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
       for (const item of recordsData) {
         let staffProfileId: string | null = null
         let instructorProfileId: string | null = (item as any).instructorProfileId ?? item.teacherId
@@ -453,10 +498,25 @@ export class PayrollPeriodRepository {
           })
         }
 
+        // Preserve manual ALLOWANCE components across recalculations while replacing computed ones
+        const preservedAllowances = await tx.payrollComponent.findMany({
+          where: {
+            organizationId: ctx.organizationId,
+            recordId: record.id,
+            type: 'ALLOWANCE',
+          },
+          select: { amount: true },
+        })
+        const preservedAllowanceTotal = preservedAllowances.reduce(
+          (sum: number, c: { amount: unknown }) => sum + Number(c.amount ?? 0),
+          0,
+        )
+
         await tx.payrollComponent.deleteMany({
           where: {
             organizationId: ctx.organizationId,
             recordId: record.id,
+            type: { not: 'ALLOWANCE' },
           },
         })
 
@@ -471,6 +531,13 @@ export class PayrollPeriodRepository {
               ratePerSession: c.ratePerSession ?? null,
               description: c.description,
             })),
+          })
+        }
+
+        if (preservedAllowanceTotal > 0) {
+          await tx.payrollRecord.update({
+            where: { id: record.id },
+            data: { totalAmount: item.totalAmount + preservedAllowanceTotal },
           })
         }
       }
@@ -514,10 +581,6 @@ export class OrganizationRepository {
 
 export class PayrollRecordRepository {
   constructor(private readonly db: TenantPrismaClient) {}
-  private get anyDb() {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return this.db as any
-  }
 
   /**
    * findOrCreate — idempotency: 1 giáo viên chỉ có 1 record/kỳ.
@@ -534,72 +597,80 @@ export class PayrollRecordRepository {
       calculatedBy: string
     },
   ): Promise<{ record: PayrollRecord; created: boolean }> {
-    const existing = (await this.anyDb.payrollRecord.findUnique({
-      where: {
-        organizationId_periodId_teacherId: {
+    return withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
+      const existing = (await tx.payrollRecord.findUnique({
+        where: {
+          organizationId_periodId_teacherId: {
+            organizationId: ctx.organizationId,
+            periodId: data.periodId,
+            teacherId: data.teacherId,
+          },
+        },
+      })) as unknown as PayrollRecord | null
+
+      if (existing) return { record: existing, created: false }
+
+      const record = (await tx.payrollRecord.create({
+        data: {
           organizationId: ctx.organizationId,
           periodId: data.periodId,
           teacherId: data.teacherId,
+          totalAmount: data.totalAmount,
+          currency: data.currency,
+          calculatedAt: new Date(),
+          calculatedBy: data.calculatedBy,
         },
-      },
-    })) as unknown as PayrollRecord | null
+      })) as unknown as PayrollRecord
 
-    if (existing) return { record: existing, created: false }
-
-    const record = (await this.anyDb.payrollRecord.create({
-      data: {
-        organizationId: ctx.organizationId,
-        periodId: data.periodId,
-        teacherId: data.teacherId,
-        totalAmount: data.totalAmount,
-        currency: data.currency,
-        calculatedAt: new Date(),
-        calculatedBy: data.calculatedBy,
-      },
-    })) as unknown as PayrollRecord
-
-    return { record, created: true }
+      return { record, created: true }
+    })
   }
 
-  async updateTotal(_ctx: TenantContext, id: string, totalAmount: number): Promise<PayrollRecord> {
-    return this.anyDb.payrollRecord.update({
-      where: { id },
-      data: { totalAmount },
-    }) as unknown as PayrollRecord
+  async updateTotal(ctx: TenantContext, id: string, totalAmount: number): Promise<PayrollRecord> {
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollRecord.update({
+        where: { id },
+        data: { totalAmount },
+      }),
+    ) as unknown as Promise<PayrollRecord>
   }
 
   async findByPeriod(ctx: TenantContext, periodId: string): Promise<PayrollRecord[]> {
-    return this.anyDb.payrollRecord.findMany({
-      where: { organizationId: ctx.organizationId, periodId },
-      include: { components: true },
-    }) as unknown as PayrollRecord[]
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollRecord.findMany({
+        where: { organizationId: ctx.organizationId, periodId },
+        include: { components: true },
+      }),
+    ) as unknown as Promise<PayrollRecord[]>
   }
 
   async findByTeacherAndPeriod(ctx: TenantContext, teacherId: string, periodId: string): Promise<PayrollRecord | null> {
-    try {
-      const rec = await this.anyDb.payrollRecord.findFirst({
+    return withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
+      try {
+        const rec = await tx.payrollRecord.findFirst({
+          where: {
+            organizationId: ctx.organizationId,
+            periodId,
+            OR: [{ staffProfileId: teacherId }, { instructorProfileId: teacherId }],
+          },
+          include: { components: true },
+        })
+        if (rec) return rec as unknown as PayrollRecord
+      } catch {
+        // Fallback for mock db
+      }
+
+      return tx.payrollRecord.findUnique({
         where: {
-          organizationId: ctx.organizationId,
-          periodId,
-          OR: [{ staffProfileId: teacherId }, { instructorProfileId: teacherId }],
+          organizationId_periodId_teacherId: {
+            organizationId: ctx.organizationId,
+            periodId,
+            teacherId,
+          },
         },
         include: { components: true },
-      })
-      if (rec) return rec as unknown as PayrollRecord
-    } catch {
-      // Fallback for mock db
-    }
-
-    return this.anyDb.payrollRecord.findUnique({
-      where: {
-        organizationId_periodId_teacherId: {
-          organizationId: ctx.organizationId,
-          periodId,
-          teacherId,
-        },
-      },
-      include: { components: true },
-    }) as unknown as PayrollRecord | null
+      }) as unknown as PayrollRecord | null
+    })
   }
 }
 
@@ -609,28 +680,26 @@ export class PayrollRecordRepository {
 
 export class PayrollComponentRepository {
   constructor(private readonly db: TenantPrismaClient) {}
-  private get anyDb() {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return this.db as any
-  }
 
   async createMany(ctx: TenantContext, recordId: string, components: ComponentDraft[]): Promise<PayrollComponent[]> {
-    await this.anyDb.payrollComponent.createMany({
-      data: components.map((c) => ({
-        organizationId: ctx.organizationId,
-        recordId,
-        type: c.type,
-        amount: c.amount,
-        sessionCount: c.sessionCount ?? null,
-        ratePerSession: c.ratePerSession ?? null,
-        description: c.description,
-      })),
-    })
+    return withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
+      await tx.payrollComponent.createMany({
+        data: components.map((c) => ({
+          organizationId: ctx.organizationId,
+          recordId,
+          type: c.type,
+          amount: c.amount,
+          sessionCount: c.sessionCount ?? null,
+          ratePerSession: c.ratePerSession ?? null,
+          description: c.description,
+        })),
+      })
 
-    return this.anyDb.payrollComponent.findMany({
-      where: { recordId, organizationId: ctx.organizationId },
-      orderBy: { createdAt: 'asc' },
-    }) as unknown as PayrollComponent[]
+      return tx.payrollComponent.findMany({
+        where: { recordId, organizationId: ctx.organizationId },
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as PayrollComponent[]
+    })
   }
 
   async createOne(
@@ -642,15 +711,17 @@ export class PayrollComponentRepository {
       description: string
     },
   ): Promise<PayrollComponent> {
-    return this.anyDb.payrollComponent.create({
-      data: {
-        organizationId: ctx.organizationId,
-        recordId: data.recordId,
-        type: data.type,
-        amount: data.amount,
-        description: data.description,
-      },
-    }) as unknown as PayrollComponent
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollComponent.create({
+        data: {
+          organizationId: ctx.organizationId,
+          recordId: data.recordId,
+          type: data.type,
+          amount: data.amount,
+          description: data.description,
+        },
+      }),
+    ) as unknown as Promise<PayrollComponent>
   }
 
   async addAllowanceAtomic(
@@ -727,10 +798,12 @@ export class PayrollComponentRepository {
   }
 
   async findByRecord(ctx: TenantContext, recordId: string): Promise<PayrollComponent[]> {
-    return this.anyDb.payrollComponent.findMany({
-      where: { recordId, organizationId: ctx.organizationId },
-      orderBy: { createdAt: 'asc' },
-    }) as unknown as PayrollComponent[]
+    return withPayrollTenantDb(this.db, ctx.organizationId, (tx) =>
+      tx.payrollComponent.findMany({
+        where: { recordId, organizationId: ctx.organizationId },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ) as unknown as Promise<PayrollComponent[]>
   }
 }
 
@@ -768,57 +841,59 @@ export class SessionRepository {
     periodStartUtc: Date,
     nextPeriodStartUtc: Date,
   ): Promise<SessionForPayroll[]> {
-    // [1] Lấy sessions COMPLETED trong kỳ (local timezone boundary: [periodStartUtc, nextPeriodStartUtc))
-    const sessions = (await this.db.classSession.findMany({
-      where: {
-        organizationId: ctx.organizationId,
-        status: 'COMPLETED' as const,
-        startsAt: {
-          gte: periodStartUtc,
-          lt: nextPeriodStartUtc,
+    return withPayrollTenantDb(this.db, ctx.organizationId, async (tx) => {
+      // [1] Lấy sessions COMPLETED trong kỳ (local timezone boundary: [periodStartUtc, nextPeriodStartUtc))
+      const sessions = (await tx.classSession.findMany({
+        where: {
+          organizationId: ctx.organizationId,
+          status: 'COMPLETED' as const,
+          startsAt: {
+            gte: periodStartUtc,
+            lt: nextPeriodStartUtc,
+          },
         },
-      },
-      select: {
-        id: true,
-        startsAt: true,
-        overrideInstructorProfileId: true,
-        classScheduleId: true,
-      },
-    })) as unknown as Array<{
-      id: string
-      startsAt: Date
-      overrideInstructorProfileId?: string | null
-      classScheduleId: string
-    }>
+        select: {
+          id: true,
+          startsAt: true,
+          overrideInstructorProfileId: true,
+          classScheduleId: true,
+        },
+      })) as unknown as Array<{
+        id: string
+        startsAt: Date
+        overrideInstructorProfileId?: string | null
+        classScheduleId: string
+      }>
 
-    if (sessions.length === 0) return []
+      if (sessions.length === 0) return []
 
-    // [2] Batch load schedules để lấy instructorProfileId
-    const scheduleIds = [...new Set(sessions.map((s) => s.classScheduleId))]
-    const schedules = (await this.db.classSchedule.findMany({
-      where: {
-        id: { in: scheduleIds },
-        organizationId: ctx.organizationId,
-      },
-      select: { id: true, instructorProfileId: true },
-    })) as unknown as Array<{
-      id: string
-      instructorProfileId?: string | null
-    }>
+      // [2] Batch load schedules để lấy instructorProfileId
+      const scheduleIds = [...new Set(sessions.map((s) => s.classScheduleId))]
+      const schedules = (await tx.classSchedule.findMany({
+        where: {
+          id: { in: scheduleIds },
+          organizationId: ctx.organizationId,
+        },
+        select: { id: true, instructorProfileId: true },
+      })) as unknown as Array<{
+        id: string
+        instructorProfileId?: string | null
+      }>
 
-    const scheduleMap = new Map(schedules.map((s) => [s.id, s.instructorProfileId ?? '']))
+      const scheduleMap = new Map(schedules.map((s) => [s.id, s.instructorProfileId ?? '']))
 
-    return sessions.map((s) => {
-      const scheduleInstructorId = scheduleMap.get(s.classScheduleId) ?? ''
-      const overrideInstructorId = s.overrideInstructorProfileId ?? null
-      return {
-        id: s.id,
-        startsAt: s.startsAt,
-        overrideTeacherId: overrideInstructorId,
-        scheduleTeacherId: scheduleInstructorId,
-        overrideInstructorProfileId: overrideInstructorId,
-        scheduleInstructorProfileId: scheduleInstructorId,
-      }
+      return sessions.map((s) => {
+        const scheduleInstructorId = scheduleMap.get(s.classScheduleId) ?? ''
+        const overrideInstructorId = s.overrideInstructorProfileId ?? null
+        return {
+          id: s.id,
+          startsAt: s.startsAt,
+          overrideTeacherId: overrideInstructorId,
+          scheduleTeacherId: scheduleInstructorId,
+          overrideInstructorProfileId: overrideInstructorId,
+          scheduleInstructorProfileId: scheduleInstructorId,
+        }
+      })
     })
   }
 }

@@ -1,7 +1,7 @@
 import { TemplatesClient } from './templates-client'
 
 export const metadata = {
-  title: 'Email Templates | STUVIN Marketing',
+  title: 'Email Templates',
   description: 'Design and manage reusable marketing email templates.',
 }
 

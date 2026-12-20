@@ -13,8 +13,10 @@ export type StaffRoleKey = 'ADMIN' | 'OPERATOR' | 'FRONT_DESK' | 'INSTRUCTOR'
 export interface RoleDisplay {
   /** Display name shown to users */
   label: string
-  /** Short description */
+  /** Short description (Vietnamese) */
   description: string
+  /** Short description (English) */
+  descriptionEn: string
   /** Tailwind color class base (e.g. 'purple') */
   color: 'purple' | 'blue' | 'green' | 'amber' | 'slate'
   /** Phosphor icon name */
@@ -32,7 +34,8 @@ export interface RoleDisplay {
 export const ROLE_DISPLAY: Record<StaffRoleKey, RoleDisplay> = {
   ADMIN: {
     label: 'Admin',
-    description: 'Toàn quyền quản trị Studio (Owner-equivalent, full settings access)',
+    description: 'Toàn quyền quản trị Studio, bao gồm cài đặt hệ thống và thanh toán',
+    descriptionEn: 'Full studio administration, including billing and system settings',
     color: 'purple',
     iconName: 'ShieldCheck',
     isDefault: true,
@@ -42,7 +45,8 @@ export const ROLE_DISPLAY: Record<StaffRoleKey, RoleDisplay> = {
   },
   OPERATOR: {
     label: 'Operator',
-    description: 'Quản lý vận hành toàn diện (OPERATOR = ADMIN - settings.*, giới hạn Studio Settings)',
+    description: 'Quản lý vận hành hằng ngày (lớp học, lịch hẹn, học viên, nhân sự) không bao gồm cài đặt hệ thống',
+    descriptionEn: 'Full daily studio operations (classes, schedules, customers, staff) excluding system settings',
     color: 'blue',
     iconName: 'Buildings',
     isDefault: true,
@@ -52,7 +56,8 @@ export const ROLE_DISPLAY: Record<StaffRoleKey, RoleDisplay> = {
   },
   FRONT_DESK: {
     label: 'Front Desk',
-    description: 'Lễ tân / Vận hành tiếp đón (check-in, đặt chỗ, POS, tiếp đón khách)',
+    description: 'Lễ tân & tiếp đón (check-in, đặt chỗ, POS và hỗ trợ khách hàng)',
+    descriptionEn: 'Front desk & reception (check-in, bookings, POS, and customer support)',
     color: 'amber',
     iconName: 'Headset',
     isDefault: true,
@@ -62,7 +67,8 @@ export const ROLE_DISPLAY: Record<StaffRoleKey, RoleDisplay> = {
   },
   INSTRUCTOR: {
     label: 'Instructor',
-    description: 'Huấn luyện viên (chung Studio dashboard, lịch dạy, điểm danh, học viên)',
+    description: 'Huấn luyện viên (lịch dạy, điểm danh lớp học và quản lý học viên phụ trách)',
+    descriptionEn: 'Instructor access (teaching schedule, class check-in, and assigned students)',
     color: 'green',
     iconName: 'ChalkboardTeacher',
     isDefault: true,
@@ -99,7 +105,8 @@ export function getRoleDisplay(role: string): RoleDisplay {
     ROLE_DISPLAY[resolved] ??
     ROLE_DISPLAY[role as StaffRoleKey] ?? {
       label: role,
-      description: 'Custom role',
+      description: 'Vai trò tùy chỉnh',
+      descriptionEn: 'Custom role',
       color: 'slate',
       iconName: 'User',
       isDefault: false,

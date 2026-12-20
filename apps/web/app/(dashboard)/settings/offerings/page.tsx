@@ -2,7 +2,7 @@ import { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 
 export const metadata: Metadata = {
-  title: 'Offerings & Pricing | STUVIN',
+  title: 'Offerings & Pricing',
 }
 
 /**
