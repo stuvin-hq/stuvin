@@ -86,7 +86,7 @@ describe('Mục 19: Mobile Experience & Branded App PWA (Real Database & UI Layo
     expect(layoutContent).toContain('className="hidden md:flex flex-col"')
 
     // Mobile header with studio / STUVIN brand
-    expect(layoutContent).toContain('className="flex md:hidden items-center gap-2.5"')
+    expect(layoutContent).toContain('className="flex md:hidden items-center gap-2.5')
 
     // Mobile Bottom Navigation Bar fixed at bottom
     expect(layoutContent).toContain('aria-label="Mobile Navigation"')

@@ -143,11 +143,12 @@ describe('STUVIN R4-C: CRM / Inbox / Communications Production Closure Certifica
     prisma = new PrismaClient({ datasources: { db: { url: ADMIN_DB_URL } } })
     await prisma.$connect()
 
-    // 1. Create Studios
+    // 1. Create Studios (PRO tier required for Omnichannel Inbox & full Marketing suite)
     studioA = await prisma.organization.create({
       data: {
         name: `R4C Studio A ${suffix}`,
         slug: `r4c-studio-a-${suffix}`,
+        planTier: 'PRO',
         currency: 'VND',
         timezone: 'Asia/Ho_Chi_Minh',
         locale: 'vi-VN',
@@ -158,6 +159,7 @@ describe('STUVIN R4-C: CRM / Inbox / Communications Production Closure Certifica
       data: {
         name: `R4C Studio B ${suffix}`,
         slug: `r4c-studio-b-${suffix}`,
+        planTier: 'PRO',
         currency: 'VND',
         timezone: 'Asia/Ho_Chi_Minh',
         locale: 'vi-VN',

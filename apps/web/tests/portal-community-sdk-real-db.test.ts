@@ -90,6 +90,10 @@ describe.skipIf(!isolatedCustomerFixtureEnabled)(
     async function setup() {
       await fixture.setup();
       await foreign.setup();
+      await db.organization.updateMany({
+        where: { id: { in: [state.organizationId, foreign.state.organizationId] } },
+        data: { planTier: "STARTER" },
+      });
       expect(await prisma.$queryRaw`SELECT current_user`).toEqual([
         { current_user: "stuvin_app" },
       ]);

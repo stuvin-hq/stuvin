@@ -120,9 +120,12 @@ describe('application activation with real cookies, tenant role and PostgreSQL',
   })
 
   it('retains plan and unavailable-app restrictions while allowing a downgraded studio to deactivate', async () => {
-    const rejected = await change('app-marketing-automations')
-    expect(rejected.status).toBe(402)
-    expect(await rejected.json()).toMatchObject({ requiredPlan: 'PRO', currentPlan: 'FREE' })
+    const rejectedPro = await change('app-payroll')
+    expect(rejectedPro.status).toBe(402)
+    expect(await rejectedPro.json()).toMatchObject({ requiredPlan: 'PRO', currentPlan: 'FREE' })
+    const rejectedStarter = await change('app-marketing-automations')
+    expect(rejectedStarter.status).toBe(402)
+    expect(await rejectedStarter.json()).toMatchObject({ requiredPlan: 'STARTER', currentPlan: 'FREE' })
     expect((await change('app-belt-tracking')).status).toBe(402)
     expect((await change('app-unavailable-future')).status).toBe(404)
     expect(await auditCount()).toBe(0)
