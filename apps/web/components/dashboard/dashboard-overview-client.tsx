@@ -313,7 +313,7 @@ function IntervalPopover({
         onClick={onToggle}
         aria-expanded={isOpen}
         aria-haspopup="menu"
-        className="w-7 h-7 rounded-full border border-[var(--border-default)] hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center justify-center bg-[var(--bg-surface)] shadow-xs"
+        className="w-7 h-7 shrink-0 rounded-full border border-[var(--border-default)] hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer flex items-center justify-center bg-[var(--bg-surface)] shadow-xs"
         title={isEn ? 'Change interval' : 'Chọn khoảng thời gian'}
       >
         <List size={14} weight="bold" />
@@ -756,7 +756,7 @@ export function DashboardOverviewClient() {
           <button
             type="button"
             onClick={() => openAddTaskModal()}
-            className="w-6 h-6 rounded-lg !bg-[var(--brand-surface)] !text-[var(--brand-primary)] hover:!bg-[var(--brand-primary)] hover:!text-white active:scale-95 flex items-center justify-center transition-all cursor-pointer border-none shadow-xs group"
+            className="w-6 h-6 shrink-0 rounded-lg !bg-[var(--brand-surface)] !text-[var(--brand-primary)] hover:!bg-[var(--brand-primary)] hover:!text-white active:scale-95 flex items-center justify-center transition-all cursor-pointer border-none shadow-xs group"
             title={isEn ? 'Add task' : 'Thêm công việc'}
           >
             <Plus size={14} weight="bold" />
@@ -1094,7 +1094,7 @@ export function DashboardOverviewClient() {
                 <button
                   type="button"
                   onClick={() => setShowCreateClassModal(true)}
-                  className="w-6 h-6 rounded-lg !bg-[var(--brand-surface)] !text-[var(--brand-primary)] hover:!bg-[var(--brand-primary)] hover:!text-white active:scale-95 flex items-center justify-center transition-all cursor-pointer border-none shadow-xs group"
+                  className="w-6 h-6 shrink-0 rounded-lg !bg-[var(--brand-surface)] !text-[var(--brand-primary)] hover:!bg-[var(--brand-primary)] hover:!text-white active:scale-95 flex items-center justify-center transition-all cursor-pointer border-none shadow-xs group"
                   title={isEn ? 'Add class' : 'Thêm lớp học'}
                 >
                   <Plus size={14} weight="bold" />
@@ -1271,7 +1271,7 @@ export function DashboardOverviewClient() {
                   style={{
                     color: chartViewMode === 'table' ? 'var(--brand-primary)' : 'var(--text-muted)',
                   }}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer border-none ${
+                  className={`w-7 h-7 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer border-none ${
                     chartViewMode === 'table'
                       ? 'bg-[var(--brand-surface)] text-[var(--brand-primary)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
@@ -1286,7 +1286,7 @@ export function DashboardOverviewClient() {
                   style={{
                     color: chartViewMode === 'bar' ? 'var(--brand-primary)' : 'var(--text-muted)',
                   }}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer border-none ${
+                  className={`w-7 h-7 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer border-none ${
                     chartViewMode === 'bar'
                       ? 'bg-[var(--brand-surface)] text-[var(--brand-primary)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
@@ -1301,7 +1301,7 @@ export function DashboardOverviewClient() {
                   style={{
                     color: chartViewMode === 'chart' ? 'var(--brand-primary)' : 'var(--text-muted)',
                   }}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer border-none ${
+                  className={`w-7 h-7 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer border-none ${
                     chartViewMode === 'chart'
                       ? 'bg-[var(--brand-surface)] text-[var(--brand-primary)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'

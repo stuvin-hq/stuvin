@@ -192,7 +192,7 @@ export function MobileTopBar({
               );
             }}
             aria-label={en ? "Search" : "Tìm kiếm"}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
           >
             <MagnifyingGlass size={17} weight="bold" />
           </button>
@@ -203,7 +203,7 @@ export function MobileTopBar({
             disabled={!mounted}
             onClick={cycleTheme}
             aria-label={en ? "Toggle Theme" : "Đổi giao diện"}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
           >
             {!mounted ? (
               <Desktop size={16} weight="bold" />
@@ -232,7 +232,7 @@ export function MobileTopBar({
           <Link
             href="/notifications"
             aria-label={en ? "Notifications" : "Thông báo"}
-            className="relative flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors"
+            className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] transition-colors"
           >
             <Bell size={17} weight="bold" />
             {inboxUnreadCount !== undefined && inboxUnreadCount > 0 && (

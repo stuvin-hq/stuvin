@@ -375,11 +375,13 @@ html {
   outline-offset: 2px;
 }
 
-/* ── TOUCH TARGET QUALITY GUARDS (PWA / Mobile >= 44px) ──────── */
+/* ── TOUCH TARGET QUALITY GUARDS (Opt-in Mobile >= 44px) ──────── */
+/* Note: Do NOT apply min-height: 44px globally to all <button> elements;
+ * doing so overrides Tailwind utility heights (h-6/h-7/h-8/h-9) and stretches
+ * round/square icon buttons and switches vertically on mobile viewports. */
 @media (max-width: 767px) {
-  button:not(.no-min-touch), 
-  input[type="button"], 
-  input[type="submit"], 
+  input[type="button"],
+  input[type="submit"],
   .touch-target {
     min-height: 44px;
   }
