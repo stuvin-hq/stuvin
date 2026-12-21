@@ -340,9 +340,15 @@ function TuitionLedgersContent({
             ) : ledgerError ? (
               <div role="alert" className="p-6 text-sm text-[var(--state-danger-text)]">
                 <p>
-                  {ledgerError instanceof TuitionLedgerLoadError ? ledgerError.message : isEn
-                    ? "Could not load tuition ledgers."
-                    : "Không tải được danh mục sổ học phí."}
+                  {ledgerError instanceof TuitionLedgerLoadError && ledgerError.code === "APP_TUITIONS_DISABLED"
+                    ? isEn
+                      ? "The Tuitions app is currently disabled for this studio. Enable Tuitions in Apps Marketplace."
+                      : "Ứng dụng Tuitions đang tắt trong studio này. Bật Tuitions tại trang Ứng dụng."
+                    : ledgerError instanceof TuitionLedgerLoadError
+                      ? ledgerError.message
+                      : isEn
+                        ? "Could not load tuition ledgers."
+                        : "Không tải được danh mục sổ học phí."}
                 </p>
                 {ledgerError instanceof TuitionLedgerLoadError && ledgerError.code === "APP_TUITIONS_DISABLED" ? (
                   canManageApps ? (

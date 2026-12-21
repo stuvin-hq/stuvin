@@ -60,7 +60,9 @@ cp .env.example .env
 docker compose up -d
 ```
 
-Open **`http://localhost:4000`** — you will be guided directly to create your Admin account and initialize your Studio (no wildcard DNS setup required).
+Open **`http://localhost:4000`** — on a fresh install you will be redirected automatically to the one-time **`/setup`** wizard to create your Admin account and initialize your Studio (no SMTP/Resend keys or wildcard DNS required). Once completed, `/setup` locks automatically and `/register` serves Member registration for your Studio.
+
+> **Deploying to a public VPS?** Set `STUVIN_SETUP_TOKEN` in `.env` (for example `openssl rand -hex 16`) so only you can complete the initial `/setup` wizard.
 
 ---
 

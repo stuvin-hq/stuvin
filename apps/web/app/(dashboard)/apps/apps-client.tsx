@@ -724,6 +724,66 @@ const APPS_CATALOG: AppItem[] = RAW_APPS_CATALOG.map((app) => ({
   requiredPlan: getApplicationMetadata(app.id)?.requiredPlan ?? app.requiredPlan,
 }))
 
+const COMMUNITY_APP_COPY_OVERRIDES: Record<
+  string,
+  Pick<AppItem, 'tagline' | 'taglineVi' | 'description' | 'descriptionVi' | 'features' | 'featuresVi'>
+> = {
+  'app-pos': {
+    tagline: 'Front-desk checkout, VietQR/cash sales, discounts, gift cards & inventory',
+    taglineVi: 'Quầy thanh toán lễ tân, VietQR/tiền mặt, mã giảm giá, thẻ quà tặng & tồn kho',
+    description:
+      'Dedicated front-desk payment register with product checkout, VietQR/cash/card receipts, promo codes, gift cards, and retail inventory management.',
+    descriptionVi:
+      'Quầy thanh toán chuyên dụng cho lễ tân hỗ trợ bán sản phẩm, thu tiền VietQR/tiền mặt/thẻ, mã giảm giá, thẻ quà tặng và quản lý tồn kho.',
+    features: [
+      'Front-desk product checkout: VietQR, Cash, Card',
+      'Hardware barcode scanner & thermal receipt printing',
+      'Promo codes, gift cards, and retail inventory tracking',
+    ],
+    featuresVi: [
+      'Thanh toán tại quầy: VietQR, Tiền mặt, Thẻ',
+      'Hỗ trợ máy quét mã vạch & in hóa đơn nhiệt 80mm/58mm',
+      'Mã giảm giá, thẻ quà tặng và quản lý tồn kho bán lẻ',
+    ],
+  },
+  'app-memberships': {
+    tagline: 'Unlimited membership plans, class packs, recurring billing & freezes',
+    taglineVi: 'Không giới hạn gói hội viên, thẻ buổi, gia hạn tự động & bảo lưu',
+    description:
+      'Create and manage unlimited membership plans and class packs with automated recurring billing, freezes, cancellations, and reinstatement.',
+    descriptionVi:
+      'Tạo và quản lý không giới hạn các gói hội viên và thẻ buổi với gia hạn định kỳ tự động, bảo lưu và kích hoạt lại linh hoạt.',
+    features: [
+      'Unlimited class packs & membership types',
+      'Automated monthly/weekly recurring billing',
+      'Membership freeze, cancel, and reinstatement flows',
+    ],
+    featuresVi: [
+      'Không giới hạn loại thẻ tập & gói hội viên',
+      'Tự động lập hóa đơn định kỳ hàng tháng/tuần',
+      'Bảo lưu, tạm dừng và kích hoạt lại gói hội viên',
+    ],
+  },
+  'app-marketing-automations': {
+    tagline: 'Unlimited event-based onboarding, renewal & win-back sequences',
+    taglineVi: 'Không giới hạn kịch bản chào mừng, nhắc gia hạn & chăm sóc tự động',
+    description:
+      'Build automated event-based campaigns: new customer onboarding, 7-day renewal reminders, birthday greetings, and win-back workflows.',
+    descriptionVi:
+      'Xây dựng không giới hạn kịch bản chăm sóc tự động theo sự kiện: chào mừng học viên mới, nhắc gia hạn trước 7 ngày, chúc mừng sinh nhật và mời quay lại.',
+    features: [
+      'New member welcome & onboarding sequences',
+      'Automated renewal reminders & expiring pass alerts',
+      'Birthday greetings & win-back campaigns',
+    ],
+    featuresVi: [
+      'Kịch bản chào mừng và hướng dẫn hội viên mới',
+      'Tự động nhắc gia hạn và cảnh báo sắp hết buổi',
+      'Chúc mừng sinh nhật & chiến dịch mời học viên quay lại',
+    ],
+  },
+}
+
 // ── Components ────────────────────────────────────────────────────────────
 
 function PlanBadge({ plan }: { plan: CommercialTierRequired }) {
@@ -742,6 +802,7 @@ function AppDetailModal({
   isEligible,
   currentPlan,
   isEn = true,
+  isCommunity = false,
   onClose,
   onActivate,
   onDeactivate,
@@ -753,6 +814,7 @@ function AppDetailModal({
   isEligible: boolean
   currentPlan: CommercialTierRequired
   isEn?: boolean
+  isCommunity?: boolean
   onClose: () => void
   onActivate: () => void
   onDeactivate: () => void
@@ -881,7 +943,7 @@ function AppDetailModal({
                 </span>
                 <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] mt-2 font-manrope">
                   {isEn
-                    ? 'Your Existing Members with Customer Referrals!'
+                    ? 'Reward Your Existing Members with Customer Referrals!'
                     : 'Bứt phá hội viên mới nhờ chương trình Học viên giới thiệu bạn bè!'}
                 </h2>
               </div>
@@ -943,7 +1005,17 @@ function AppDetailModal({
             {/* Action Row */}
             <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-4">
               <div className="text-xs text-[var(--text-muted)]">
-                {isEn ? (
+                {isCommunity ? (
+                  isEn ? (
+                    <>
+                      <span className="font-semibold text-[var(--text-primary)]">STUVIN Community</span> · Included free
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-[var(--text-primary)]">STUVIN Community</span> · Bao gồm miễn phí
+                    </>
+                  )
+                ) : isEn ? (
                   <>
                     <span className="font-semibold text-[var(--text-primary)]">Included</span> on Pro &amp; Scale
                   </>
@@ -1092,16 +1164,25 @@ function AppDetailModal({
         </div>
 
         {/* Plan requirement */}
-        <div className="flex items-center justify-between text-xs p-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
-          <span className="text-[var(--text-muted)]">{isEn ? 'Required plan:' : 'Gói yêu cầu:'}</span>
-          <div className="flex items-center gap-2">
-            <PlanBadge plan={app.requiredPlan} />
-            <span className="text-[var(--text-muted)]">·</span>
-            <span className="text-[var(--text-muted)]">
-              {isEn ? 'Your plan:' : 'Gói hiện tại:'} <strong className="text-[var(--text-primary)]">{PLAN_NAMES[currentPlan]}</strong>
+        {isCommunity ? (
+          <div className="flex items-center justify-between text-xs p-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+            <span className="text-[var(--text-muted)]">{isEn ? 'Edition:' : 'Phiên bản:'}</span>
+            <span className="font-semibold text-[var(--text-primary)]">
+              {isEn ? 'STUVIN Community · Included free' : 'STUVIN Community · Bao gồm miễn phí'}
             </span>
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center justify-between text-xs p-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)]">
+            <span className="text-[var(--text-muted)]">{isEn ? 'Required plan:' : 'Gói yêu cầu:'}</span>
+            <div className="flex items-center gap-2">
+              <PlanBadge plan={app.requiredPlan} />
+              <span className="text-[var(--text-muted)]">·</span>
+              <span className="text-[var(--text-muted)]">
+                {isEn ? 'Your plan:' : 'Gói hiện tại:'} <strong className="text-[var(--text-primary)]">{PLAN_NAMES[currentPlan]}</strong>
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Activate button (when not active) */}
         {!isActive && (
@@ -1143,6 +1224,7 @@ function AppCard({
   onOpen,
   canManageApps,
   isEn,
+  isCommunity,
 }: {
   app: AppItem
   isActive: boolean
@@ -1150,6 +1232,7 @@ function AppCard({
   onOpen: () => void
   canManageApps: boolean
   isEn: boolean
+  isCommunity: boolean
 }) {
   const isComingSoon = app.comingSoon === true
   const CardIcon = app.Icon
@@ -1199,7 +1282,7 @@ function AppCard({
                 {isEn ? 'Requires' : 'Cần gói'} {PLAN_NAMES[app.requiredPlan]}
               </span>
             )}
-            <PlanBadge plan={app.requiredPlan} />
+            {!isCommunity && <PlanBadge plan={app.requiredPlan} />}
           </div>
         </div>
 
@@ -1275,6 +1358,7 @@ function AppsClientContent() {
   const queryClient = useQueryClient()
   const locale = useLocale()
   const isEn = locale === 'en'
+  const isCommunity = process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
   const identity = useStudioIdentity()
   const currentIdentity = useRef(identity)
   currentIdentity.current = identity
@@ -1378,14 +1462,22 @@ function AppsClientContent() {
     onSettled: refreshAppState,
   })
 
+  const visibleCatalog = useMemo(() => {
+    if (!isCommunity) return APPS_CATALOG
+    return APPS_CATALOG.filter((app) => app.id !== 'app-custom-domain').map((app) => {
+      const override = COMMUNITY_APP_COPY_OVERRIDES[app.id]
+      return override ? { ...app, ...override } : app
+    })
+  }, [isCommunity])
+
   const activeCount = useMemo(() => {
-    return APPS_CATALOG.filter(
+    return visibleCatalog.filter(
       (app) => !app.comingSoon && isPlanEligible(app.requiredPlan) && Boolean(activeApps[app.id]),
     ).length
-  }, [activeApps, isPlanEligible])
+  }, [visibleCatalog, activeApps, isPlanEligible])
 
   const filteredApps = useMemo(() => {
-    return APPS_CATALOG.filter((app) => {
+    return visibleCatalog.filter((app) => {
       const matchesCat =
         activeCategory === 'ALL'
           ? true
@@ -1403,7 +1495,7 @@ function AppsClientContent() {
         (app.descriptionVi ?? '').toLowerCase().includes(q)
       return matchesCat && matchesSearch
     })
-  }, [activeCategory, searchTerm, activeApps, isPlanEligible])
+  }, [visibleCatalog, activeCategory, searchTerm, activeApps, isPlanEligible])
 
   const isPending =
     activateMutation.isPending || deactivateMutation.isPending
@@ -1510,23 +1602,39 @@ function AppsClientContent() {
             <div className="flex items-center justify-between p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-default)]">
               <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
                 <CheckSquare size={16} className="text-[var(--brand-primary)]" weight="fill" />
-                <span>
-                  {isEn ? 'Your plan:' : 'Gói hiện tại:'}{' '}
-                  <strong className="text-[var(--text-primary)]">{currentPlan ? PLAN_NAMES[currentPlan] : '—'}</strong>
-                  {' · '}
+                {isCommunity ? (
                   <span>
-                    {appsData ? activeCount : '—'} {isEn ? 'apps active' : 'ứng dụng đang bật'}
+                    <strong className="text-[var(--text-primary)]">STUVIN Community</strong>
+                    {' · '}
+                    <span>
+                      {isEn ? 'All Studio apps included' : 'Mở khóa toàn bộ ứng dụng Studio'}
+                    </span>
+                    {' · '}
+                    <span>
+                      {appsData ? activeCount : '—'} {isEn ? 'apps active' : 'ứng dụng đang bật'}
+                    </span>
                   </span>
-                </span>
+                ) : (
+                  <span>
+                    {isEn ? 'Your plan:' : 'Gói hiện tại:'}{' '}
+                    <strong className="text-[var(--text-primary)]">{currentPlan ? PLAN_NAMES[currentPlan] : '—'}</strong>
+                    {' · '}
+                    <span>
+                      {appsData ? activeCount : '—'} {isEn ? 'apps active' : 'ứng dụng đang bật'}
+                    </span>
+                  </span>
+                )}
               </div>
-              <Link
-                href="/billing"
-                className="text-xs font-semibold text-[var(--brand-primary)] hover:underline no-underline"
-              >
-                {currentPlan === 'SCALE'
-                  ? (isEn ? 'Manage billing →' : 'Quản lý thanh toán →')
-                  : (isEn ? 'Upgrade plan →' : 'Nâng cấp gói →')}
-              </Link>
+              {!isCommunity && (
+                <Link
+                  href="/billing"
+                  className="text-xs font-semibold text-[var(--brand-primary)] hover:underline no-underline"
+                >
+                  {currentPlan === 'SCALE'
+                    ? (isEn ? 'Manage billing →' : 'Quản lý thanh toán →')
+                    : (isEn ? 'Upgrade plan →' : 'Nâng cấp gói →')}
+                </Link>
+              )}
             </div>
           )}
 
@@ -1587,6 +1695,7 @@ function AppsClientContent() {
                 <AppCard
                   canManageApps={canManageApps}
                   isEn={isEn}
+                  isCommunity={isCommunity}
                   key={app.id}
                   app={app}
                   isActive={!app.comingSoon && isPlanEligible(app.requiredPlan) && Boolean(activeApps[app.id])}
@@ -1624,6 +1733,7 @@ function AppsClientContent() {
           isEligible={isPlanEligible(selectedApp.requiredPlan)}
           currentPlan={currentPlan}
           isEn={isEn}
+          isCommunity={isCommunity}
           onClose={() => setSelectedApp(null)}
           onActivate={() => { if (canManageApps) activateMutation.mutate({ appId: selectedApp.id, scope: identity }) }}
           onDeactivate={() => { if (canManageApps) deactivateMutation.mutate({ appId: selectedApp.id, scope: identity }) }}

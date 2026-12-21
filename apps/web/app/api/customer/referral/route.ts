@@ -8,9 +8,10 @@
 import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { createHash, randomBytes } from 'crypto'
-import { auth } from '@stuvin/auth'
+import { auth, isCommunityEdition } from '@stuvin/auth'
 import { platformPrisma as prisma } from '@stuvin/db'
 import { createReferralService } from '@/lib/service-factory'
+import { resolveApplicationVisibility } from '@/lib/config/application-visibility'
 
 function generateProductionReferralCode(fullName?: string | null): string {
   let nameTag = 'MEMBER'
@@ -113,7 +114,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     })
 
     // Group distinct real non-deleted hosts (exclude internal system org)
-    const hostMap = new Map<string, { id: string; name: string; slug: string; logo: string | null; settings: any; currency: string }>()
+    const hostMap = new Map<string, { id: string; name: string; slug: string; logo: string | null; settings: unknown; currency: string }>()
     for (const cp of userCustomerProfiles) {
       const org = cp.organization
       if (
@@ -211,10 +212,19 @@ export async function GET(req: NextRequest): Promise<Response> {
       })
     }
 
-    // 4. Query host's Referral Plan from Organization.settings (STUVIN Standard: Money Credits & Class Credits)
-    const orgSettings = (selectedHost.settings as Record<string, any>) || {}
-    const rawPlan = orgSettings.customerReferrals || {}
-    const planEnabled = rawPlan.enabled !== false
+    // 4. Query host's App Activation & Referral Plan from Organization.settings (STUVIN Standard: Money Credits & Class Credits)
+    const appActivations = await prisma.appActivation.findMany({
+      where: { organizationId: selectedHost.id, appId: 'app-referrals' },
+      select: { appId: true, deactivatedAt: true },
+    })
+    const isReferralAppActive = resolveApplicationVisibility(appActivations)['app-referrals'] === true
+    const orgSettings = (selectedHost.settings && typeof selectedHost.settings === 'object' && !Array.isArray(selectedHost.settings)
+      ? selectedHost.settings
+      : {}) as Record<string, unknown>
+    const rawPlan = (orgSettings.customerReferrals && typeof orgSettings.customerReferrals === 'object' && !Array.isArray(orgSettings.customerReferrals)
+      ? orgSettings.customerReferrals
+      : {}) as Record<string, unknown>
+    const planEnabled = isReferralAppActive && rawPlan.enabled !== false
     const qualifyCondition: 'FIRST_CLASS_ATTENDED' | 'FIRST_PURCHASE' =
       rawPlan.qualifyCondition === 'FIRST_PURCHASE' ? 'FIRST_PURCHASE' : 'FIRST_CLASS_ATTENDED'
     const currency = selectedHost.currency || 'VND'
@@ -280,15 +290,60 @@ export async function GET(req: NextRequest): Promise<Response> {
       ? `${totalEarned} ${totalEarned === 1 ? 'session' : 'sessions'}`
       : formatMoneyAmount(totalEarned, currency, 'en')
 
-    // 6. Format canonical referral links
+    // 6. Query real ledger-backed referral money credits (GiftCard) owned by this customer
+    const creditCards = await prisma.giftCard.findMany({
+      where: {
+        organizationId: selectedHost.id,
+        purchaserCustomerId: customer.id,
+        status: 'ACTIVE',
+        currentBalance: { gt: 0 },
+        deletedAt: null,
+        ledgerEntries: {
+          some: {
+            referenceType: { in: ['REFERRAL_REWARD', 'REFERRAL_WELCOME'] },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        code: true,
+        initialBalance: true,
+        currentBalance: true,
+        currency: true,
+        expiresAt: true,
+        createdAt: true,
+      },
+    })
+    const totalCreditBalance = creditCards.reduce((sum, c) => sum + Number(c.currentBalance), 0)
+    const referralCredits = {
+      totalBalance: totalCreditBalance,
+      currency,
+      formatted: formatMoneyAmount(totalCreditBalance, currency, 'vi'),
+      formattedEn: formatMoneyAmount(totalCreditBalance, currency, 'en'),
+      cards: creditCards.map((c) => ({
+        id: c.id,
+        code: c.code,
+        currentBalance: Number(c.currentBalance),
+        initialBalance: Number(c.initialBalance),
+        currency: c.currency,
+        formatted: formatMoneyAmount(Number(c.currentBalance), c.currency, 'vi'),
+        formattedEn: formatMoneyAmount(Number(c.currentBalance), c.currency, 'en'),
+        expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
+      })),
+    }
+
+    // 7. Format canonical referral links (single-domain on Community, subdomain on Cloud)
     const reqHost = req.headers.get('host') || 'localhost:4000'
     const isLocal = reqHost.includes('localhost')
     const protocol = req.headers.get('x-forwarded-proto') || (isLocal ? 'http' : 'https')
     const portSuffix = reqHost.includes(':') ? `:${reqHost.split(':')[1]}` : ':4000'
 
-    const hostOrigin = isLocal
-      ? `${protocol}://${selectedHost.slug}.localhost${portSuffix}`
-      : `${protocol}://${selectedHost.slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN || 'stuvin.com'}`
+    const hostOrigin = isCommunityEdition()
+      ? (process.env.NEXT_PUBLIC_APP_URL || `${protocol}://${reqHost}`).replace(/\/+$/, '')
+      : isLocal
+        ? `${protocol}://${selectedHost.slug}.localhost${portSuffix}`
+        : `${protocol}://${selectedHost.slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN || 'stuvin.com'}`
 
     const referralLink = `${hostOrigin}/sign-up/member?hostId=${selectedHost.id}&ref=${referral.code}`
 
@@ -319,8 +374,9 @@ export async function GET(req: NextRequest): Promise<Response> {
         earnedRewardFormatted,
         earnedRewardFormattedEn,
       },
+      referralCredits,
       referredFriends,
-      b2bReferrals,
+      b2bReferrals: isCommunityEdition() ? [] : b2bReferrals,
       user: userSummary,
     })
   } catch (err) {
@@ -370,6 +426,14 @@ export async function POST(req: NextRequest): Promise<Response> {
       return Response.json({ error: 'Không tìm thấy hồ sơ hội viên STUVIN' }, { status: 404 })
     }
 
+    const postActivations = await prisma.appActivation.findMany({
+      where: { organizationId: customer.organizationId, appId: 'app-referrals' },
+      select: { appId: true, deactivatedAt: true },
+    })
+    if (resolveApplicationVisibility(postActivations)['app-referrals'] !== true) {
+      return Response.json({ error: 'Chương trình giới thiệu hiện chưa được bật tại studio này.' }, { status: 403 })
+    }
+
     const referralService = createReferralService()
     const result = await referralService.registerReferral({
       organizationId: customer.organizationId,
@@ -383,17 +447,21 @@ export async function POST(req: NextRequest): Promise<Response> {
       message: 'Áp dụng mã giới thiệu STUVIN thành công!',
       data: result,
     })
-  } catch (err: any) {
-    if (err?.name === 'ReferralCodeNotFoundError') {
+  } catch (err: unknown) {
+    const errObj = err instanceof Error ? err : null
+    if (errObj?.name === 'ProgramNotActiveError') {
+      return Response.json({ error: 'Chương trình giới thiệu hiện đang tạm dừng tại studio này.' }, { status: 403 })
+    }
+    if (errObj?.name === 'ReferralCodeNotFoundError') {
       return Response.json({ error: 'Mã giới thiệu không tồn tại hoặc đã hết hạn' }, { status: 404 })
     }
-    if (err?.name === 'SelfReferralError') {
+    if (errObj?.name === 'SelfReferralError') {
       return Response.json({ error: 'Bạn không thể tự giới thiệu chính mình' }, { status: 400 })
     }
-    if (err?.name === 'ReferralAlreadyUsedError') {
+    if (errObj?.name === 'ReferralAlreadyUsedError') {
       return Response.json({ error: 'Bạn đã sử dụng mã giới thiệu cho studio này rồi' }, { status: 409 })
     }
     console.error('[API /api/customer/referral POST] Error:', err)
-    return Response.json({ error: err?.message || 'Lỗi áp dụng mã giới thiệu' }, { status: 500 })
+    return Response.json({ error: errObj?.message || 'Lỗi áp dụng mã giới thiệu' }, { status: 500 })
   }
 }

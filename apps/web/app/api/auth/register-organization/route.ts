@@ -4,36 +4,27 @@ import { auth, isCommunityEdition } from '@stuvin/auth'
 import { platformPrisma, prisma, withTenantContext } from '@stuvin/db'
 import { invalidateTenantCache } from '@stuvin/redis'
 import { z } from 'zod'
+import {
+  ACTIVE_REAL_STUDIO_WHERE,
+  COMMUNITY_SETUP_ADVISORY_LOCK_ID,
+  RESERVED_STUDIO_SLUGS,
+} from '@/lib/community-setup'
 
-const RESERVED_SLUGS = new Set([
-  'www',
-  'api',
-  'app',
-  'admin',
-  'login',
-  'register',
-  'signup',
-  'signin',
-  'auth',
-  'support',
-  'billing',
-  'help',
-  'mail',
-  'blog',
-  'docs',
-  'community',
-  'open-source',
-  'security',
-  'developers',
-  'stuvin',
-  'status',
-  'portal',
-  'dashboard',
-  'customer',
-  'host',
-  'studio',
-  'system',
-])
+const RESERVED_SLUGS = RESERVED_STUDIO_SLUGS
+
+class SingleStudioLimitError extends Error {
+  constructor() {
+    super('SINGLE_STUDIO_EDITION_LIMIT')
+    this.name = 'SingleStudioLimitError'
+  }
+}
+
+class SlugCollisionError extends Error {
+  constructor() {
+    super('SLUG_COLLISION')
+    this.name = 'SlugCollisionError'
+  }
+}
 
 const registerOrganizationSchema = z.object({
   name: z.string().min(2, 'Tên studio phải có ít nhất 2 ký tự').max(100),
@@ -86,62 +77,73 @@ export async function POST(req: NextRequest): Promise<Response> {
       )
     }
     const communityMode = isCommunityEdition()
-
-    if (communityMode) {
-      const activeStudioCount = await platformPrisma.organization.count({
-        where: { deletedAt: null },
-      })
-      if (activeStudioCount >= 1) {
-        return Response.json(
-          {
-            error: 'single_studio_limit',
-            code: 'SINGLE_STUDIO_EDITION_LIMIT',
-            message:
-              'Phiên bản STUVIN Community (Self-Host) hỗ trợ vận hành đầy đủ tính năng cho 1 Studio duy nhất. Để tạo và quản lý nhiều Studio/chi nhánh, vui lòng sử dụng STUVIN Cloud.',
-          },
-          { status: 403 },
-        )
-      }
-    }
-
-    // Check slug availability beforehand
-    const existingOrg = await prisma.organization.findUnique({
-      where: { slug: parsed.slug },
-      select: { id: true },
-    })
-
-    if (existingOrg) {
-      return Response.json(
-        {
-          error: 'slug_collision',
-          message: `Studio slug "${parsed.slug}" đã được đăng ký. Vui lòng chọn tên miền phụ khác.`,
-        },
-        { status: 409 }
-      )
-    }
-
-    // Atomic PostgreSQL transaction: Organization + OWNER Membership + Session activeOrg update
-    // Phase 1: Create Organization (uses tenant_insert_organizations WITH CHECK (true), no org context needed)
-    const org = await prisma.organization.create({
-      data: {
-        name: parsed.name,
-        slug: parsed.slug,
-        timezone: parsed.timezone,
-        currency: parsed.currency,
-        locale: parsed.locale,
-        weekStartsOn: parsed.weekStartsOn,
-        planTier: communityMode ? 'SCALE' : 'FREE',
-        settings: {
-          business: {
-            industry: parsed.industry,
-            employeeCount: parsed.employeeCount,
-            leadSource: parsed.leadSource,
-            phone: parsed.phone,
-            website: parsed.website,
-          },
+    const orgCreateData = {
+      name: parsed.name,
+      slug: parsed.slug,
+      timezone: parsed.timezone,
+      currency: parsed.currency,
+      locale: parsed.locale,
+      weekStartsOn: parsed.weekStartsOn,
+      planTier: (communityMode ? 'SCALE' : 'FREE') as 'SCALE' | 'FREE',
+      settings: {
+        business: {
+          industry: parsed.industry,
+          employeeCount: parsed.employeeCount,
+          leadSource: parsed.leadSource,
+          phone: parsed.phone,
+          website: parsed.website,
         },
       },
-    })
+    }
+
+    let org
+    if (communityMode && typeof platformPrisma.$transaction === 'function') {
+      // Serialize Community studio creation with a PostgreSQL advisory lock so concurrent
+      // requests can never bypass the 1-studio limit.
+      org = await platformPrisma.$transaction(async (tx) => {
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMUNITY_SETUP_ADVISORY_LOCK_ID})`
+        }
+        const activeStudioCount = await tx.organization.count({
+          where: ACTIVE_REAL_STUDIO_WHERE,
+        })
+        if (activeStudioCount >= 1) {
+          throw new SingleStudioLimitError()
+        }
+        const existingInTx = await tx.organization.findUnique({
+          where: { slug: parsed.slug },
+          select: { id: true },
+        })
+        if (existingInTx) {
+          throw new SlugCollisionError()
+        }
+        return tx.organization.create({ data: orgCreateData })
+      })
+    } else {
+      if (communityMode) {
+        const activeStudioCount = await platformPrisma.organization.count({
+          where: ACTIVE_REAL_STUDIO_WHERE,
+        })
+        if (activeStudioCount >= 1) {
+          throw new SingleStudioLimitError()
+        }
+      }
+
+      // Check slug availability beforehand
+      const existingOrg = await prisma.organization.findUnique({
+        where: { slug: parsed.slug },
+        select: { id: true },
+      })
+
+      if (existingOrg) {
+        throw new SlugCollisionError()
+      }
+
+      // Phase 1: Create Organization (uses tenant_insert_organizations WITH CHECK (true), no org context needed)
+      org = await prisma.organization.create({
+        data: orgCreateData,
+      })
+    }
 
     // Phase 2: Create all tenant-scoped records inside withTenantContext so that
     // set_config('app.current_organization_id', org.id, true) satisfies RLS on memberships and other tables.
@@ -288,6 +290,26 @@ export async function POST(req: NextRequest): Promise<Response> {
       },
     })
   } catch (err: unknown) {
+    if (err instanceof SingleStudioLimitError) {
+      return Response.json(
+        {
+          error: 'single_studio_limit',
+          code: 'SINGLE_STUDIO_EDITION_LIMIT',
+          message:
+            'Phiên bản STUVIN Community (Self-Host) hỗ trợ vận hành đầy đủ tính năng cho 1 Studio duy nhất. Để tạo và quản lý nhiều Studio/chi nhánh, vui lòng sử dụng STUVIN Cloud.',
+        },
+        { status: 403 },
+      )
+    }
+    if (err instanceof SlugCollisionError) {
+      return Response.json(
+        {
+          error: 'slug_collision',
+          message: 'Studio slug đã được đăng ký. Vui lòng chọn tên miền phụ khác.',
+        },
+        { status: 409 },
+      )
+    }
     if (err instanceof z.ZodError) {
       return Response.json(
         { error: 'validation_error', message: err.errors[0]?.message ?? 'Dữ liệu không hợp lệ' },

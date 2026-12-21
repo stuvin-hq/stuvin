@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
 import { auth, requirePermission } from '@stuvin/auth'
-import { createAiService } from '@/lib/service-factory'
+import { createStudioAiService } from '@/lib/ai-provider-config'
 import { generateMarketingCopySchema } from '@stuvin/ai'
 
 export async function POST(req: NextRequest): Promise<Response> {
@@ -19,8 +19,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     const body = await req.json().catch(() => ({}))
     const validated = generateMarketingCopySchema.parse(body)
 
-    const service = createAiService()
-    const copy = await service.generateMarketingCopy(webCtx.organizationId, validated)
+    const { aiService } = await createStudioAiService(webCtx.organizationId, 'marketing_copy')
+    const copy = await aiService.generateMarketingCopy(webCtx.organizationId, validated)
 
     return Response.json({ data: copy }, { status: 200 })
   } catch (err) {

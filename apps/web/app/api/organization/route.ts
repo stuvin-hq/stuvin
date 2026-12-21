@@ -2,8 +2,7 @@ import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
-import { requirePermission, auth, getUserWorkspaceContext, CANONICAL_PLAN_CATALOG_V1, resolveEffectivePlanTier, isCommunityEdition } from '@stuvin/auth'
-import { withTenantContext } from '@stuvin/db'
+import { requirePermission, auth, getUserWorkspaceContext, canStudioRemoveBranding, isCommunityEdition } from '@stuvin/auth'
 import { createOrganizationService } from '@/lib/service-factory'
 import { invalidateTenantCache } from '@stuvin/redis'
 import { deleteFromCloudflareR2, extractStorageKeyFromUrl } from '@stuvin/media'
@@ -23,7 +22,8 @@ const updateOrganizationSchema = z.object({
   settings: z.record(z.unknown()).optional(),
 })
 
-export async function GET(_req: NextRequest): Promise<Response> {
+export async function GET(_req?: NextRequest): Promise<Response> {
+  void _req
   try {
     const webCtx = await requireTenant()
     const session = await auth.api.getSession({ headers: await headers() })
@@ -98,30 +98,17 @@ export async function PATCH(req: NextRequest): Promise<Response> {
           )
         }
 
-        const [platformSub, org] = await withTenantContext(webCtx.organizationId, (tx) =>
-          Promise.all([
-            tx.platformSubscription.findUnique({
-              where: { organizationId: webCtx.organizationId },
-              select: { planTier: true, status: true, currentPeriodEnd: true },
-            }),
-            tx.organization.findUnique({
-              where: { id: webCtx.organizationId },
-              select: { planTier: true },
-            }),
-          ]),
-        )
-
-        const planTier = resolveEffectivePlanTier({
-          planTier: org?.planTier,
-          platformSubscription: platformSub,
-        })
-
-        const planDef = CANONICAL_PLAN_CATALOG_V1[planTier] || CANONICAL_PLAN_CATALOG_V1.FREE
-        if (!planDef.brandingBehavior.canRemoveBranding) {
+        const brandingAccess = await canStudioRemoveBranding(webCtx.organizationId)
+        if (!brandingAccess.allowed) {
           return Response.json(
             {
-              error: 'Tính năng gỡ bỏ thương hiệu STUVIN dành cho gói Pro trở lên (hoặc Add-on Gỡ thương hiệu STUVIN). Vui lòng nâng cấp gói dịch vụ.',
+              error:
+                brandingAccess.planTier === 'FREE'
+                  ? 'Gói Free chưa hỗ trợ gỡ thương hiệu STUVIN (White-label). Vui lòng nâng cấp lên gói Pro/Scale (miễn phí White-label) hoặc gói Starter kèm Add-on White-label tại trang Thanh toán (/billing).'
+                  : 'Tính năng gỡ thương hiệu STUVIN (White-label) được bao gồm miễn phí từ gói Pro trở lên, hoặc bạn có thể mua Add-on White-label cho gói Starter tại Thanh toán (/billing#addons).',
               code: 'BRANDING_REMOVAL_NOT_ALLOWED',
+              planTier: brandingAccess.planTier,
+              addonKey: 'addon_white_label',
             },
             { status: 403 },
           )

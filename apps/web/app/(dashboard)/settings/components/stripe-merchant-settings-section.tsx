@@ -257,9 +257,13 @@ export function StripeMerchantSettingsSection({
       >
         <ShieldCheck size={16} weight="fill" style={{ color: '#4F46E5', flexShrink: 0, marginTop: '2px' }} />
         <span>
-          {isEn
-            ? 'STUVIN never stores customer payment card numbers. Funds are processed directly through your third-party Stripe Connected Account.'
-            : 'STUVIN không lưu trữ thông tin thẻ thanh toán trên hệ thống. Giao dịch học viên được xử lý trực tiếp qua tài khoản Stripe bên thứ ba của riêng studio.'}
+          {process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
+            ? isEn
+              ? 'STUVIN never stores customer payment card numbers. On STUVIN Community (Self-Hosted), configure your own STRIPE_SECRET_KEY & STRIPE_WEBHOOK_SECRET in .env or connect a Stripe account ID below.'
+              : 'STUVIN không lưu trữ thông tin thẻ thanh toán trên hệ thống. Trên STUVIN Community (Self-Hosted), bạn có thể cấu hình STRIPE_SECRET_KEY & STRIPE_WEBHOOK_SECRET trong tệp .env hoặc liên kết tài khoản Stripe bên dưới.'
+            : isEn
+              ? 'STUVIN never stores customer payment card numbers. Funds are processed directly through your third-party Stripe Connected Account.'
+              : 'STUVIN không lưu trữ thông tin thẻ thanh toán trên hệ thống. Giao dịch học viên được xử lý trực tiếp qua tài khoản Stripe bên thứ ba của riêng studio.'}
         </span>
       </div>
 
@@ -480,12 +484,14 @@ export function StripeMerchantSettingsSection({
           </button>
         </div>
 
-        <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-          {isEn ? 'Looking to upgrade your STUVIN software subscription? ' : 'Cần thanh toán nâng cấp gói phần mềm STUVIN? '}
-          <Link href="/billing" style={{ color: '#4F46E5', fontWeight: 600, textDecoration: 'underline' }}>
-            {isEn ? 'Go to Billing & Subscription' : 'Vào trang Gói cước & Thanh toán'}
-          </Link>
-        </div>
+        {process.env.NEXT_PUBLIC_STUVIN_EDITION !== 'community' && (
+          <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+            {isEn ? 'Looking to upgrade your STUVIN software subscription? ' : 'Cần thanh toán nâng cấp gói phần mềm STUVIN? '}
+            <Link href="/billing" style={{ color: '#4F46E5', fontWeight: 600, textDecoration: 'underline' }}>
+              {isEn ? 'Go to Billing & Subscription' : 'Vào trang Gói cước & Thanh toán'}
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   )

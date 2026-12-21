@@ -90,6 +90,8 @@ export {
   CANONICAL_PLAN_CATALOG_V1,
   PLAN_CATALOG_VERSIONS,
   getPlanDefinition,
+  getAddonDefinition,
+  getAddonCyclePrice,
   CANONICAL_ADDON_CATALOG,
   PLAN_TIER_ENTITLEMENTS,
   hasPlanEntitlement,
@@ -100,6 +102,11 @@ export {
   calculateSubscriptionCanonicalMrr,
   calculateSubscriptionCanonicalArr,
 } from "./platform-commercial-catalog";
+export {
+  hasActivePurchasedAddon,
+  canStudioRemoveBranding,
+  hasAiAssistantAccess,
+} from "./platform-addon-entitlements";
 export type {
   PlanDefinition,
   PlanTierKey,

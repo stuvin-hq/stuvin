@@ -9,7 +9,9 @@
 
 import crypto from 'node:crypto'
 import { withTenantContext } from '@stuvin/db'
-import { AiService, type AiAgentTone } from '@stuvin/ai'
+import { hasAiAssistantAccess } from '@stuvin/auth'
+import { type AiAgentTone } from '@stuvin/ai'
+import { createStudioAiService } from './ai-provider-config'
 
 export interface StudioAiAgentFaqItem {
   id: string
@@ -230,6 +232,8 @@ export async function executeAiAutoReply(
 ) {
   const idempotencyKey = `ai_agent_reply_${params.incomingMessageId}`
   const timezone = await withTenantContext(organizationId, async (tx) => {
+    const aiAccess = await hasAiAssistantAccess(organizationId, tx)
+    if (!aiAccess.allowed) return null
     const activation = await tx.appActivation.findFirst({
       where: { organizationId, appId: 'app-ai-support', deactivatedAt: null },
       select: { id: true },
@@ -265,7 +269,7 @@ export async function executeAiAutoReply(
   const liveContext = await getStudioLiveContext(organizationId, timezone)
 
   // 3. Assemble and execute AI reply
-  const aiService = new AiService()
+  const { aiService } = await createStudioAiService(organizationId, 'inbox_reply')
   const replyResult = await aiService.generateInboxReply(organizationId, {
     studioName: liveContext.studioName,
     customerName: params.customerName,

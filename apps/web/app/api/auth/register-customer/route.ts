@@ -1,6 +1,6 @@
 import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
-import { auth } from '@stuvin/auth'
+import { auth, isCommunityEdition } from '@stuvin/auth'
 import { platformPrisma as prisma } from '@stuvin/db'
 import { createReferralService } from '@/lib/service-factory'
 
@@ -81,11 +81,13 @@ export async function POST(req: NextRequest): Promise<Response> {
       },
     })
 
-    // If registered via a studio invite / referral link (?hostId=...&ref=...), link the customer to that studio and apply referral code
+    // If registered via a studio invite / referral link (?hostId=...&ref=...) or on a
+    // STUVIN Community single-studio instance, link the customer to that studio automatically.
     let joinedStudioId: string | null = null
     let referralApplied = false
+    const communityMode = isCommunityEdition()
 
-    if (normalizedHostId || normalizedRef) {
+    if (normalizedHostId || normalizedRef || communityMode) {
       let targetOrg: { id: string; name: string; slug: string } | null = null
 
       if (normalizedHostId && normalizedHostId !== 'system' && normalizedHostId !== 'system-platform') {
@@ -115,6 +117,19 @@ export async function POST(req: NextRequest): Promise<Response> {
             select: { id: true, name: true, slug: true },
           })
         }
+      }
+
+      if (!targetOrg && communityMode) {
+        const singleSlug = process.env.SINGLE_STUDIO_SLUG?.trim().toLowerCase()
+        targetOrg = await prisma.organization.findFirst({
+          where: {
+            ...(singleSlug ? { slug: singleSlug } : { slug: { not: 'system-platform' } }),
+            id: { not: 'system' },
+            deletedAt: null,
+          },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true, name: true, slug: true },
+        })
       }
 
       if (targetOrg) {

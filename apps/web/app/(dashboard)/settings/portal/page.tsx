@@ -47,6 +47,7 @@ export default function StudioPortalManagementPage() {
   const [welcomeMessage, setWelcomeMessage] = useState('')
   const [primaryColor, setPrimaryColor] = useState('#4F46E5')
   const [showShopProductsTab, setShowShopProductsTab] = useState(false)
+  const [removeBranding, setRemoveBranding] = useState(false)
 
   // Auto clear toast
   useEffect(() => {
@@ -79,6 +80,76 @@ export default function StudioPortalManagementPage() {
       setShowShopProductsTab(org.showShopProductsTab === true)
     }
   }, [org])
+
+  const { data: brandingInfo, refetch: refetchBranding } = useQuery<{
+    planTier?: string
+    canRemoveBranding: boolean
+    whiteLabelViaPlan?: boolean
+    whiteLabelViaAddon?: boolean
+    removeBrandingConfigured?: boolean
+  }>({
+    queryKey: ['portal-branding-info'],
+    queryFn: async () => {
+      const res = await fetch('/api/portal/branding')
+      if (!res.ok) return { canRemoveBranding: false }
+      return res.json()
+    },
+  })
+
+  useEffect(() => {
+    if (brandingInfo && typeof brandingInfo.removeBrandingConfigured === 'boolean') {
+      setRemoveBranding(brandingInfo.removeBrandingConfigured)
+    }
+  }, [brandingInfo])
+
+  const saveWhiteLabelMutation = useMutation({
+    mutationFn: async (nextVal: boolean) => {
+      const orgRes = await fetch('/api/organization')
+      const orgJson = orgRes.ok ? await orgRes.json() : null
+      const currentSettings =
+        orgJson?.data?.settings && typeof orgJson.data.settings === 'object'
+          ? (orgJson.data.settings as Record<string, unknown>)
+          : {}
+      const currentBrand =
+        currentSettings.brand && typeof currentSettings.brand === 'object'
+          ? (currentSettings.brand as Record<string, unknown>)
+          : {}
+      const res = await fetch('/api/organization', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          settings: {
+            ...currentSettings,
+            brand: {
+              ...currentBrand,
+              removeBranding: nextVal,
+            },
+          },
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json.error || (isEn ? 'Could not update White-label setting' : 'Không thể cập nhật cài đặt White-label'))
+      }
+      return nextVal
+    },
+    onSuccess: (nextVal) => {
+      setRemoveBranding(nextVal)
+      void refetchBranding()
+      setToastMessage({
+        type: 'success',
+        message: nextVal
+          ? (isEn ? 'STUVIN branding hidden (White-label active).' : 'Đã ẩn nhãn STUVIN (bật White-label thành công).')
+          : (isEn ? 'STUVIN branding restored.' : 'Đã bật lại hiển thị nhãn STUVIN.'),
+      })
+    },
+    onError: (err: unknown) => {
+      setToastMessage({
+        type: 'error',
+        message: err instanceof Error ? err.message : (isEn ? 'Error updating White-label' : 'Lỗi cập nhật White-label'),
+      })
+    },
+  })
 
   const portalUrl = origin ? `${origin}/customer/feed` : ''
   const bookingUrl = origin ? `${origin}/customer/classes` : ''
@@ -514,6 +585,105 @@ export default function StudioPortalManagementPage() {
                   }}
                 />
               </button>
+            </div>
+
+            {/* White-label: Remove STUVIN Branding */}
+            <div
+              style={{
+                marginBottom: '24px',
+                padding: '14px 16px',
+                borderRadius: '10px',
+                backgroundColor: 'var(--bg-surface-muted)',
+                border: '1px solid var(--border-default)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '16px',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: '240px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '2px' }}>
+                  <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {isEn ? 'Remove "Powered by STUVIN" branding (White-label)' : 'Gỡ nhãn thương hiệu "Powered by STUVIN" (White-label)'}
+                  </span>
+                  {brandingInfo?.canRemoveBranding && (
+                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#DCFCE7', color: '#15803D' }}>
+                      {brandingInfo.whiteLabelViaAddon
+                        ? (isEn ? 'Add-on Active' : 'Đang dùng Add-on')
+                        : (isEn ? 'Included in Plan' : 'Có sẵn trong gói')}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {brandingInfo?.canRemoveBranding
+                    ? (isEn
+                        ? 'Hide STUVIN branding from your public booking portal and customer emails.'
+                        : 'Ẩn hoàn toàn nhãn thương hiệu STUVIN trên trang đặt lịch và email gửi học viên.')
+                    : brandingInfo?.planTier === 'FREE'
+                      ? (isEn
+                          ? 'Available on Pro & Scale (free) or Starter with the White-label add-on.'
+                          : 'Áp dụng cho gói Pro/Scale (miễn phí) hoặc gói Starter mua thêm Add-on White-label.')
+                      : (isEn
+                          ? 'Included free on Pro & Scale, or purchase the White-label add-on for Starter in Billing.'
+                          : 'Miễn phí từ gói Pro trở lên, hoặc mua Add-on Gỡ thương hiệu STUVIN cho gói Starter tại Thanh toán.')}
+                </div>
+              </div>
+              {brandingInfo?.canRemoveBranding ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={removeBranding}
+                  disabled={saveWhiteLabelMutation.isPending}
+                  onClick={() => saveWhiteLabelMutation.mutate(!removeBranding)}
+                  style={{
+                    position: 'relative',
+                    display: 'inline-flex',
+                    height: '24px',
+                    width: '44px',
+                    flexShrink: 0,
+                    cursor: 'pointer',
+                    borderRadius: '9999px',
+                    border: '2px solid transparent',
+                    backgroundColor: removeBranding ? 'var(--brand-primary)' : 'var(--border-strong)',
+                    transition: 'background-color 200ms ease',
+                    outline: 'none',
+                    padding: 0,
+                  }}
+                >
+                  <span
+                    style={{
+                      pointerEvents: 'none',
+                      display: 'inline-block',
+                      height: '20px',
+                      width: '20px',
+                      borderRadius: '50%',
+                      backgroundColor: '#FFFFFF',
+                      boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
+                      transform: removeBranding ? 'translateX(20px)' : 'translateX(0px)',
+                      transition: 'transform 200ms ease',
+                    }}
+                  />
+                </button>
+              ) : (
+                <a
+                  href={brandingInfo?.planTier === 'FREE' ? '/billing' : '/billing#addons'}
+                  style={{
+                    padding: '7px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: '#4F46E5',
+                    color: '#FFFFFF',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {brandingInfo?.planTier === 'FREE'
+                    ? (isEn ? 'Upgrade plan →' : 'Nâng cấp gói →')
+                    : (isEn ? 'Buy White-label Add-on →' : 'Mua Add-on White-label →')}
+                </a>
+              )}
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

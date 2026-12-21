@@ -31,10 +31,23 @@ import {
 } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import type { StudioAiAgentSettings, StudioAiAgentFaqItem } from '@/lib/ai-agent-engine'
+import { AiProviderConfigCard } from './ai-provider-config-card'
 
 interface AiAgentApiResponse extends StudioAiAgentSettings {
   isAppActivated: boolean
+  hasAiAddonAccess?: boolean
+  aiAccessPlanTier?: string
   providerConfigured: boolean
+  aiProvider?: {
+    provider: string
+    providerName: string
+    model: string
+    baseUrl: string | null
+    hasCustomApiKey: boolean
+    maskedApiKey: string | null
+    keySource: 'STUDIO_UI' | 'SERVER_ENV' | 'NONE'
+    canConfigureInUi: boolean
+  }
   autoReplyReady: boolean
   stats: {
     totalAiReplies: number
@@ -107,11 +120,18 @@ export function AiAgentSettingsSection() {
       setEscalateOnRefund(d.escalateOnRefund)
       setEscalateLowConfidence(d.escalateLowConfidence)
       setConfidenceThreshold(d.confidenceThreshold)
-      setHandoffMessage(d.handoffMessage)
+      const isDefaultViHandoff =
+        d.handoffMessage.trim() ===
+        'Yêu cầu này cần nhân viên studio kiểm tra và phản hồi trực tiếp.'
+      setHandoffMessage(
+        isEn && isDefaultViHandoff
+          ? 'This request requires a studio team member to review and respond directly.'
+          : d.handoffMessage,
+      )
       setCustomPromptInstructions(d.customPromptInstructions || '')
       setFaqs(d.faqs || [])
     }
-  }, [agentData])
+  }, [agentData, isEn])
 
   // 2. Save Mutation
   const saveMutation = useMutation({
@@ -278,16 +298,57 @@ export function AiAgentSettingsSection() {
   }
 
   const stats = agentData?.data?.stats
+  const hasAiAddonAccess = agentData?.data?.hasAiAddonAccess !== false
+  const aiAccessPlanTier = (agentData?.data?.aiAccessPlanTier || 'FREE').toUpperCase()
 
   return (
     <div className="space-y-6">
+      {!hasAiAddonAccess && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-950">
+          <div className="space-y-0.5">
+            <div className="font-bold">
+              {isEn
+                ? 'AI Studio Assistant & Chatbot Add-on Required'
+                : 'Cần kích hoạt Add-on Trợ lý AI & Chatbot Studio'}
+            </div>
+            <p className="text-xs text-amber-900">
+              {aiAccessPlanTier === 'FREE'
+                ? (isEn
+                    ? 'The Free plan does not support add-ons. Upgrade to Starter, Pro, or Scale and add the AI Studio Assistant module in Billing.'
+                    : 'Gói Free chưa hỗ trợ mua Add-on. Hãy nâng cấp lên Starter, Pro hoặc Scale rồi mua Add-on Trợ lý AI tại Thanh toán.')
+                : (isEn
+                    ? 'Purchase the AI Studio Assistant add-on in Billing to unlock 24/7 automated customer replies.'
+                    : 'Mua Add-on Trợ lý AI & Chatbot Studio tại trang Thanh toán để mở khóa tự động trả lời khách hàng 24/7.')}
+            </p>
+          </div>
+          <a
+            href={aiAccessPlanTier === 'FREE' ? '/billing' : '/billing#addons'}
+            className="shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white no-underline hover:bg-amber-700"
+          >
+            {aiAccessPlanTier === 'FREE'
+              ? (isEn ? 'Upgrade in Billing →' : 'Nâng cấp gói →')
+              : (isEn ? 'Buy AI Add-on →' : 'Mua Add-on AI →')}
+          </a>
+        </div>
+      )}
+
       {/* Top Banner & Stats */}
       <div className="p-6 rounded-3xl bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white shadow-md relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md text-xs font-semibold text-blue-200 border border-white/10">
-              <Robot size={15} weight="fill" className="text-cyan-400" />
-              <span>{isEn ? 'STUVIN AI Engine 2.5 • Powered by Gemini' : 'STUVIN AI Engine 2.5 • Vận hành bởi Gemini'}</span>
+              <Robot size={15} weight="fill" className={agentData?.data?.providerConfigured ? 'text-cyan-400' : 'text-amber-300'} />
+              <span>
+                {agentData?.data?.providerConfigured && agentData.data.aiProvider
+                  ? agentData.data.aiProvider.canConfigureInUi
+                    ? `STUVIN AI Engine • ${agentData.data.aiProvider.providerName} (${agentData.data.aiProvider.model})`
+                    : isEn
+                      ? 'STUVIN AI Engine • Managed by STUVIN'
+                      : 'STUVIN AI Engine • Quản lý bởi STUVIN'
+                  : isEn
+                    ? 'STUVIN AI Engine • Not configured'
+                    : 'STUVIN AI Engine • Chưa cấu hình'}
+              </span>
             </div>
             <h2 className="text-2xl font-bold font-manrope tracking-tight">
               {isEn ? 'AI Support Agent' : 'Trợ lý AI CSKH (AI Support Agent)'}
@@ -327,7 +388,13 @@ export function AiAgentSettingsSection() {
       {agentData?.data && (!agentData.data.providerConfigured || !agentData.data.isAppActivated) && (
         <div className="rounded-xl border border-[var(--state-warning-border)] bg-[var(--state-warning-bg)] p-4 text-xs text-[var(--state-warning-text)]" role="status">
           {!agentData.data.providerConfigured
-            ? (isEn ? 'The AI provider is not configured. A STUVIN administrator must configure Gemini before automatic replies can be enabled.' : 'Dịch vụ AI chưa được cấu hình. Quản trị STUVIN cần cấu hình Gemini trước khi bật phản hồi tự động.')
+            ? agentData.data.aiProvider?.canConfigureInUi || process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
+              ? (isEn
+                ? 'AI provider is not configured yet. Select your preferred AI provider, model, and API key in the panel below (or set an API key in .env) to enable automatic AI replies.'
+                : 'Nhà cung cấp AI chưa được cấu hình. Hãy chọn nhà cung cấp AI, model và nhập API key ngay ở khung bên dưới (hoặc cấu hình trong .env) để bật phản hồi AI tự động.')
+              : (isEn
+                ? 'The AI provider is not configured. A STUVIN administrator must configure an AI provider before automatic replies can be enabled.'
+                : 'Dịch vụ AI chưa được cấu hình. Quản trị STUVIN cần cấu hình dịch vụ AI trước khi bật phản hồi tự động.')
             : (isEn ? 'Activate AI Support Agent in Apps before enabling automatic replies.' : 'Hãy kích hoạt AI Support Agent trong mục Ứng dụng trước khi bật phản hồi tự động.')}
         </div>
       )}
@@ -337,6 +404,11 @@ export function AiAgentSettingsSection() {
             {isEn ? 'Automatic replies are not ready. Review the operating mode and business hours.' : 'Phản hồi tự động chưa sẵn sàng. Hãy kiểm tra chế độ và giờ làm việc.'}
           </div>
         )}
+
+      {/* Community Self-Hosted Multi-Provider AI Configuration (Option A) */}
+      {(agentData?.data?.aiProvider?.canConfigureInUi || process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community') && (
+        <AiProviderConfigCard />
+      )}
 
       {/* Grid Settings */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">

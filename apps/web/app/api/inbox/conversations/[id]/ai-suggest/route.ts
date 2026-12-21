@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { auth, checkPermission } from '@stuvin/auth'
 import { withTenantContext } from '@stuvin/db'
-import { AiService, isAiProviderConfigured } from '@stuvin/ai'
+import { createStudioAiService } from '@/lib/ai-provider-config'
 
 export async function POST(
   _request: NextRequest,
@@ -17,7 +17,8 @@ export async function POST(
 
     const hasRead = await checkPermission(session.user.id, webCtx.organizationId, 'inbox.read')
     if (!hasRead) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    if (!isAiProviderConfigured()) return NextResponse.json({ error: 'Dịch vụ AI chưa được cấu hình.' }, { status: 503 })
+    const { aiService, configured } = await createStudioAiService(webCtx.organizationId, 'inbox_reply')
+    if (!configured) return NextResponse.json({ error: 'Dịch vụ AI chưa được cấu hình.' }, { status: 503 })
 
     const { id } = await context.params
 
@@ -120,8 +121,7 @@ export async function POST(
     const { getStudioAiAgentSettings } = await import('@/lib/ai-agent-engine')
     const agentSettings = await getStudioAiAgentSettings(webCtx.organizationId)
 
-    const ai = new AiService()
-    const result = await ai.generateInboxReply(webCtx.organizationId, {
+    const result = await aiService.generateInboxReply(webCtx.organizationId, {
       studioName: org.name,
       incomingMessage: incomingText,
       tone: agentSettings.tone,

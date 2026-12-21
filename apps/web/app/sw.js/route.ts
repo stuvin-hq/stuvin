@@ -93,6 +93,7 @@ self.addEventListener('fetch', (event) => {
     pathname.startsWith('/workspace-selector') ||
     pathname.startsWith('/api/') ||
     pathname.startsWith('/login') ||
+    pathname.startsWith('/setup') ||
     pathname.startsWith('/register') ||
     pathname.startsWith('/dashboard') ||
     pathname.startsWith('/customers') ||

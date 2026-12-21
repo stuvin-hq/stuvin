@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocale } from 'next-intl'
 import { authClient } from '@/lib/auth-client'
@@ -101,8 +102,16 @@ function HandHoldingDiamondIcon({ className = 'w-20 h-20' }: { className?: strin
 }
 
 export default function StudioReferralProgramPage() {
+  const router = useRouter()
   const locale = useLocale()
   const isVi = locale === 'vi'
+  const isCommunity = process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
+
+  useEffect(() => {
+    if (isCommunity) {
+      router.replace('/dashboard')
+    }
+  }, [isCommunity, router])
 
   const queryClient = useQueryClient()
   const [copied, setCopied] = useState(false)

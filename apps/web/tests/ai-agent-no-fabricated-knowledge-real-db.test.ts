@@ -82,6 +82,10 @@ describe.skipIf(!isolatedDatabase)('AI agent uses only verified studio knowledge
       purpose: 'SUPPORT', body: 'Giờ mở cửa?', bodyPreview: 'Giờ mở cửa?',
       idempotencyKey: `ai_inbound_${organizationId}`, payloadHash: 'inbound',
     } })).id
+    await db.organization.update({ where: { id: organizationId }, data: { planTier: 'STARTER' } })
+    await db.tenantPurchasedAddon.create({ data: {
+      organizationId, addonKey: 'addon_ai_assistant', resourceKey: 'ai_assistant', quantity: 1, unitPrice: 149000, status: 'ACTIVE',
+    } })
     await db.appActivation.create({ data: { organizationId, appId: 'app-ai-support', activatedBy: userId } })
 
     const input = { conversationId, incomingMessageId: inboundMessageId, incomingMessageText: 'Giờ mở cửa?' }

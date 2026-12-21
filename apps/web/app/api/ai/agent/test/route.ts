@@ -11,7 +11,7 @@ import { headers } from 'next/headers'
 import { z } from 'zod'
 import { auth, checkPermission } from '@stuvin/auth'
 import { requireTenant } from '@/lib/tenant'
-import { AiService, isAiProviderConfigured } from '@stuvin/ai'
+import { createStudioAiService } from '@/lib/ai-provider-config'
 import { studioAiAgentSettingsPatchSchema } from '@/lib/ai-agent-settings-validation'
 import {
   getStudioAiAgentSettings,
@@ -37,7 +37,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!hasRead) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
     const { message: messageText, settings: overrideSettings } = TestRequest.parse(await req.json().catch(() => null))
-    if (!isAiProviderConfigured()) {
+    const { aiService, configured } = await createStudioAiService(webCtx.organizationId, 'inbox_reply')
+    if (!configured) {
       return NextResponse.json({ error: 'Dịch vụ AI chưa được cấu hình.' }, { status: 503 })
     }
 
@@ -51,8 +52,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     // 2. Load live studio context
     const liveContext = await getStudioLiveContext(webCtx.organizationId, webCtx.timezone)
 
-    // 3. Generate response using AiService
-    const aiService = new AiService()
+    // 3. Generate response using studio's configured AI provider & model
     const result = await aiService.generateInboxReply(webCtx.organizationId, {
       studioName: liveContext.studioName,
       incomingMessage: messageText,

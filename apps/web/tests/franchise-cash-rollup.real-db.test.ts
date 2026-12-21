@@ -95,15 +95,16 @@ describe('Franchise cash, cohorts and owner boundaries from actual tenant record
   })
   it('withholds branch and currency totals when one receipt needs reconciliation', async () => {
     const f = await fixture(), org = await branch(f.id, f.actor)
-    await db.payment.create({ data: { organizationId: org, invoiceId: org, amount: '-10', provider: 'CASH', externalTransactionId: `${org}_opaque`, receivedAt: new Date() } })
+    await db.payment.create({ data: { organizationId: org, invoiceId: org, amount: '-10', provider: 'CASH', externalTransactionId: `${org}_opaque`, receivedAt: new Date(Date.now() - 60_000) } })
     expect(await result()).toMatchObject({ consolidatedRevenue: null, cashReportReviewCount: 1,
       branches: [{ revenue: null, cashReportReviewCount: 1 }], revenueByCurrency: [{ currency: 'USD', net: null, reviewCount: 1 }] })
   })
   async function cohort(tx: Prisma.TransactionClient, org: string, total: number, converted: number) {
+    const acquiredAt = new Date(Date.now() - 60_000)
     await tx.leadPipeline.create({ data: { id: org, organizationId: org, name: 'STUVIN cohort fixture' } })
     await tx.leadPipelineStage.create({ data: { id: org, organizationId: org, pipelineId: org, name: 'STUVIN cohort stage fixture', position: 0 } })
     await tx.lead.createMany({ data: Array.from({ length: total }, (_, i) => ({ organizationId: org, pipelineStageId: org, displayName: 'STUVIN lead fixture',
-      lifecycleStatus: i < converted ? 'CONVERTED' as const : 'OPEN' as const, convertedCustomerProfileId: i < converted ? org : null })) })
+      createdAt: acquiredAt, lifecycleStatus: i < converted ? 'CONVERTED' as const : 'OPEN' as const, convertedCustomerProfileId: i < converted ? org : null })) })
   }
   it('reports the measured acquired-lead cohort rate and weights branches by lead counts', async () => {
     const f = await fixture(), a = await branch(f.id, f.actor), b = await branch(`${f.id}_second`, f.actor)
@@ -168,13 +169,14 @@ describe('Franchise cash, cohorts and owner boundaries from actual tenant record
     await db.$transaction(async tx => {
       await cohort(tx, org, 1, 1)
       await tx.customerProfile.create({ data: { id: `${org}_deleted_customer`, organizationId: org, fullName: 'STUVIN deleted customer fixture', deletedAt: new Date() } })
+      const acquiredAt = new Date(Date.now() - 60_000)
       await tx.lead.createMany({ data: [
-        { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: null },
-        { lifecycleStatus: 'OPEN' as const, convertedCustomerProfileId: org },
-        { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: `${org}_deleted_customer` },
+        { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: null, createdAt: acquiredAt },
+        { lifecycleStatus: 'OPEN' as const, convertedCustomerProfileId: org, createdAt: acquiredAt },
+        { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: `${org}_deleted_customer`, createdAt: acquiredAt },
         { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: org, createdAt: new Date(Date.now() - 31 * 86400_000) },
         { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: org, createdAt: new Date(Date.now() + 86400_000) },
-        { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: org, deletedAt: new Date() },
+        { lifecycleStatus: 'CONVERTED' as const, convertedCustomerProfileId: org, createdAt: acquiredAt, deletedAt: new Date() },
       ].map(lead => ({ ...lead, organizationId: org, pipelineStageId: org, displayName: 'STUVIN cohort boundary fixture' })) })
     })
     expect(await result()).toMatchObject({ leadCount: 4, convertedLeadCount: 1, averageConversionRate: 25 })

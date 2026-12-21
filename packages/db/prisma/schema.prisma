@@ -5684,18 +5684,24 @@ model TenantPurchasedAddon {
   subscriptionId String?
   subscription   PlatformSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
 
-  addonKey     String // e.g. "addon_scale_location"
-  resourceKey  String // "locations"
-  quantity     Int          @default(1)
-  unitPrice    Decimal      @db.Decimal(19, 4) // e.g. 299000
-  billingCycle BillingCycle @default(MONTHLY)
-  status       String       @default("ACTIVE") // "ACTIVE" | "CANCELLED"
-  metadata     Json?
+  addonKey          String       // e.g. "addon_extra_location", "addon_ai_assistant", "addon_white_label"
+  resourceKey       String       // e.g. "locations", "ai_assistant", "white_label"
+  quantity          Int          @default(1)
+  pendingQuantity   Int?         // scheduled end-of-period quantity reduction (0 = cancel at period end)
+  unitPrice         Decimal      @db.Decimal(19, 4) // canonical monthly unit price in currency
+  currency          String       @default("VND")
+  billingCycle      BillingCycle @default(MONTHLY)
+  status            String       @default("ACTIVE") // "ACTIVE" | "CANCELLED"
+  cancelAtPeriodEnd Boolean      @default(false)
+  canceledAt        DateTime?
+  currentPeriodEnd  DateTime?
+  metadata          Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([organizationId])
+  @@index([organizationId, addonKey, status])
   @@map("tenant_purchased_addons")
 }
 

@@ -1,12 +1,28 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { auth, requirePermission, ForbiddenError } from '@stuvin/auth'
+import { auth, isCommunityEdition, requirePermission, ForbiddenError } from '@stuvin/auth'
 import { Prisma, withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
-import { requirePlanCapability } from '@/lib/app-gate'
+import { requireAppActive } from '@/lib/app-gate'
 import { handleApiError } from '@/lib/api-response'
 
 export const dynamic = 'force-dynamic'
+
+function formatMoneyAmount(amount: number, currency: string, locale: 'vi' | 'en'): string {
+  const normalized = (currency || 'VND').toUpperCase()
+  if (normalized === 'VND') {
+    return `${amount.toLocaleString(locale === 'en' ? 'en-US' : 'vi-VN')} ₫`
+  }
+  try {
+    return new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'vi-VN', {
+      style: 'currency',
+      currency: normalized,
+      maximumFractionDigits: 2,
+    }).format(amount)
+  } catch {
+    return `${amount.toLocaleString(locale === 'en' ? 'en-US' : 'vi-VN')} ${normalized}`
+  }
+}
 
 export interface CustomerReferralsPlan {
   enabled: boolean
@@ -33,9 +49,9 @@ export async function GET(req: NextRequest): Promise<Response> {
     }
 
     const organizationId = tenant.organizationId
-    await requirePlanCapability(organizationId, 'marketing.referrals', 'PRO')
+    await requireAppActive(organizationId, 'app-referrals')
 
-    const { membership, org, referralCodes, customers, referralEvents, allParties } =
+    const { membership, org, referralCodes, customers, referralEvents, allParties, referralGiftCards } =
       await withTenantContext(organizationId, async (tx) => {
         const membership = await tx.membership.findFirst({
           where: { userId: session.user.id, organizationId, deletedAt: null },
@@ -49,10 +65,13 @@ export async function GET(req: NextRequest): Promise<Response> {
             customers: [],
             referralEvents: [],
             allParties: [],
+            referralGiftCards: [],
           }
         }
 
-        const [org, referralCodes, referralEvents] = await Promise.all([
+        await requirePermission(session.user.id, organizationId, 'marketing.read', tx)
+
+        const [org, referralCodes, referralEvents, referralGiftCards] = await Promise.all([
           tx.organization.findUnique({
             where: { id: organizationId },
             select: { settings: true, currency: true },
@@ -67,6 +86,26 @@ export async function GET(req: NextRequest): Promise<Response> {
               referralCode: true,
             },
             orderBy: { createdAt: 'desc' },
+          }),
+          tx.giftCard.findMany({
+            where: {
+              organizationId,
+              deletedAt: null,
+              ledgerEntries: {
+                some: {
+                  referenceType: { in: ['REFERRAL_REWARD', 'REFERRAL_WELCOME'] },
+                },
+              },
+            },
+            select: {
+              id: true,
+              code: true,
+              initialBalance: true,
+              currentBalance: true,
+              currency: true,
+              status: true,
+              purchaserCustomerId: true,
+            },
           }),
         ])
 
@@ -93,15 +132,19 @@ export async function GET(req: NextRequest): Promise<Response> {
             : Promise.resolve([]),
         ])
 
-        return { membership, org, referralCodes, customers, referralEvents, allParties }
+        return { membership, org, referralCodes, customers, referralEvents, allParties, referralGiftCards }
       })
 
     if (!membership) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const orgSettings = (org?.settings as Record<string, any>) || {}
-    const rawPlan = orgSettings.customerReferrals || {}
+    const orgSettings = (typeof org?.settings === 'object' && org.settings !== null && !Array.isArray(org.settings)
+      ? org.settings
+      : {}) as Record<string, unknown>
+    const rawPlan = (typeof orgSettings.customerReferrals === 'object' && orgSettings.customerReferrals !== null
+      ? orgSettings.customerReferrals
+      : {}) as Record<string, unknown>
     const currency = org?.currency || 'VND'
 
     const plan: CustomerReferralsPlan = {
@@ -116,14 +159,23 @@ export async function GET(req: NextRequest): Promise<Response> {
     }
 
     const referrerRewardFormatted = plan.referrerRewardType === 'MONEY_CREDIT'
-      ? `${plan.referrerRewardAmount.toLocaleString('vi-VN')} ₫ credit`
+      ? `${formatMoneyAmount(plan.referrerRewardAmount, currency, 'vi')} credit`
       : `${plan.referrerRewardAmount} buổi tập`
 
     const refereeRewardFormatted = plan.refereeRewardType === 'MONEY_CREDIT'
-      ? `${plan.refereeRewardAmount.toLocaleString('vi-VN')} ₫ credit`
+      ? `${formatMoneyAmount(plan.refereeRewardAmount, currency, 'vi')} credit`
       : `${plan.refereeRewardAmount} buổi trải nghiệm miễn phí`
 
+    const referrerRewardFormattedEn = plan.referrerRewardType === 'MONEY_CREDIT'
+      ? `${formatMoneyAmount(plan.referrerRewardAmount, currency, 'en')} credit`
+      : `${plan.referrerRewardAmount} class credit${plan.referrerRewardAmount === 1 ? '' : 's'}`
+
+    const refereeRewardFormattedEn = plan.refereeRewardType === 'MONEY_CREDIT'
+      ? `${formatMoneyAmount(plan.refereeRewardAmount, currency, 'en')} credit`
+      : `${plan.refereeRewardAmount} free trial class${plan.refereeRewardAmount === 1 ? '' : 'es'}`
+
     const description = `Tặng ${refereeRewardFormatted} cho bạn mới khi đăng ký. Người giới thiệu nhận ngay ${referrerRewardFormatted} khi bạn bè ${plan.qualifyCondition === 'FIRST_PURCHASE' ? 'mua gói tập đầu tiên' : 'hoàn thành buổi tập đầu tiên'}.`
+    const descriptionEn = `Give ${refereeRewardFormattedEn} when a referred friend signs up. The referrer earns ${referrerRewardFormattedEn} once their friend ${plan.qualifyCondition === 'FIRST_PURCHASE' ? 'completes their first purchase' : 'attends their first class'}.`
 
     const customerMap = new Map(customers.map((c) => [c.id, c]))
 
@@ -131,8 +183,11 @@ export async function GET(req: NextRequest): Promise<Response> {
       const cust = customerMap.get(c.customerId)
       const earnedAmount = c.totalUses * plan.referrerRewardAmount
       const earnedRewardFormatted = plan.referrerRewardType === 'MONEY_CREDIT'
-        ? `${earnedAmount.toLocaleString('vi-VN')} ₫`
+        ? formatMoneyAmount(earnedAmount, currency, 'vi')
         : `${c.totalUses * plan.referrerRewardAmount} buổi`
+      const earnedRewardFormattedEn = plan.referrerRewardType === 'MONEY_CREDIT'
+        ? formatMoneyAmount(earnedAmount, currency, 'en')
+        : `${c.totalUses * plan.referrerRewardAmount} class${c.totalUses * plan.referrerRewardAmount === 1 ? '' : 'es'}`
 
       return {
         id: c.id,
@@ -145,6 +200,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         totalUses: c.totalUses,
         status: c.status,
         earnedRewardFormatted,
+        earnedRewardFormattedEn,
         createdAt: c.createdAt.toISOString(),
       }
     })
@@ -177,15 +233,19 @@ export async function GET(req: NextRequest): Promise<Response> {
     const isLocal = reqHost.includes('localhost')
     const portSuffix = reqHost.includes(':') ? `:${reqHost.split(':')[1]}` : ''
 
-    const hostOrigin = isLocal
-      ? `${protocol}://${tenant.slug}.localhost${portSuffix || ':4000'}`
-      : `${protocol}://${tenant.slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN || 'stuvin.com'}`
+    const hostOrigin = isCommunityEdition()
+      ? (process.env.NEXT_PUBLIC_APP_URL || `${protocol}://${reqHost}`).replace(/\/+$/, '')
+      : isLocal
+        ? `${protocol}://${tenant.slug}.localhost${portSuffix || ':4000'}`
+        : `${protocol}://${tenant.slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN || 'stuvin.com'}`
 
     const eventsUrl = `${hostOrigin}/schedule`
     const portalReferralUrl = `${hostOrigin}/customer/referral`
 
     const qualifiedCount = eventsList.filter((e) => e.status === 'REWARD_GRANTED' || e.rewardGrantedAt !== null).length
     const totalRewardValueIssued = qualifiedCount * plan.referrerRewardAmount
+    const activeCreditCards = referralGiftCards.filter((gc) => gc.status === 'ACTIVE' && Number(gc.currentBalance) > 0)
+    const activeCreditBalance = activeCreditCards.reduce((sum, gc) => sum + Number(gc.currentBalance), 0)
 
     const stats = {
       totalCodes: memberReferrers.length,
@@ -194,8 +254,15 @@ export async function GET(req: NextRequest): Promise<Response> {
       rewardsGranted: qualifiedCount,
       totalRewardValueIssued,
       rewardFormatted: plan.referrerRewardType === 'MONEY_CREDIT'
-        ? `${totalRewardValueIssued.toLocaleString('vi-VN')} ₫`
+        ? formatMoneyAmount(totalRewardValueIssued, currency, 'vi')
         : `${totalRewardValueIssued} buổi tập`,
+      rewardFormattedEn: plan.referrerRewardType === 'MONEY_CREDIT'
+        ? formatMoneyAmount(totalRewardValueIssued, currency, 'en')
+        : `${totalRewardValueIssued} class${totalRewardValueIssued === 1 ? '' : 'es'}`,
+      activeCreditCount: activeCreditCards.length,
+      activeCreditBalance,
+      activeCreditBalanceFormatted: formatMoneyAmount(activeCreditBalance, currency, 'vi'),
+      activeCreditBalanceFormattedEn: formatMoneyAmount(activeCreditBalance, currency, 'en'),
     }
 
     return NextResponse.json({
@@ -211,7 +278,10 @@ export async function GET(req: NextRequest): Promise<Response> {
           ...plan,
           referrerRewardFormatted,
           refereeRewardFormatted,
+          referrerRewardFormattedEn,
+          refereeRewardFormattedEn,
           description,
+          descriptionEn,
         },
         urls: {
           eventsUrl,
@@ -223,6 +293,9 @@ export async function GET(req: NextRequest): Promise<Response> {
       },
     })
   } catch (err) {
+    if (err instanceof ForbiddenError) {
+      return NextResponse.json({ error: err.message }, { status: 403 })
+    }
     if (err instanceof Error && (err.name === 'AppPlanRequiredError' || err.name === 'AppInactiveError')) {
       return handleApiError(err)
     }
@@ -245,7 +318,7 @@ export async function PUT(req: NextRequest): Promise<Response> {
     }
 
     const organizationId = tenant.organizationId
-    await requirePlanCapability(organizationId, 'marketing.referrals', 'PRO')
+    await requireAppActive(organizationId, 'app-referrals')
 
     const body = await req.json()
 
@@ -273,7 +346,9 @@ export async function PUT(req: NextRequest): Promise<Response> {
         where: { id: organizationId },
         select: { settings: true },
       })
-      const currentSettings = (org?.settings as Record<string, any>) || {}
+      const currentSettings = (typeof org?.settings === 'object' && org.settings !== null && !Array.isArray(org.settings)
+        ? org.settings
+        : {}) as Prisma.InputJsonObject
       const updatedSettings: Prisma.InputJsonObject = {
         ...currentSettings,
         customerReferrals: { ...updatedPlan },

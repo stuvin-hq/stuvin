@@ -57,6 +57,156 @@ export class MemberSubscriptionService {
     return grantSubscriptionPeriodEntitlement(tx, subscription, start, end, invoiceId)
   }
 
+  private async applyReferralRenewalCredit(
+    tx: Prisma.TransactionClient,
+    input: {
+      organizationId: string
+      customerProfileId: string
+      grossAmount: Prisma.Decimal
+      currency: string
+      invoiceSourceKey: string
+      asOf: Date
+    },
+  ): Promise<{ appliedAmount: Prisma.Decimal; cardsUsed: Array<{ id: string; code: string; amount: string }> }> {
+    const zero = new Prisma.Decimal(0)
+    if (input.grossAmount.lte(0)) {
+      return { appliedAmount: zero, cardsUsed: [] }
+    }
+
+    const org = await tx.organization.findUnique({
+      where: { id: input.organizationId },
+      select: { settings: true },
+    })
+    const settings =
+      org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : {}
+    const referralConfig =
+      settings.customerReferrals &&
+      typeof settings.customerReferrals === 'object' &&
+      !Array.isArray(settings.customerReferrals)
+        ? (settings.customerReferrals as Record<string, unknown>)
+        : {}
+
+    if (referralConfig.enabled === false || referralConfig.autoDeductRenewal === false) {
+      return { appliedAmount: zero, cardsUsed: [] }
+    }
+
+    const candidateCards = await tx.giftCard.findMany({
+      where: {
+        organizationId: input.organizationId,
+        purchaserCustomerId: input.customerProfileId,
+        status: 'ACTIVE',
+        currency: input.currency,
+        currentBalance: { gt: 0 },
+        deletedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: input.asOf } }],
+        ledgerEntries: {
+          some: {
+            referenceType: { in: ['REFERRAL_REWARD', 'REFERRAL_WELCOME'] },
+          },
+        },
+      },
+      orderBy: [{ expiresAt: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, code: true },
+    })
+
+    if (candidateCards.length === 0) {
+      return { appliedAmount: zero, cardsUsed: [] }
+    }
+
+    let remaining = input.grossAmount
+    let appliedAmount = zero
+    const cardsUsed: Array<{ id: string; code: string; amount: string }> = []
+
+    for (const candidate of candidateCards) {
+      if (remaining.lte(0)) break
+
+      await tx.$queryRaw`SELECT id FROM gift_cards WHERE id = ${candidate.id} AND "organizationId" = ${input.organizationId} FOR UPDATE`
+      const card = await tx.giftCard.findFirst({
+        where: {
+          id: candidate.id,
+          organizationId: input.organizationId,
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
+      })
+      if (!card || card.currentBalance.lte(0)) continue
+      if (card.expiresAt && card.expiresAt <= input.asOf) continue
+
+      const idempotencyKey = `ref-renew-deduct:${input.invoiceSourceKey}:${card.id}`
+      const existingLedger = await tx.giftCardLedgerEntry.findUnique({
+        where: { idempotencyKey },
+      })
+      if (existingLedger) {
+        const alreadyApplied = existingLedger.amountChange.abs()
+        appliedAmount = appliedAmount.add(alreadyApplied)
+        remaining = remaining.sub(alreadyApplied)
+        cardsUsed.push({ id: card.id, code: card.code, amount: alreadyApplied.toFixed(4) })
+        continue
+      }
+
+      const deduct = card.currentBalance.lt(remaining) ? card.currentBalance : remaining
+      if (deduct.lte(0)) continue
+
+      const newBalance = card.currentBalance.sub(deduct)
+      await tx.giftCard.update({
+        where: { id: card.id },
+        data: {
+          currentBalance: newBalance,
+          status: newBalance.lte(0) ? 'REDEEMED' : 'ACTIVE',
+          version: { increment: 1 },
+        },
+      })
+
+      await tx.giftCardLedgerEntry.create({
+        data: {
+          organizationId: input.organizationId,
+          giftCardId: card.id,
+          movementType: 'REDEMPTION',
+          amountChange: deduct.negated(),
+          balanceAfter: newBalance,
+          referenceType: 'RENEWAL_AUTO_DEDUCT',
+          referenceId: input.invoiceSourceKey,
+          notes: `Auto-deducted STUVIN referral credit on membership renewal (${input.invoiceSourceKey})`,
+          idempotencyKey,
+          performedBy: 'system:member-billing',
+        },
+      })
+
+      appliedAmount = appliedAmount.add(deduct)
+      remaining = remaining.sub(deduct)
+      cardsUsed.push({ id: card.id, code: card.code, amount: deduct.toFixed(4) })
+    }
+
+    if (appliedAmount.gt(0)) {
+      const formattedDeduct =
+        input.currency === 'VND'
+          ? `${Number(appliedAmount).toLocaleString('vi-VN')} ₫`
+          : `${Number(appliedAmount).toLocaleString('en-US')} ${input.currency}`
+      await tx.notification.create({
+        data: {
+          organizationId: input.organizationId,
+          recipientCustomerProfileId: input.customerProfileId,
+          type: 'REFERRAL_CREDIT_AUTO_DEDUCTED',
+          title: 'Đã tự động áp dụng thưởng giới thiệu vào kỳ gia hạn!',
+          body: `Hệ thống đã tự động cấn trừ ${formattedDeduct} tiền thưởng giới thiệu STUVIN vào hóa đơn gia hạn gói hội viên của bạn.`,
+          data: {
+            invoiceSourceKey: input.invoiceSourceKey,
+            appliedAmount: appliedAmount.toFixed(4),
+            currency: input.currency,
+            cardsUsed,
+          },
+          sourceEventId: input.invoiceSourceKey,
+          sourceEventType: 'billing.referral_credit_auto_deducted',
+          idempotencyKey: `notif:ref_renew_deduct:${input.invoiceSourceKey}`,
+        },
+      })
+    }
+
+    return { appliedAmount, cardsUsed }
+  }
+
   private resolveRenewalPrice(organizationId: string, prices: OfferingPrice[], canonicalPriceId: string | null, asOf: Date): OfferingPrice {
     const price = canonicalPriceId
       ? prices.find((candidate) => candidate.id === canonicalPriceId)
@@ -1083,15 +1233,30 @@ export class MemberSubscriptionService {
 
       // 7. Resolve Price and Currency
       const price = this.resolveRenewalPrice(input.organizationId, activeOffering.prices, canonicalPriceId, asOf)
-      const amount = price.amount
+      const grossAmount = new Prisma.Decimal(price.amount)
       const currency = price.currency
-      const isZeroPrice = Number(amount) === 0
 
       // 8. Generate Unique Payment Code & Source Key
       const invoiceSourceKey = `member-subscription-period:${subscription.id}:${periodStart.toISOString()}:${nextPeriodEnd.toISOString()}`
       const paymentCode = this.generatePaymentCode()
 
+      // 8b. Auto-deduct eligible STUVIN referral money credits if enabled
+      const referralCredit = await this.applyReferralRenewalCredit(tx, {
+        organizationId: input.organizationId,
+        customerProfileId: subscription.customerProfileId,
+        grossAmount,
+        currency,
+        invoiceSourceKey,
+        asOf,
+      })
+      const amount = grossAmount.sub(referralCredit.appliedAmount)
+      const isZeroPrice = amount.lte(0)
+
       // 9. Create Invoice with InvoiceLine Snapshot
+      const renewalLineDescription =
+        referralCredit.appliedAmount.gt(0)
+          ? `Subscription Renewal [${activeOffering.name}] (${periodStart.toISOString().slice(0, 10)} - ${nextPeriodEnd.toISOString().slice(0, 10)}) — Referral credit applied`
+          : `Subscription Renewal [${activeOffering.name}] (${periodStart.toISOString().slice(0, 10)} - ${nextPeriodEnd.toISOString().slice(0, 10)})`
       const invoice = await tx.invoice.create({
         data: {
           organizationId: input.organizationId,
@@ -1111,11 +1276,11 @@ export class MemberSubscriptionService {
           lines: {
             create: [
               {
-                description: `Subscription Renewal [${activeOffering.name}] (${periodStart.toISOString().slice(0, 10)} - ${nextPeriodEnd.toISOString().slice(0, 10)})`,
+                description: renewalLineDescription,
                 quantity: 1,
-                unitAmount: amount,
+                unitAmount: grossAmount,
                 currency,
-                discount: 0,
+                discount: referralCredit.appliedAmount,
                 tax: 0,
                 lineTotal: amount,
                 pricingSourceType: 'OFFERING_PRICE',

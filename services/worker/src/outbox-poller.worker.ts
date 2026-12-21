@@ -12,6 +12,8 @@
 import { Queue, Worker, Job } from 'bullmq'
 import { processAppointmentPaymentFulfillment, processAppointmentPaymentReview } from './appointment-payment-fulfillment'
 import { processClassPaymentFulfillment, processClassFulfillmentReview } from './class-payment-fulfillment'
+import { settleReferralForPaidInvoice } from './referral-purchase-settlement'
+import { AutomationTriggerService } from '@stuvin/marketing'
 import { CLASS_CHECKOUT_FULFILLMENT_EVENT, CLASS_CHECKOUT_REVIEW_EVENT } from '@stuvin/class'
 import { processPlatformInvoiceReceipt } from './platform-invoice-receipt'
 import { processBankReceiptRecorded, processBankReceiptReview, markBankReceiptRecoveryExhausted, enqueueBankReceiptSettlementRecovery } from './bank-receipt.worker'
@@ -245,6 +247,48 @@ async function processSingleOutboxEvent(event: ClaimedOutboxEvent, memberWebhook
 
   if (event.eventType === 'PAYMENT_CONFIRMED' || event.eventType === CLASS_CHECKOUT_FULFILLMENT_EVENT) {
     await processClassPaymentFulfillment(event)
+    const paidInvoiceId = typeof payload.invoiceId === 'string' ? payload.invoiceId : null
+    if (orgId && paidInvoiceId) {
+      await settleReferralForPaidInvoice(orgId, paidInvoiceId).catch((err) => {
+        console.warn(`[outbox-poller] Non-fatal referral FIRST_PURCHASE check failed for invoice ${paidInvoiceId}:`, err)
+      })
+    }
+    return
+  }
+  if (event.eventType === 'portal.checkout_completed') {
+    const paidInvoiceId = typeof payload.invoiceId === 'string' ? payload.invoiceId : null
+    if (orgId && paidInvoiceId) {
+      await settleReferralForPaidInvoice(orgId, paidInvoiceId).catch((err) => {
+        console.warn(`[outbox-poller] Non-fatal referral FIRST_PURCHASE check failed for checkout invoice ${paidInvoiceId}:`, err)
+      })
+    }
+    return
+  }
+  if (event.eventType === 'referral.friend_joined' || event.eventType === 'referral.reward_granted') {
+    if (!orgId) {
+      throw new Error('Referral outbox event missing mandatory organizationId')
+    }
+    const subjectId =
+      event.eventType === 'referral.friend_joined'
+        ? (payload.refereeId as string | undefined)
+        : (payload.referrerId as string | undefined)
+    if (subjectId) {
+      const triggerService = new AutomationTriggerService()
+      await triggerService.ingestDomainEvent(
+        {
+          organizationId: orgId,
+          userId: 'system:outbox-poller',
+          permissions: ['*'],
+        },
+        {
+          eventId: event.idempotencyKey || `outbox:${event.id}`,
+          eventType: event.eventType,
+          subjectType: 'CUSTOMER',
+          subjectId,
+          payload,
+        },
+      )
+    }
     return
   }
   if (event.eventType === CLASS_CHECKOUT_REVIEW_EVENT) {

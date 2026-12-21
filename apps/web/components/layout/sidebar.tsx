@@ -271,8 +271,11 @@ export function Sidebar({
       return item;
     });
 
+  const isCommunity = process.env.NEXT_PUBLIC_STUVIN_EDITION === "community";
   const pinnedBottomItems = permittedItems.filter(
-    (item) => item.isPinnedBottom,
+    (item) =>
+      item.isPinnedBottom &&
+      !(isCommunity && item.route === "/refer-stuvin"),
   );
 
   const asideRef = useRef<HTMLElement>(null);
@@ -646,37 +649,39 @@ export function Sidebar({
               </span>
             </Link>
 
-            <Link
-              href="/billing"
-              onClick={() => setOrgDropdownOpen(false)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "10px",
-                padding: "9px 12px",
-                borderRadius: "6px",
-                color: "var(--color-text-primary, #0F172A)",
-                fontSize: "13px",
-                fontWeight: 500,
-                textDecoration: "none",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor =
-                  "var(--color-surface-raised, #F8FAFC)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = "transparent";
-              }}
-            >
-              <Wallet size={16} weight="regular" />
-              <span>
-                {safeTranslate(
-                  tNav,
-                  "billing",
-                  en ? "Billing" : "Hóa đơn & Thanh toán",
-                )}
-              </span>
-            </Link>
+            {!isCommunity && (
+              <Link
+                href="/billing"
+                onClick={() => setOrgDropdownOpen(false)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "10px",
+                  padding: "9px 12px",
+                  borderRadius: "6px",
+                  color: "var(--color-text-primary, #0F172A)",
+                  fontSize: "13px",
+                  fontWeight: 500,
+                  textDecoration: "none",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor =
+                    "var(--color-surface-raised, #F8FAFC)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = "transparent";
+                }}
+              >
+                <Wallet size={16} weight="regular" />
+                <span>
+                  {safeTranslate(
+                    tNav,
+                    "billing",
+                    en ? "Billing" : "Hóa đơn & Thanh toán",
+                  )}
+                </span>
+              </Link>
+            )}
 
             <Link
               href="/settings"

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { getTenantContext } from '@/lib/tenant'
 import { withTenantContext } from '@stuvin/db'
 import { handleApiError } from '@/lib/api-response'
-import { CANONICAL_PLAN_CATALOG_V1, resolveEffectivePlanTier } from '@stuvin/auth'
+import { canStudioRemoveBranding } from '@stuvin/auth'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,26 +25,17 @@ export async function GET() {
       })
     }
 
-    const [platformSub, org] = await withTenantContext(tenant.organizationId, (tx) => Promise.all([
-      tx.platformSubscription.findUnique({
-        where: { organizationId: tenant.organizationId },
-        select: { planTier: true, status: true, currentPeriodEnd: true },
-      }),
+    const [org, brandingAccess] = await withTenantContext(tenant.organizationId, (tx) => Promise.all([
       tx.organization.findUnique({
         where: { id: tenant.organizationId },
         select: { name: true, logo: true, planTier: true, settings: true },
       }),
+      canStudioRemoveBranding(tenant.organizationId, tx),
     ]))
 
     if (!org) return NextResponse.json({ error: 'Organization not found' }, { status: 404 })
 
-    const planTier = resolveEffectivePlanTier({
-      planTier: org?.planTier,
-      platformSubscription: platformSub,
-    })
-
-    const planDef = CANONICAL_PLAN_CATALOG_V1[planTier] || CANONICAL_PLAN_CATALOG_V1.FREE
-    const canRemoveBranding = Boolean(planDef.brandingBehavior?.canRemoveBranding)
+    const canRemoveBranding = brandingAccess.allowed
 
     const orgSettings = (org?.settings && typeof org.settings === 'object') ? (org.settings as Record<string, unknown>) : {}
     const brandSettings = (orgSettings.brand && typeof orgSettings.brand === 'object') ? (orgSettings.brand as Record<string, unknown>) : {}
@@ -56,8 +47,12 @@ export async function GET() {
     return NextResponse.json({
       name: org?.name || tenant.name,
       logo: org?.logo || null,
+      planTier: brandingAccess.planTier,
       canRemoveBranding,
+      whiteLabelViaPlan: brandingAccess.viaPlan,
+      whiteLabelViaAddon: brandingAccess.viaAddon,
       hideBranding,
+      removeBrandingConfigured,
       primaryColor: typeof brandSettings.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(brandSettings.primaryColor)
         ? brandSettings.primaryColor : null,
       welcomeMessage: typeof portalSettings.welcomeMessage === 'string' ? portalSettings.welcomeMessage : '',

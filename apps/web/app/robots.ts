@@ -20,6 +20,7 @@ export default function robots(): MetadataRoute.Robots {
           '/kiosk/',
           '/login',
           '/sign-in',
+          '/setup',
           '/register',
           '/sign-up',
           '/forgot-password',

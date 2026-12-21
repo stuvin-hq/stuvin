@@ -1,6 +1,7 @@
-import { isAiProviderConfigured } from '@stuvin/ai'
 import { Prisma, withTenantContext } from '@stuvin/db'
+import { hasAiAssistantAccess } from '@stuvin/auth'
 import type { z } from 'zod'
+import { isStudioAiProviderConfigured } from './ai-provider-config'
 import { resolveStudioAiAgentSettings, type StudioAiAgentSettings } from './ai-agent-engine'
 import { studioAiAgentSettingsPatchSchema } from './ai-agent-settings-validation'
 
@@ -24,8 +25,16 @@ export async function saveStudioAiAgentSettings(
     const next = resolveStudioAiAgentSettings({ ...current, ...patch })
 
     if (!current.enabled && next.enabled) {
-      if (!isAiProviderConfigured()) {
-        throw new InvalidAiAgentSettingsError('Dịch vụ AI chưa được cấu hình. Vui lòng liên hệ quản trị STUVIN.')
+      const aiAccess = await hasAiAssistantAccess(organizationId, tx)
+      if (!aiAccess.allowed) {
+        throw new InvalidAiAgentSettingsError(
+          aiAccess.planTier === 'FREE'
+            ? 'Trợ lý AI & Chatbot yêu cầu gói trả phí (từ Starter trở lên) kèm Add-on Trợ lý AI. Vui lòng nâng cấp và mua Add-on tại Thanh toán (/billing#addons).'
+            : 'Vui lòng mua Add-on Trợ lý AI & Chatbot Studio tại Thanh toán (/billing#addons) trước khi bật trả lời tự động.',
+        )
+      }
+      if (!(await isStudioAiProviderConfigured(organizationId))) {
+        throw new InvalidAiAgentSettingsError('Dịch vụ AI chưa được cấu hình. Vui lòng thiết lập nhà cung cấp AI trước khi bật.')
       }
       const activation = await tx.appActivation.findFirst({
         where: { organizationId, appId: 'app-ai-support', deactivatedAt: null },

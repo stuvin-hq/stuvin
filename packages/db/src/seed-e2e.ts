@@ -169,12 +169,13 @@ export async function seedE2E() {
     })
   }
 
-  // 2. Create Organizations
+  // 2. Create Organizations (PRO tier so E2E specs covering Payroll, Leads, Marketing, Inbox, and POS pass plan-entitlement gates)
   const org1 = await prisma.organization.create({
     data: {
       id: 'org_e2e_studio1',
       name: 'Studio One',
       slug: 'studio1',
+      planTier: 'PRO',
     },
   })
 
@@ -183,7 +184,31 @@ export async function seedE2E() {
       id: 'org_e2e_studio2',
       name: 'Studio Two',
       slug: 'studio2',
+      planTier: 'PRO',
     },
+  })
+
+  const subStart = new Date()
+  const subEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+  await prisma.platformSubscription.createMany({
+    data: [
+      {
+        organizationId: org1.id,
+        planTier: 'PRO',
+        billingCycle: 'MONTHLY',
+        status: 'ACTIVE',
+        currentPeriodStart: subStart,
+        currentPeriodEnd: subEnd,
+      },
+      {
+        organizationId: org2.id,
+        planTier: 'PRO',
+        billingCycle: 'MONTHLY',
+        status: 'ACTIVE',
+        currentPeriodStart: subStart,
+        currentPeriodEnd: subEnd,
+      },
+    ],
   })
 
   // 2.5 Feature Flags

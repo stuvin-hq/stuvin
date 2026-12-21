@@ -9,7 +9,13 @@ import {
   PlanTier,
 } from '@stuvin/db'
 import { CommercialLifecycleService } from './platform-commercial-lifecycle'
-import { CANONICAL_PLAN_CATALOG, getPlanDefinition, normalizePlanTier } from './platform-commercial-catalog'
+import {
+  CANONICAL_ADDON_CATALOG,
+  CANONICAL_PLAN_CATALOG,
+  getAddonCyclePrice,
+  getPlanDefinition,
+  normalizePlanTier,
+} from './platform-commercial-catalog'
 import { isCommunityEdition } from './edition'
 
 export const PLAN_PRICING: Record<PlanTier, { MONTHLY: number; YEARLY: number }> = {
@@ -81,23 +87,99 @@ export class RenewalDunningService {
     }
 
     const planTier = subscription.planTier
+    const canonicalTier = normalizePlanTier(planTier)
     const cycle = subscription.billingCycle as 'MONTHLY' | 'YEARLY'
-    const catalogVersion = subscription.planCatalogVersion || 'v1.0'
+    const catalogVersion = subscription.planCatalogVersion || 'v2.0'
     const planDef = getPlanDefinition(planTier, catalogVersion)
-    const basePlanPrice = cycle === 'YEARLY' ? planDef.annualPrice : planDef.monthlyPrice
+    const invoiceCurrency: 'VND' | 'USD' =
+      subscription.preferredProvider === 'PAYPAL' || subscription.preferredProvider === 'POLAR'
+        ? 'USD'
+        : 'VND'
+    const basePlanPrice =
+      invoiceCurrency === 'USD'
+        ? (cycle === 'YEARLY' ? planDef.annualPriceUSD : planDef.monthlyPriceUSD)
+        : (cycle === 'YEARLY' ? planDef.annualPrice : planDef.monthlyPrice)
 
-    // Calculate active purchased add-ons
-    const activeAddons = await platformPrisma.tenantPurchasedAddon.findMany({
+    // Process active purchased add-ons:
+    // 1. Finalize add-ons scheduled for end-of-period cancellation or quantity reduction
+    // 2. Auto-cancel add-ons that are no longer eligible or already included (e.g. white_label on PRO/SCALE)
+    const rawActiveAddons = await platformPrisma.tenantPurchasedAddon.findMany({
       where: { organizationId, status: 'ACTIVE' },
     }).catch(() => [])
 
-    let addonTotal = 0
-    for (const addon of activeAddons) {
-      const addonPrice = Number(addon.unitPrice) * addon.quantity
-      const addonCyclePrice = cycle === 'YEARLY' ? addonPrice * 10 : addonPrice // 10 mo for annual
-      addonTotal += addonCyclePrice
+    const billableAddons: Array<{
+      id: string
+      addonKey: string
+      quantity: number
+      unitCyclePrice: number
+      lineTotal: number
+    }> = []
+
+    for (const addon of rawActiveAddons) {
+      const def = CANONICAL_ADDON_CATALOG[addon.addonKey]
+      const isIneligibleForTier =
+        canonicalTier === 'FREE' ||
+        (def && !def.eligiblePlans.includes(canonicalTier))
+      const scheduledZero =
+        addon.cancelAtPeriodEnd ||
+        (addon.pendingQuantity !== null && addon.pendingQuantity !== undefined && addon.pendingQuantity <= 0)
+
+      if (isIneligibleForTier || scheduledZero) {
+        await platformPrisma.tenantPurchasedAddon
+          .update({
+            where: { id: addon.id },
+            data: {
+              status: 'CANCELLED',
+              cancelAtPeriodEnd: false,
+              pendingQuantity: null,
+              canceledAt: addon.canceledAt ?? now,
+            },
+          })
+          .catch(() => {})
+        continue
+      }
+
+      let effectiveQty = addon.quantity
+      if (
+        addon.pendingQuantity !== null &&
+        addon.pendingQuantity !== undefined &&
+        addon.pendingQuantity > 0 &&
+        addon.pendingQuantity !== addon.quantity
+      ) {
+        effectiveQty = addon.pendingQuantity
+        await platformPrisma.tenantPurchasedAddon
+          .update({
+            where: { id: addon.id },
+            data: {
+              quantity: effectiveQty,
+              pendingQuantity: null,
+              currentPeriodEnd: periodEnd,
+            },
+          })
+          .catch(() => {})
+      } else {
+        await platformPrisma.tenantPurchasedAddon
+          .update({
+            where: { id: addon.id },
+            data: { currentPeriodEnd: periodEnd },
+          })
+          .catch(() => {})
+      }
+
+      const canonicalUnitCyclePrice = def
+        ? getAddonCyclePrice(addon.addonKey, cycle, invoiceCurrency)
+        : (cycle === 'YEARLY' ? Number(addon.unitPrice) * 10 : Number(addon.unitPrice))
+      const lineTotal = canonicalUnitCyclePrice * effectiveQty
+      billableAddons.push({
+        id: addon.id,
+        addonKey: addon.addonKey,
+        quantity: effectiveQty,
+        unitCyclePrice: canonicalUnitCyclePrice,
+        lineTotal,
+      })
     }
 
+    const addonTotal = billableAddons.reduce((sum, a) => sum + a.lineTotal, 0)
     const unitPrice = basePlanPrice + addonTotal
     const discount = 0
     const finalAmount = unitPrice - discount
@@ -110,7 +192,7 @@ export class RenewalDunningService {
           subscriptionId: subscription.id,
           organizationId,
           amount: finalAmount,
-          currency: 'VND',
+          currency: invoiceCurrency,
           status: 'PENDING',
           paymentCode,
           periodStart,
@@ -120,7 +202,10 @@ export class RenewalDunningService {
           // Commercial terms snapshot
           planTier,
           planCatalogVersion: catalogVersion,
-          marketingPlanName: planDef.displayName,
+          marketingPlanName:
+            billableAddons.length > 0
+              ? `${planDef.displayName} + ${billableAddons.length} Add-on${billableAddons.length > 1 ? 's' : ''}`
+              : planDef.displayName,
           billingInterval: cycle,
           unitPrice,
           discount,
@@ -129,10 +214,12 @@ export class RenewalDunningService {
             basePlanPrice,
             addonTotal,
             catalogVersion,
-            addons: activeAddons.map((a: { addonKey: string; quantity: number; unitPrice: unknown }) => ({
+            currency: invoiceCurrency,
+            addons: billableAddons.map((a) => ({
               addonKey: a.addonKey,
               quantity: a.quantity,
-              unitPrice: Number(a.unitPrice),
+              unitPrice: a.unitCyclePrice,
+              lineTotal: a.lineTotal,
             })),
           },
         },

@@ -3,7 +3,7 @@ import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
 import { auth, requirePermission } from '@stuvin/auth'
-import { createAiService } from '@/lib/service-factory'
+import { createStudioAiService } from '@/lib/ai-provider-config'
 import { generateReportInsightSchema } from '@stuvin/ai'
 import { getReportInsightMetrics } from '@/lib/report-insight-metrics'
 
@@ -26,8 +26,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       currentReviewCount, previousReviewCount,
     }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } })
 
-    const service = createAiService()
-    const insights = await service.generateReportInsights(organizationId, metrics)
+    const { aiService } = await createStudioAiService(organizationId, 'report_insights')
+    const insights = await aiService.generateReportInsights(organizationId, metrics)
 
     return Response.json({ data: insights }, { status: 200, headers: { 'Cache-Control': 'private, no-store' } })
   } catch (err) {

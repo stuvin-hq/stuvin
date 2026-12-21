@@ -39,6 +39,8 @@ export interface RegisterReferralResult {
   refereeId: string
   refereeRewardGranted: boolean
   refereeEntitlementId: string | null
+  refereeGiftCardId?: string | null
+  refereeGiftCardCode?: string | null
 }
 
 export interface SettleReferralOnAttendanceInput {
@@ -48,6 +50,13 @@ export interface SettleReferralOnAttendanceInput {
   classSessionId?: string | null
 }
 
+export interface SettleReferralOnPurchaseInput {
+  organizationId: string
+  refereeCustomerId: string
+  invoiceId: string
+  paymentId?: string | null
+}
+
 export interface SettleReferralOnAttendanceResult {
   settled: boolean
   referralEventId?: string
@@ -55,7 +64,28 @@ export interface SettleReferralOnAttendanceResult {
   rewardAmount?: number
   rewardType?: 'CLASS_CREDIT' | 'MONEY_CREDIT'
   rewardEntitlementId?: string | null
+  rewardGiftCardId?: string | null
+  rewardGiftCardCode?: string | null
+  currency?: string
   reason?: string
+}
+
+export type SettleReferralResult = SettleReferralOnAttendanceResult
+
+function formatCurrencyReward(amount: number, currency: string): string {
+  const normalized = (currency || 'VND').toUpperCase()
+  if (normalized === 'VND') {
+    return `${amount.toLocaleString('vi-VN')} ₫`
+  }
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: normalized,
+      maximumFractionDigits: 2,
+    }).format(amount)
+  } catch {
+    return `${amount.toLocaleString('en-US')} ${normalized}`
+  }
 }
 
 export class ReferralService {
@@ -65,6 +95,77 @@ export class ReferralService {
   private async acquireRefereeLock(tx: Prisma.TransactionClient, orgId: string, refereeId: string): Promise<void> {
     const lockKey = `referral_ref:${orgId}:${refereeId}`
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+  }
+
+  private async issueReferralMoneyCredit(
+    tx: Prisma.TransactionClient,
+    input: {
+      organizationId: string
+      recipientCustomerId: string
+      recipientName: string | null
+      recipientEmail: string | null
+      amount: number
+      currency: string
+      referenceType: 'REFERRAL_WELCOME' | 'REFERRAL_REWARD'
+      referenceId: string
+      idempotencyKey: string
+      notes: string
+      expiresInDays: number
+    },
+  ): Promise<{ id: string; code: string }> {
+    const existingLedger = await tx.giftCardLedgerEntry.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      include: { giftCard: true },
+    })
+    if (existingLedger?.giftCard) {
+      return { id: existingLedger.giftCard.id, code: existingLedger.giftCard.code }
+    }
+
+    const digest = createHash('sha256')
+      .update(`${input.organizationId}:${input.idempotencyKey}`)
+      .digest('hex')
+      .slice(0, 12)
+      .toUpperCase()
+    const prefix = input.referenceType === 'REFERRAL_WELCOME' ? 'RWLC' : 'RRWD'
+    const code = `${prefix}-${digest.slice(0, 4)}-${digest.slice(4, 8)}-${digest.slice(8, 12)}`
+    const codeHash = createHash('sha256').update(code).digest('hex')
+    const now = new Date()
+    const expiresAt = new Date(now.getTime() + input.expiresInDays * 24 * 60 * 60 * 1000)
+
+    const giftCard = await tx.giftCard.create({
+      data: {
+        organizationId: input.organizationId,
+        code,
+        codeHash,
+        initialBalance: input.amount,
+        currentBalance: input.amount,
+        currency: (input.currency || 'VND').toUpperCase(),
+        status: 'ACTIVE',
+        recipientName: input.recipientName,
+        recipientEmail: input.recipientEmail,
+        purchaserCustomerId: input.recipientCustomerId,
+        activatedAt: now,
+        expiresAt,
+        version: 1,
+      },
+    })
+
+    await tx.giftCardLedgerEntry.create({
+      data: {
+        organizationId: input.organizationId,
+        giftCardId: giftCard.id,
+        movementType: 'ACTIVATION',
+        amountChange: input.amount,
+        balanceAfter: input.amount,
+        referenceType: input.referenceType,
+        referenceId: input.referenceId,
+        notes: input.notes,
+        idempotencyKey: input.idempotencyKey,
+        performedBy: 'system:referral',
+      },
+    })
+
+    return { id: giftCard.id, code: giftCard.code }
   }
 
   /**
@@ -289,15 +390,20 @@ export class ReferralService {
     }
 
     return withTenantContext(input.organizationId, async (tx) => {
-      await tx.customerProfile.findUniqueOrThrow({
-        where: { id: input.refereeCustomerId, organizationId: input.organizationId, deletedAt: null },
-      })
-      await tx.customerProfile.findUniqueOrThrow({
-        where: { id: referralCode.customerId, organizationId: input.organizationId, deletedAt: null },
-      })
+      const [refereeProfile, referrerProfile] = await Promise.all([
+        tx.customerProfile.findUniqueOrThrow({
+          where: { id: input.refereeCustomerId, organizationId: input.organizationId, deletedAt: null },
+          select: { id: true, fullName: true, email: true },
+        }),
+        tx.customerProfile.findUniqueOrThrow({
+          where: { id: referralCode.customerId, organizationId: input.organizationId, deletedAt: null },
+          select: { id: true, fullName: true, email: true },
+        }),
+      ])
       await this.acquireRefereeLock(tx, input.organizationId, input.refereeCustomerId)
 
       const idempotencyKey = input.idempotencyKey || `ref_reg:${input.organizationId}:${input.refereeCustomerId}`
+      const welcomeGiftCardKey = `ref-welcome-gc:${idempotencyKey}`
 
       const existingEvent = await tx.referralEvent.findUnique({
         where: {
@@ -310,13 +416,19 @@ export class ReferralService {
 
       if (existingEvent) {
         if (existingEvent.idempotencyKey === idempotencyKey) {
+          const existingGcLedger = await tx.giftCardLedgerEntry.findUnique({
+            where: { idempotencyKey: welcomeGiftCardKey },
+            include: { giftCard: true },
+          })
           return {
             success: true as const,
             referralEventId: existingEvent.id,
             referrerId: existingEvent.referrerId,
             refereeId: existingEvent.refereeId,
-            refereeRewardGranted: existingEvent.rewardEntitlementId !== null,
+            refereeRewardGranted: existingEvent.rewardEntitlementId !== null || Boolean(existingGcLedger?.giftCard),
             refereeEntitlementId: existingEvent.rewardEntitlementId,
+            refereeGiftCardId: existingGcLedger?.giftCard?.id ?? null,
+            refereeGiftCardCode: existingGcLedger?.giftCard?.code ?? null,
           }
         }
         throw new ReferralAlreadyUsedError(input.refereeCustomerId)
@@ -325,14 +437,30 @@ export class ReferralService {
       // Check organization referral settings
       const org = await tx.organization.findUnique({
         where: { id: input.organizationId },
-        select: { id: true, name: true, settings: true },
+        select: { id: true, name: true, currency: true, settings: true },
       })
-      const orgSettings = (org?.settings as Record<string, any>) || {}
-      const rawPlan = orgSettings.customerReferrals || {}
+      const orgSettings = (org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? org.settings
+        : {}) as Record<string, unknown>
+      const rawPlan = (orgSettings.customerReferrals && typeof orgSettings.customerReferrals === 'object' && !Array.isArray(orgSettings.customerReferrals)
+        ? orgSettings.customerReferrals
+        : {}) as Record<string, unknown>
+      if (rawPlan.enabled === false) {
+        throw new ProgramNotActiveError(input.organizationId)
+      }
+
+      const currency = (org?.currency || 'VND').toUpperCase()
+      const qualifyCondition: 'FIRST_CLASS_ATTENDED' | 'FIRST_PURCHASE' =
+        rawPlan.qualifyCondition === 'FIRST_PURCHASE' ? 'FIRST_PURCHASE' : 'FIRST_CLASS_ATTENDED'
       const isRefereeClassCredit = rawPlan.refereeRewardType === 'CLASS_CREDIT'
-      const refereeRewardAmount = Number(rawPlan.refereeRewardAmount) > 0 ? Number(rawPlan.refereeRewardAmount) : (isRefereeClassCredit ? 1 : 100000)
+      const refereeRewardAmount =
+        Number(rawPlan.refereeRewardAmount) > 0
+          ? Number(rawPlan.refereeRewardAmount)
+          : (isRefereeClassCredit ? 1 : 100000)
 
       let refereeEntitlementId: string | null = null
+      let refereeGiftCardId: string | null = null
+      let refereeGiftCardCode: string | null = null
 
       if (refereeRewardAmount > 0 && isRefereeClassCredit) {
         let offering = await tx.offering.findFirst({
@@ -377,6 +505,22 @@ export class ReferralService {
             idempotencyKey: `ref-welcome-grant:${entitlement.id}`,
           },
         })
+      } else if (refereeRewardAmount > 0 && !isRefereeClassCredit) {
+        const giftCard = await this.issueReferralMoneyCredit(tx, {
+          organizationId: input.organizationId,
+          recipientCustomerId: input.refereeCustomerId,
+          recipientName: refereeProfile.fullName,
+          recipientEmail: refereeProfile.email,
+          amount: refereeRewardAmount,
+          currency,
+          referenceType: 'REFERRAL_WELCOME',
+          referenceId: referralCode.id,
+          idempotencyKey: welcomeGiftCardKey,
+          notes: `STUVIN referral welcome credit from code ${referralCode.code}`,
+          expiresInDays: 180,
+        })
+        refereeGiftCardId = giftCard.id
+        refereeGiftCardCode = giftCard.code
       }
 
       const referralEvent = await tx.referralEvent.create({
@@ -392,22 +536,23 @@ export class ReferralService {
       })
 
       // Notify the referrer that a friend joined
-      const refereeProfile = await tx.customerProfile.findUnique({
-        where: { id: input.refereeCustomerId },
-        select: { fullName: true },
-      })
-      const refereeName = refereeProfile?.fullName || 'Người bạn mới'
+      const refereeName = refereeProfile.fullName || 'Người bạn mới'
+      const milestoneVi =
+        qualifyCondition === 'FIRST_PURCHASE'
+          ? 'mua gói tập đầu tiên'
+          : 'hoàn thành buổi tập đầu tiên'
 
       await tx.notification.create({
         data: {
           organizationId: input.organizationId,
-          recipientCustomerProfileId: referralCode.customerId,
+          recipientCustomerProfileId: referrerProfile.id,
           type: 'REFERRAL_FRIEND_JOINED',
           title: 'Bạn bè vừa tham gia STUVIN!',
-          body: `${refereeName} vừa đăng ký với mã giới thiệu của bạn. Bạn sẽ nhận thưởng ngay khi ${refereeName} hoàn thành buổi tập đầu tiên!`,
+          body: `${refereeName} vừa đăng ký với mã giới thiệu của bạn. Bạn sẽ nhận thưởng ngay khi ${refereeName} ${milestoneVi}!`,
           data: {
             referralEventId: referralEvent.id,
             refereeCustomerId: input.refereeCustomerId,
+            qualifyCondition,
           },
           sourceEventId: referralEvent.id,
           sourceEventType: 'referral.friend_joined',
@@ -415,24 +560,103 @@ export class ReferralService {
         },
       })
 
+      if (refereeGiftCardCode) {
+        await tx.notification.create({
+          data: {
+            organizationId: input.organizationId,
+            recipientCustomerProfileId: refereeProfile.id,
+            type: 'REFERRAL_WELCOME_CREDIT',
+            title: 'Quà chào mừng từ STUVIN!',
+            body: `Bạn đã nhận được ${formatCurrencyReward(refereeRewardAmount, currency)} credit chào mừng (mã ${refereeGiftCardCode}) tại ${org?.name || 'Studio'}.`,
+            data: {
+              referralEventId: referralEvent.id,
+              giftCardId: refereeGiftCardId,
+              giftCardCode: refereeGiftCardCode,
+              amount: refereeRewardAmount,
+              currency,
+            },
+            sourceEventId: referralEvent.id,
+            sourceEventType: 'referral.welcome_credit',
+            idempotencyKey: `notif:ref_welcome:${referralEvent.id}`,
+          },
+        })
+      }
+
+      if (rawPlan.nurtureSequenceEnabled !== false) {
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              organizationId: input.organizationId,
+              eventType: 'referral.friend_joined',
+              aggregateType: 'REFERRAL_EVENT',
+              aggregateId: referralEvent.id,
+              idempotencyKey: `evt:referral_joined:${referralEvent.id}`,
+              status: 'PENDING',
+              payload: {
+                referralEventId: referralEvent.id,
+                organizationId: input.organizationId,
+                referrerId: referralCode.customerId,
+                refereeId: input.refereeCustomerId,
+                referralCode: referralCode.code,
+                qualifyCondition,
+              },
+            },
+          ],
+          skipDuplicates: true,
+        })
+      }
+
       return {
         success: true as const,
         referralEventId: referralEvent.id,
         referrerId: referralCode.customerId,
         refereeId: input.refereeCustomerId,
-        refereeRewardGranted: refereeEntitlementId !== null,
+        refereeRewardGranted: refereeEntitlementId !== null || refereeGiftCardId !== null,
         refereeEntitlementId,
+        refereeGiftCardId,
+        refereeGiftCardCode,
       }
     })
   }
 
   /**
    * Settles referral reward when a referred customer checks in / attends their first class.
-   * STUVIN Parity: Automatically grants referrer reward upon attendance qualification.
+   * Respects `qualifyCondition`: skips if studio requires `FIRST_PURCHASE`.
    */
   async settleReferralOnAttendance(
     input: SettleReferralOnAttendanceInput,
   ): Promise<SettleReferralOnAttendanceResult> {
+    return this.settlePendingReferral({
+      organizationId: input.organizationId,
+      refereeCustomerId: input.refereeCustomerId,
+      trigger: 'FIRST_CLASS_ATTENDED',
+      triggerRefId: input.enrollmentId,
+    })
+  }
+
+  /**
+   * Settles referral reward when a referred customer completes their first paid purchase.
+   * Respects `qualifyCondition`: skips if studio requires `FIRST_CLASS_ATTENDED`.
+   */
+  async settleReferralOnPurchase(
+    input: SettleReferralOnPurchaseInput,
+  ): Promise<SettleReferralResult> {
+    return this.settlePendingReferral({
+      organizationId: input.organizationId,
+      refereeCustomerId: input.refereeCustomerId,
+      trigger: 'FIRST_PURCHASE',
+      triggerRefId: input.invoiceId,
+      invoiceId: input.invoiceId,
+    })
+  }
+
+  private async settlePendingReferral(input: {
+    organizationId: string
+    refereeCustomerId: string
+    trigger: 'FIRST_CLASS_ATTENDED' | 'FIRST_PURCHASE'
+    triggerRefId: string
+    invoiceId?: string
+  }): Promise<SettleReferralResult> {
     return withTenantContext(input.organizationId, async (tx) => {
       // 1. Find pending referral event for this referee
       const referralEvent = await tx.referralEvent.findFirst({
@@ -463,14 +687,44 @@ export class ReferralService {
       // 2. Fetch organization referral settings
       const org = await tx.organization.findUnique({
         where: { id: input.organizationId },
-        select: { id: true, name: true, settings: true },
+        select: { id: true, name: true, currency: true, settings: true },
       })
-      const orgSettings = (org?.settings as Record<string, any>) || {}
-      const rawPlan = orgSettings.customerReferrals || {}
+      const orgSettings = (org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? org.settings
+        : {}) as Record<string, unknown>
+      const rawPlan = (orgSettings.customerReferrals && typeof orgSettings.customerReferrals === 'object' && !Array.isArray(orgSettings.customerReferrals)
+        ? orgSettings.customerReferrals
+        : {}) as Record<string, unknown>
       if (rawPlan.enabled === false) {
         return { settled: false, reason: 'REFERRAL_PROGRAM_DISABLED' }
       }
 
+      const qualifyCondition: 'FIRST_CLASS_ATTENDED' | 'FIRST_PURCHASE' =
+        rawPlan.qualifyCondition === 'FIRST_PURCHASE' ? 'FIRST_PURCHASE' : 'FIRST_CLASS_ATTENDED'
+
+      if (qualifyCondition !== input.trigger) {
+        return {
+          settled: false,
+          reason: qualifyCondition === 'FIRST_PURCHASE' ? 'REQUIRES_FIRST_PURCHASE' : 'REQUIRES_FIRST_CLASS_ATTENDED',
+        }
+      }
+
+      if (input.trigger === 'FIRST_PURCHASE' && input.invoiceId) {
+        const paidInvoice = await tx.invoice.findFirst({
+          where: {
+            id: input.invoiceId,
+            organizationId: input.organizationId,
+            customerProfileId: input.refereeCustomerId,
+            status: 'PAID',
+          },
+          select: { id: true },
+        })
+        if (!paidInvoice) {
+          return { settled: false, reason: 'INVOICE_NOT_PAID' }
+        }
+      }
+
+      const currency = (org?.currency || 'VND').toUpperCase()
       const referrerRewardType: 'CLASS_CREDIT' | 'MONEY_CREDIT' =
         rawPlan.referrerRewardType === 'CLASS_CREDIT' ? 'CLASS_CREDIT' : 'MONEY_CREDIT'
       const referrerRewardAmount =
@@ -479,6 +733,8 @@ export class ReferralService {
           : (referrerRewardType === 'CLASS_CREDIT' ? 1 : 100000)
 
       let rewardEntitlementId: string | null = null
+      let rewardGiftCardId: string | null = null
+      let rewardGiftCardCode: string | null = null
 
       if (referrerRewardType === 'CLASS_CREDIT') {
         let rewardOffering = await tx.offering.findFirst({
@@ -522,11 +778,31 @@ export class ReferralService {
             type: 'CREDIT_GRANTED',
             amount: referrerRewardAmount,
             balanceAfter: referrerRewardAmount,
-            sourceType: 'REFERRAL_ATTENDANCE',
+            sourceType: input.trigger === 'FIRST_PURCHASE' ? 'REFERRAL_PURCHASE' : 'REFERRAL_ATTENDANCE',
             sourceId: referralEvent.id,
-            idempotencyKey: `referral-attendance-grant:${referralEvent.id}:${input.enrollmentId}`,
+            idempotencyKey: `referral-grant:${referralEvent.id}:${input.triggerRefId}`,
           },
         })
+      } else {
+        const referrerProfile = await tx.customerProfile.findUnique({
+          where: { id: referralEvent.referrerId },
+          select: { fullName: true, email: true },
+        })
+        const giftCard = await this.issueReferralMoneyCredit(tx, {
+          organizationId: input.organizationId,
+          recipientCustomerId: referralEvent.referrerId,
+          recipientName: referrerProfile?.fullName ?? null,
+          recipientEmail: referrerProfile?.email ?? null,
+          amount: referrerRewardAmount,
+          currency,
+          referenceType: 'REFERRAL_REWARD',
+          referenceId: referralEvent.id,
+          idempotencyKey: `ref-reward-gc:${referralEvent.id}`,
+          notes: `STUVIN referral reward (${input.trigger}) for event ${referralEvent.id}`,
+          expiresInDays: 365,
+        })
+        rewardGiftCardId = giftCard.id
+        rewardGiftCardCode = giftCard.code
       }
 
       // 3. Update ReferralEvent to REWARD_GRANTED
@@ -554,10 +830,18 @@ export class ReferralService {
         select: { fullName: true },
       })
       const refereeName = referee?.fullName || 'Người bạn của bạn'
+      const milestoneText =
+        input.trigger === 'FIRST_PURCHASE'
+          ? 'hoàn tất đơn mua đầu tiên'
+          : 'hoàn thành buổi tập đầu tiên'
       const rewardText =
         referrerRewardType === 'CLASS_CREDIT'
           ? `${referrerRewardAmount} buổi tập miễn phí`
-          : `${referrerRewardAmount.toLocaleString('vi-VN')} ₫ credit`
+          : `${formatCurrencyReward(referrerRewardAmount, currency)} credit${rewardGiftCardCode ? ` (mã ${rewardGiftCardCode})` : ''}`
+      const autoDeductSuffix =
+        referrerRewardType === 'MONEY_CREDIT' && rawPlan.autoDeductRenewal !== false
+          ? ' Khoản thưởng sẽ tự động cấn trừ vào kỳ gia hạn kế tiếp nếu bạn có gói định kỳ.'
+          : ''
 
       await tx.notification.create({
         data: {
@@ -565,18 +849,50 @@ export class ReferralService {
           recipientCustomerProfileId: referralEvent.referrerId,
           type: 'REFERRAL_REWARD_GRANTED',
           title: 'Phần thưởng giới thiệu từ STUVIN!',
-          body: `${refereeName} vừa hoàn thành buổi tập đầu tiên tại ${org?.name || 'Studio'}! Bạn đã nhận được ${rewardText}.`,
+          body: `${refereeName} vừa ${milestoneText} tại ${org?.name || 'Studio'}! Bạn đã nhận được ${rewardText}.${autoDeductSuffix}`,
           data: {
             referralEventId: referralEvent.id,
             refereeCustomerId: input.refereeCustomerId,
             rewardAmount: referrerRewardAmount,
             rewardType: referrerRewardType,
-            enrollmentId: input.enrollmentId,
+            currency,
+            rewardEntitlementId,
+            rewardGiftCardId,
+            rewardGiftCardCode,
+            trigger: input.trigger,
+            triggerRefId: input.triggerRefId,
           },
           sourceEventId: referralEvent.id,
           sourceEventType: 'referral.reward_granted',
-          idempotencyKey: `notif:referral:${referralEvent.id}:settled:${input.enrollmentId}`,
+          idempotencyKey: `notif:referral:${referralEvent.id}:settled:${input.triggerRefId}`,
         },
+      })
+
+      await tx.outboxEvent.createMany({
+        data: [
+          {
+            organizationId: input.organizationId,
+            eventType: 'referral.reward_granted',
+            aggregateType: 'REFERRAL_EVENT',
+            aggregateId: referralEvent.id,
+            idempotencyKey: `evt:referral_rewarded:${referralEvent.id}`,
+            status: 'PENDING',
+            payload: {
+              referralEventId: referralEvent.id,
+              organizationId: input.organizationId,
+              referrerId: referralEvent.referrerId,
+              refereeId: input.refereeCustomerId,
+              rewardType: referrerRewardType,
+              rewardAmount: referrerRewardAmount,
+              currency,
+              rewardEntitlementId,
+              rewardGiftCardId,
+              rewardGiftCardCode,
+              trigger: input.trigger,
+            },
+          },
+        ],
+        skipDuplicates: true,
       })
 
       return {
@@ -586,6 +902,9 @@ export class ReferralService {
         rewardAmount: referrerRewardAmount,
         rewardType: referrerRewardType,
         rewardEntitlementId,
+        rewardGiftCardId,
+        rewardGiftCardCode,
+        currency,
       }
     })
   }

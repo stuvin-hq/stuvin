@@ -118,6 +118,7 @@ export async function proxy(request: NextRequest) {
 
   if (
     isSensitiveAuthRoute ||
+    pathname === '/api/setup' ||
     pathname.startsWith('/api/pos/checkout') ||
     pathname.startsWith('/api/trial/book')
   ) {
@@ -544,7 +545,8 @@ export async function proxy(request: NextRequest) {
         const db: PrismaClient = platformPrisma
         const org = await db.organization.findFirst({
           where: {
-            ...(singleSlug ? { slug: singleSlug } : {}),
+            ...(singleSlug ? { slug: singleSlug } : { slug: { not: 'system-platform' } }),
+            id: { not: 'system' },
             deletedAt: null,
           },
           orderBy: { createdAt: 'asc' },
@@ -562,8 +564,16 @@ export async function proxy(request: NextRequest) {
         })
 
         if (!org) {
-          if (pathname === '/' || pathname.startsWith('/dashboard')) {
-            return NextResponse.redirect(new URL('/register', request.url), 302)
+          const isSetupAllowedPath =
+            pathname === '/setup' ||
+            pathname.startsWith('/setup/') ||
+            pathname.startsWith('/api/') ||
+            pathname === '/manifest.webmanifest' ||
+            pathname === '/sw.js' ||
+            /\.(?:png|jpg|jpeg|webp|svg|ico|woff2?|ttf|css|js|txt|xml|json)$/i.test(pathname)
+
+          if (!isSetupAllowedPath) {
+            return NextResponse.redirect(new URL('/setup', request.url), 302)
           }
           return finalizePassThrough(requestHeaders)
         }
@@ -583,6 +593,11 @@ export async function proxy(request: NextRequest) {
         console.error('[Middleware] DB error while resolving community single-studio:', err)
         return new NextResponse('Service temporarily unavailable', { status: 503 })
       }
+    }
+
+    // Once the single Community studio is initialized, permanently lock /setup
+    if (orgEntry && (pathname === '/setup' || pathname.startsWith('/setup/'))) {
+      return NextResponse.redirect(new URL('/login', request.url), 302)
     }
   } else {
     // Root domain (Cloud SaaS) → marketing page, pass through

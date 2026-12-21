@@ -26,6 +26,8 @@ export const APPROVED_TRIGGERS = [
   'appointment.cancelled',
   'invoice.overdue',
   'payment.received',
+  'referral.friend_joined',
+  'referral.reward_granted',
 ] as const
 
 export type ApprovedTriggerType = (typeof APPROVED_TRIGGERS)[number]

@@ -120,6 +120,10 @@ describe('STUVIN Customer Referrals — STUVIN Parity & Zero Loyalty Points Cert
       expect(content).toContain('Option to automatically deduct customer reward from upcoming renewal if they have a subscription')
       expect(content).toContain('Sequence template ready to edit and activate to nurture referral to membership conversion')
       expect(content).toContain('/customer-referrals')
+
+      // Community Edition overrides Cloud "Included on Pro & Scale" text inside custom modal
+      expect(content).toContain('STUVIN Community</span> · Included free')
+      expect(content).toContain('STUVIN Community</span> · Bao gồm miễn phí')
     })
   })
 
@@ -129,6 +133,40 @@ describe('STUVIN Customer Referrals — STUVIN Parity & Zero Loyalty Points Cert
     it('links customer-referrals directly to /customer-referrals', () => {
       const content = fs.readFileSync(settingsPath, 'utf-8')
       expect(content).toContain("{ id: 'customer-referrals', label: 'Customer referrals', labelVi: 'Giới thiệu khách hàng', href: '/customer-referrals' }")
+    })
+  })
+
+  describe('6. Production Gates, RBAC, Community Edition & Nurture Template', () => {
+    it('enforces app-referrals layout gate on /customer-referrals and /referrals', () => {
+      const mainLayout = path.join(rootDir, 'app/(dashboard)/customer-referrals/layout.tsx')
+      const aliasLayout = path.join(rootDir, 'app/(dashboard)/referrals/layout.tsx')
+      expect(fs.existsSync(mainLayout)).toBe(true)
+      expect(fs.existsSync(aliasLayout)).toBe(true)
+      expect(fs.readFileSync(mainLayout, 'utf-8')).toContain("requireAppActive(tenant.organizationId, 'app-referrals')")
+    })
+
+    it('enforces app activation and marketing.read RBAC in /api/customer-referrals', () => {
+      const apiContent = fs.readFileSync(path.join(rootDir, 'app/api/customer-referrals/route.ts'), 'utf-8')
+      expect(apiContent).toContain("requireAppActive(organizationId, 'app-referrals')")
+      expect(apiContent).toContain("requirePermission(session.user.id, organizationId, 'marketing.read', tx)")
+    })
+
+    it('uses single-domain URL and hides B2B SaaS referral tab on STUVIN Community', () => {
+      const portalApi = fs.readFileSync(path.join(rootDir, 'app/api/customer/referral/route.ts'), 'utf-8')
+      const portalPage = fs.readFileSync(path.join(rootDir, 'app/customer/referral/page.tsx'), 'utf-8')
+      expect(portalApi).toContain('isCommunityEdition()')
+      expect(portalApi).toContain("resolveApplicationVisibility(appActivations)['app-referrals']")
+      expect(portalApi).toContain('referralCredits')
+      expect(portalPage).toContain("process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'")
+      expect(portalPage).toContain('Your Available Referral Credits')
+    })
+
+    it('provides idempotent nurture sequence provisioning endpoint', () => {
+      const nurtureRoute = path.join(rootDir, 'app/api/customer-referrals/nurture-template/route.ts')
+      expect(fs.existsSync(nurtureRoute)).toBe(true)
+      const content = fs.readFileSync(nurtureRoute, 'utf-8')
+      expect(content).toContain("type: 'referral.friend_joined'")
+      expect(content).toContain("requireAppActive(organizationId, 'app-referrals')")
     })
   })
 })

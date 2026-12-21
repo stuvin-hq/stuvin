@@ -28,6 +28,13 @@ import {
   Sparkle,
 } from '@phosphor-icons/react'
 import { useLocale } from 'next-intl'
+import {
+  AddonStoreSection,
+  type AvailableAddonItem,
+  type NextRenewalBreakdown,
+  type PendingAddonInvoiceItem,
+  type PurchasedAddonItem,
+} from './addon-store-section'
 
 interface BillingHistoryItem {
   id: string
@@ -112,11 +119,15 @@ interface BillingData {
     } | null
   } | null
   usageSummary?: {
-    locations: { used: number; limit: number }
+    locations: { used: number; limit: number; baseLimit?: number; addonQuota?: number }
     activeStudents: { used: number; limit: number }
     staffAccounts: { used: number; limit: number }
     instructors: { used: number; limit: number }
   } | null
+  purchasedAddons?: PurchasedAddonItem[]
+  availableAddons?: AvailableAddonItem[]
+  pendingAddonInvoices?: PendingAddonInvoiceItem[]
+  nextRenewalBreakdown?: NextRenewalBreakdown | null
   paymentGateways?: {
     stripe: boolean
     vietqr: boolean
@@ -953,6 +964,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
+      timeZone: 'UTC',
     })
   }
 
@@ -1528,7 +1540,14 @@ export function BillingClient({ initialData }: BillingClientProps) {
               {[
                 {
                   key: 'locations',
-                  label: isVi ? 'Cơ sở (Locations)' : 'Locations',
+                  label:
+                    (data.usageSummary.locations.addonQuota ?? 0) > 0
+                      ? isVi
+                        ? `Cơ sở (+${data.usageSummary.locations.addonQuota} Add-on)`
+                        : `Locations (+${data.usageSummary.locations.addonQuota} Add-on)`
+                      : isVi
+                        ? 'Cơ sở (Locations)'
+                        : 'Locations',
                   used: data.usageSummary.locations.used,
                   limit: data.usageSummary.locations.limit,
                 },
@@ -1750,6 +1769,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
       {/* ── Section 2: Plan Selector & Comparison (Always open for FREE; collapsible for active paid plans) ── */}
       {showPlanSelector ? (
       <div
+        id="plans"
         style={{
           backgroundColor: 'var(--color-surface)',
           border: '1px solid var(--color-border)',
@@ -2033,6 +2053,31 @@ export function BillingClient({ initialData }: BillingClientProps) {
         </div>
       )}
 
+      {/* ── Section 2.5: Optional Add-on Modules (Add-on Store) ── */}
+      {data.availableAddons && data.availableAddons.length > 0 && (
+        <AddonStoreSection
+          isVi={isVi}
+          planTier={currentTier}
+          billingCycle={data.subscription?.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'}
+          isPeriodExpired={Boolean(data.subscription?.isPeriodExpired)}
+          purchasedAddons={data.purchasedAddons ?? []}
+          availableAddons={data.availableAddons}
+          pendingAddonInvoices={data.pendingAddonInvoices ?? []}
+          nextRenewalBreakdown={data.nextRenewalBreakdown ?? null}
+          paymentGateways={data.paymentGateways}
+          onRefreshBilling={async () => {
+            await refreshBillingFromServer()
+          }}
+          onOpenQrModal={(inv) => setQrModalInvoice(inv)}
+          onScrollToPlans={() => {
+            setShowPlanSelector(true)
+            setTimeout(() => {
+              document.getElementById('plans')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }, 60)
+          }}
+        />
+      )}
+
       {/* ── Section 3: Billing history ── */}
       <div
         style={{
@@ -2078,7 +2123,7 @@ export function BillingClient({ initialData }: BillingClientProps) {
                       {item.description}
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>{new Date(item.date).toLocaleDateString(isVi ? 'vi-VN' : 'en-US')}</span>
+                      <span>{new Date(item.date).toLocaleDateString(isVi ? 'vi-VN' : 'en-US', { timeZone: 'UTC' })}</span>
                       {item.provider && (
                         <span style={{ fontWeight: 600, color: 'var(--color-text-secondary)' }}>
                           · {item.provider}

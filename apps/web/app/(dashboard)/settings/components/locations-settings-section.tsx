@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, type FormEvent } from 'react'
+import Link from 'next/link'
 import { useLocale } from 'next-intl'
 import { useSearchParams } from 'next/navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -22,11 +23,26 @@ interface LocationItem {
   rooms: RoomItem[]
 }
 
+class LocationRequestError extends Error {
+  code?: string
+  resourceKey?: string
+  limit?: number
+}
+
 async function requestData<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init)
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err.error || String(response.status))
+    const err = (await response.json().catch(() => ({}))) as {
+      error?: string
+      code?: string
+      resourceKey?: string
+      limit?: number
+    }
+    const errorObj = new LocationRequestError(err.error || String(response.status))
+    if (err.code) errorObj.code = err.code
+    if (err.resourceKey) errorObj.resourceKey = err.resourceKey
+    if (typeof err.limit === 'number') errorObj.limit = err.limit
+    throw errorObj
   }
   const result = (await response.json()) as { data: T }
   return result.data
@@ -43,7 +59,7 @@ export function LocationsSettingsSection() {
   const [roomLocationId, setRoomLocationId] = useState('')
   const [roomName, setRoomName] = useState('')
   const [roomCapacity, setRoomCapacity] = useState('')
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string; isQuotaExceeded?: boolean } | null>(null)
 
   // Inline editing state
   const [editingLocId, setEditingLocId] = useState<string | null>(null)
@@ -64,6 +80,28 @@ export function LocationsSettingsSection() {
     queryKey: ['organization'],
     queryFn: () => apiClient.organization.get(),
   })
+
+  const { data: billingSummary } = useQuery<{
+    organization?: { planTier?: string }
+    usageSummary?: {
+      locations?: { used: number; limit: number; baseLimit?: number; addonQuota?: number }
+    } | null
+  } | null>({
+    queryKey: ['billing-location-quota'],
+    queryFn: async () => {
+      const res = await fetch('/api/billing')
+      if (!res.ok) return null
+      return res.json()
+    },
+    staleTime: 30_000,
+  })
+  const currentPlanTier = (
+    billingSummary?.organization?.planTier ||
+    (orgData as { planTier?: string } | undefined)?.planTier ||
+    'FREE'
+  ).toUpperCase()
+  const isFreePlan = currentPlanTier === 'FREE'
+  const locationQuota = billingSummary?.usageSummary?.locations ?? null
 
   useEffect(() => {
     const settings = (orgData as { settings?: Record<string, unknown> } | undefined)?.settings
@@ -105,8 +143,30 @@ export function LocationsSettingsSection() {
       setRoomLocationId(location.id)
       setNotice({ type: 'success', text: isEn ? 'Location created.' : 'Đã tạo cơ sở thành công.' })
       void queryClient.invalidateQueries({ queryKey: ['settings-locations'] })
+      void queryClient.invalidateQueries({ queryKey: ['billing-location-quota'] })
     },
-    onError: (err: Error) => setNotice({ type: 'error', text: err.message }),
+    onError: (err: Error) => {
+      const reqErr = err as LocationRequestError
+      const isQuota =
+        reqErr.code === 'QUOTA_EXCEEDED' ||
+        err.message.toLowerCase().includes('quota exceeded')
+      if (isQuota) {
+        const limitNum = reqErr.limit ?? locationQuota?.limit ?? 1
+        setNotice({
+          type: 'error',
+          isQuotaExceeded: true,
+          text: isFreePlan
+            ? isEn
+              ? `Your Free plan includes ${limitNum} location and does not support standalone add-ons. Upgrade to Pro (includes 3 locations) or Starter (+ Extra Location add-on) in Billing.`
+              : `Gói Free hiện tại chỉ bao gồm ${limitNum} cơ sở và chưa hỗ trợ mua lẻ Add-on. Vui lòng nâng cấp lên gói Pro (gồm sẵn 3 cơ sở) hoặc gói Starter (kèm Add-on +1 Cơ sở bổ sung) tại trang Thanh toán.`
+            : isEn
+              ? `You have reached your current limit of ${limitNum} location(s). Purchase the "+1 Extra Location" add-on or upgrade your plan in Billing to add more branches.`
+              : `Studio đã đạt hạn mức tối đa ${limitNum} cơ sở của gói ${currentPlanTier}. Bạn có thể mua thêm Add-on "+1 Cơ sở bổ sung" hoặc nâng cấp gói cao hơn tại trang Thanh toán.`,
+        })
+      } else {
+        setNotice({ type: 'error', text: err.message })
+      }
+    },
   })
 
   const updateLocation = useMutation({
@@ -213,24 +273,93 @@ export function LocationsSettingsSection() {
     <div className="space-y-5">
       {notice && (
         <div
-          role="status"
+          role={notice.type === 'error' ? 'alert' : 'status'}
           className={`rounded-xl border px-4 py-3 text-sm font-medium ${
             notice.type === 'success'
               ? 'border-[var(--state-success-border)] bg-[var(--state-success-bg)] text-[var(--state-success-text)]'
               : 'border-[var(--state-danger-border)] bg-[var(--state-danger-bg)] text-[var(--state-danger-text)]'
           }`}
         >
-          {notice.text}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{notice.text}</span>
+            {notice.isQuotaExceeded && (
+              <Link
+                href={isFreePlan ? '/billing' : '/billing#addons'}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] px-3 py-1.5 text-xs font-bold text-white no-underline hover:opacity-90"
+              >
+                {isFreePlan
+                  ? (isEn ? 'Upgrade plan in Billing →' : 'Nâng cấp gói tại Thanh toán →')
+                  : (isEn ? 'Buy +1 Extra Location →' : 'Mua thêm cơ sở (Add-on) →')}
+              </Link>
+            )}
+          </div>
         </div>
       )}
 
       <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6">
-        <h2 className="text-lg font-bold text-[var(--color-text-primary)]">
-          {isEn ? 'Locations and Rooms' : 'Cơ sở và Phòng tập'}
-        </h2>
-        <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-          {isEn ? 'Manage your studio branches, rooms, and seat/mat capacities.' : 'Quản lý danh sách chi nhánh, phòng tập và sức chứa.'}
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-[var(--color-text-primary)]">
+              {isEn ? 'Locations and Rooms' : 'Cơ sở và Phòng tập'}
+            </h2>
+            <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
+              {isEn ? 'Manage your studio branches, rooms, and seat/mat capacities.' : 'Quản lý danh sách chi nhánh, phòng tập và sức chứa.'}
+            </p>
+          </div>
+          {locationQuota && locationQuota.limit > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--bg-surface-muted)] px-3.5 py-2 text-xs">
+              <span className="font-semibold text-[var(--color-text-secondary)]">
+                {isEn ? 'Location limit:' : 'Hạn mức cơ sở:'}
+              </span>
+              <span className={`font-bold ${locationQuota.used >= locationQuota.limit ? 'text-amber-600' : 'text-[var(--color-text-primary)]'}`}>
+                {locationQuota.used} / {locationQuota.limit}
+              </span>
+              {(locationQuota.addonQuota ?? 0) > 0 && (
+                <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-[11px] font-bold text-teal-700">
+                  +{locationQuota.addonQuota} Add-on
+                </span>
+              )}
+              {locationQuota.used >= locationQuota.limit && (
+                <Link
+                  href={isFreePlan ? '/billing' : '/billing#addons'}
+                  className="ml-1 font-bold text-[var(--brand-primary)] underline-offset-2 hover:underline"
+                >
+                  {isFreePlan
+                    ? (isEn ? 'Upgrade plan →' : 'Nâng cấp gói →')
+                    : (isEn ? 'Add +1 location →' : 'Mua thêm cơ sở →')}
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
+        {locationQuota && locationQuota.limit > 0 && locationQuota.used >= locationQuota.limit && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/70 bg-amber-50/80 px-4 py-3 text-xs text-amber-900">
+            <div>
+              <strong>
+                {isFreePlan
+                  ? (isEn ? 'Free plan limit reached (1 location).' : 'Đã đạt giới hạn 1 cơ sở của gói Free.')
+                  : (isEn
+                      ? `Location limit reached (${locationQuota.used}/${locationQuota.limit}).`
+                      : `Đã dùng hết hạn mức ${locationQuota.used}/${locationQuota.limit} cơ sở.`)}
+              </strong>{' '}
+              {isFreePlan
+                ? (isEn
+                    ? 'Free plan does not support standalone add-ons. Upgrade to Pro (3 locations included) or Starter (+ Extra Location add-on).'
+                    : 'Gói Free chưa hỗ trợ mua lẻ Add-on. Hãy nâng lên gói Pro (gồm sẵn 3 cơ sở) hoặc gói Starter rồi mua thêm Add-on +1 Cơ sở bổ sung.')
+                : (isEn
+                    ? 'Purchase the "+1 Extra Location" add-on in Billing to expand your branches flexibly.'
+                    : 'Bạn có thể mua thêm Add-on "+1 Cơ sở bổ sung" tại trang Thanh toán để mở rộng chi nhánh ngay.')}
+            </div>
+            <Link
+              href={isFreePlan ? '/billing' : '/billing#addons'}
+              className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white no-underline hover:bg-amber-700"
+            >
+              {isFreePlan
+                ? (isEn ? 'Go to Billing →' : 'Nâng cấp gói →')
+                : (isEn ? 'Buy Extra Location →' : 'Mua thêm cơ sở →')}
+            </Link>
+          </div>
+        )}
         {locationsQuery.isLoading ? (
           <p className="mt-5 text-sm text-[var(--color-text-secondary)]">{isEn ? 'Loading locations…' : 'Đang tải cơ sở…'}</p>
         ) : locationsQuery.isError ? (

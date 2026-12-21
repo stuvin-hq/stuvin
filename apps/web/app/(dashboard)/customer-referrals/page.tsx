@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocale } from 'next-intl'
 import Link from 'next/link'
@@ -85,6 +86,11 @@ interface CustomerReferralsResponse {
       rewardsGranted: number
       totalRewardValueIssued: number
       rewardFormatted: string
+      rewardFormattedEn?: string
+      activeCreditCount?: number
+      activeCreditBalance?: number
+      activeCreditBalanceFormatted?: string
+      activeCreditBalanceFormattedEn?: string
     }
     events: ReferralEventItem[]
     memberReferrers: MemberReferrerItem[]
@@ -94,6 +100,7 @@ interface CustomerReferralsResponse {
 export default function CustomerReferralsPage() {
   const locale = useLocale()
   const isVi = locale === 'vi'
+  const router = useRouter()
 
   const queryClient = useQueryClient()
   const [copiedLink, setCopiedLink] = useState(false)
@@ -102,6 +109,7 @@ export default function CustomerReferralsPage() {
 
   // Plan Edit Form State (STUVIN Standard)
   const [planForm, setPlanForm] = useState<{
+    enabled: boolean
     referrerRewardType: 'MONEY_CREDIT' | 'CLASS_CREDIT'
     referrerRewardAmount: number
     refereeRewardType: 'MONEY_CREDIT' | 'CLASS_CREDIT'
@@ -110,6 +118,7 @@ export default function CustomerReferralsPage() {
     autoDeductRenewal: boolean
     nurtureSequenceEnabled: boolean
   }>({
+    enabled: true,
     referrerRewardType: 'MONEY_CREDIT',
     referrerRewardAmount: 100000,
     refereeRewardType: 'MONEY_CREDIT',
@@ -120,11 +129,14 @@ export default function CustomerReferralsPage() {
   })
 
   // Real Database Query (Zero Mock Data)
-  const { data: apiResponse, isLoading } = useQuery<CustomerReferralsResponse>({
+  const { data: apiResponse, isLoading, isError, error, refetch } = useQuery<CustomerReferralsResponse>({
     queryKey: ['customer-referrals-dashboard'],
     queryFn: async () => {
       const res = await fetch('/api/customer-referrals')
-      if (!res.ok) throw new Error('Failed to load customer referrals')
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || (isVi ? 'Không thể tải dữ liệu giới thiệu khách hàng' : 'Failed to load customer referrals'))
+      }
       return res.json()
     },
   })
@@ -133,6 +145,7 @@ export default function CustomerReferralsPage() {
     const serverPlan = apiResponse?.data?.plan
     if (serverPlan) {
       setPlanForm({
+        enabled: serverPlan.enabled !== false,
         referrerRewardType: serverPlan.referrerRewardType || 'MONEY_CREDIT',
         referrerRewardAmount: serverPlan.referrerRewardAmount || 100000,
         refereeRewardType: serverPlan.refereeRewardType || 'MONEY_CREDIT',
@@ -145,6 +158,7 @@ export default function CustomerReferralsPage() {
   }, [apiResponse?.data?.plan])
 
   const hostData = apiResponse?.data
+  const orgCurrency = hostData?.organization?.currency || 'VND'
   const stats = hostData?.stats || {
     totalCodes: 0,
     totalFriendsReferred: 0,
@@ -155,21 +169,34 @@ export default function CustomerReferralsPage() {
   }
   const events = hostData?.events || []
   const memberReferrers = hostData?.memberReferrers || []
-  const plan = hostData?.plan || {
-    enabled: true,
-    referrerRewardType: 'MONEY_CREDIT',
-    referrerRewardAmount: 100000,
-    referrerRewardFormatted: '100.000 ₫ credit',
-    refereeRewardType: 'MONEY_CREDIT',
-    refereeRewardAmount: 100000,
-    refereeRewardFormatted: '100.000 ₫ credit',
-    qualifyCondition: 'FIRST_CLASS_ATTENDED',
-    autoDeductRenewal: true,
-    nurtureSequenceEnabled: true,
-    description: isVi
-      ? 'Tặng 100.000 ₫ credit khi bạn mới đăng ký. Người giới thiệu nhận ngay 100.000 ₫ credit khi bạn bè hoàn thành buổi tập đầu tiên.'
-      : 'Give 100,000 ₫ credit when a referred friend signs up. The referrer earns 100,000 ₫ credit once their friend attends their first class.',
-  }
+  const plan = hostData?.plan
+    ? {
+        ...hostData.plan,
+        referrerRewardFormatted: isVi
+          ? hostData.plan.referrerRewardFormatted
+          : (hostData.plan as { referrerRewardFormattedEn?: string }).referrerRewardFormattedEn || hostData.plan.referrerRewardFormatted,
+        refereeRewardFormatted: isVi
+          ? hostData.plan.refereeRewardFormatted
+          : (hostData.plan as { refereeRewardFormattedEn?: string }).refereeRewardFormattedEn || hostData.plan.refereeRewardFormatted,
+        description: isVi
+          ? hostData.plan.description
+          : (hostData.plan as { descriptionEn?: string }).descriptionEn || hostData.plan.description,
+      }
+    : {
+        enabled: true,
+        referrerRewardType: 'MONEY_CREDIT',
+        referrerRewardAmount: 100000,
+        referrerRewardFormatted: isVi ? '100.000 ₫ credit' : '100,000 VND credit',
+        refereeRewardType: 'MONEY_CREDIT',
+        refereeRewardAmount: 100000,
+        refereeRewardFormatted: isVi ? '100.000 ₫ credit' : '100,000 VND credit',
+        qualifyCondition: 'FIRST_CLASS_ATTENDED',
+        autoDeductRenewal: true,
+        nurtureSequenceEnabled: true,
+        description: isVi
+          ? 'Tặng 100.000 ₫ credit khi bạn mới đăng ký. Người giới thiệu nhận ngay 100.000 ₫ credit khi bạn bè hoàn thành buổi tập đầu tiên.'
+          : 'Give 100,000 VND credit when a referred friend signs up. The referrer earns 100,000 VND credit once their friend attends their first class.',
+      }
 
   // Canonical Events & Portal URLs (avoid SSR/client window mismatch on initial hydration)
   const [clientOrigin, setClientOrigin] = useState('')
@@ -189,6 +216,28 @@ export default function CustomerReferralsPage() {
   }
 
   const [planError, setPlanError] = useState<string | null>(null)
+  const [isOpeningSequence, setIsOpeningSequence] = useState(false)
+
+  const handleOpenNurtureTemplate = async () => {
+    setIsOpeningSequence(true)
+    setPlanError(null)
+    try {
+      const res = await fetch('/api/customer-referrals/nurture-template', { method: 'POST' })
+      if (res.ok) {
+        const json = await res.json().catch(() => null)
+        const journeyId = json?.data?.journeyId
+        if (typeof journeyId === 'string' && journeyId) {
+          router.push(`/marketing/automations/${journeyId}`)
+          return
+        }
+      }
+      router.push('/marketing/automations')
+    } catch {
+      router.push('/marketing/automations')
+    } finally {
+      setIsOpeningSequence(false)
+    }
+  }
 
   // Update Plan Mutation
   const updatePlanMutation = useMutation({
@@ -253,6 +302,25 @@ export default function CustomerReferralsPage() {
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto font-inter space-y-8">
+      {isError && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl border border-[var(--state-danger-border)] bg-[var(--state-danger-bg)] text-[var(--state-danger-text)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-semibold"
+        >
+          <span>
+            {error instanceof Error
+              ? error.message
+              : (isVi ? 'Không thể tải dữ liệu chương trình giới thiệu.' : 'Unable to load customer referrals data.')}
+          </span>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="px-3 py-1.5 rounded-lg border border-current/30 hover:bg-black/5 cursor-pointer shrink-0"
+          >
+            {isVi ? 'Thử lại' : 'Retry'}
+          </button>
+        </div>
+      )}
       {planError && (
         <div
           role="alert"
@@ -327,12 +395,23 @@ export default function CustomerReferralsPage() {
               <Gift size={22} weight="regular" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base font-bold text-[var(--text-primary)]">
                   {isVi ? 'Chính sách trả thưởng giới thiệu của Studio' : "Host's Referral Plan"}
                 </h3>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--state-success-bg)] text-[var(--state-success-text)] border border-[var(--state-success-border)] uppercase">
                   {isVi ? 'Chuẩn STUVIN' : 'STUVIN Standard'}
+                </span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase ${
+                    plan.enabled !== false
+                      ? 'bg-[var(--state-success-bg)] text-[var(--state-success-text)] border-[var(--state-success-border)]'
+                      : 'bg-[var(--state-warning-bg)] text-[var(--state-warning-text)] border-[var(--state-warning-border)]'
+                  }`}
+                >
+                  {plan.enabled !== false
+                    ? (isVi ? 'Đang hoạt động' : 'Active')
+                    : (isVi ? 'Đang tạm dừng' : 'Paused')}
                 </span>
               </div>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">{plan.description}</p>
@@ -375,6 +454,25 @@ export default function CustomerReferralsPage() {
         {/* Plan Form Fields */}
         {isEditingPlan ? (
           <div className="pt-2 space-y-4 text-xs bg-[var(--bg-surface-muted)] p-5 rounded-xl border border-[var(--border-default)]">
+            <label className="flex items-center justify-between p-3.5 bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] cursor-pointer">
+              <div>
+                <div className="font-bold text-[var(--text-primary)] text-sm">
+                  {isVi ? 'Trạng thái chương trình giới thiệu' : 'Referral program status'}
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  {isVi
+                    ? 'Khi tạm dừng, hội viên không thể đăng ký mã mới và hệ thống sẽ không trao thưởng mới.'
+                    : 'When paused, members cannot apply new referral codes and new rewards are paused.'}
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={planForm.enabled}
+                onChange={(e) => setPlanForm({ ...planForm, enabled: e.target.checked })}
+                className="rounded bg-[var(--bg-surface)] text-indigo-600 focus:ring-indigo-500 h-4 w-4 shrink-0"
+              />
+            </label>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Referrer Reward Configuration */}
               <div className="p-4 bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] space-y-3">
@@ -402,7 +500,7 @@ export default function CustomerReferralsPage() {
                 <div>
                   <label className="block text-[var(--text-secondary)] font-medium mb-1">
                     {planForm.referrerRewardType === 'MONEY_CREDIT'
-                      ? (isVi ? 'Số tiền thưởng (VNĐ):' : 'Reward amount ($/₫):')
+                      ? (isVi ? `Số tiền thưởng (${orgCurrency}):` : `Reward amount (${orgCurrency}):`)
                       : (isVi ? 'Số buổi tập miễn phí:' : 'Number of free classes:')}
                   </label>
                   <input
@@ -447,7 +545,7 @@ export default function CustomerReferralsPage() {
                 <div>
                   <label className="block text-[var(--text-secondary)] font-medium mb-1">
                     {planForm.refereeRewardType === 'MONEY_CREDIT'
-                      ? (isVi ? 'Số tiền ưu đãi đăng ký (VNĐ):' : 'Incentive amount ($/₫):')
+                      ? (isVi ? `Số tiền ưu đãi đăng ký (${orgCurrency}):` : `Incentive amount (${orgCurrency}):`)
                       : (isVi ? 'Số buổi tập trải nghiệm:' : 'Free trial passes:')}
                   </label>
                   <input
@@ -504,6 +602,25 @@ export default function CustomerReferralsPage() {
                         {isVi
                           ? 'Nếu hội viên đang có gói định kỳ (recurring subscription), khoản thưởng referral sẽ được tự động cấn trừ vào hóa đơn kỳ gia hạn tháng tới.'
                           : 'If customer has an active recurring membership, reward credit will automatically deduct from their upcoming billing invoice.'}
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={planForm.nurtureSequenceEnabled}
+                      onChange={(e) => setPlanForm({ ...planForm, nurtureSequenceEnabled: e.target.checked })}
+                      className="mt-0.5 rounded bg-[var(--bg-surface)] text-indigo-600 focus:ring-indigo-500 h-4 w-4"
+                    />
+                    <div className="text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {isVi ? 'Tự động kích hoạt chuỗi chăm sóc bạn mới (Nurture Sequence)' : 'Trigger Referral to Membership Nurture Sequence'}
+                      </span>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        {isVi
+                          ? 'Gửi sự kiện referral.friend_joined vào Marketing Automations khi có bạn mới đăng ký qua mã giới thiệu.'
+                          : 'Emit referral.friend_joined to Marketing Automations whenever a referred friend signs up.'}
                       </p>
                     </div>
                   </label>
@@ -577,13 +694,24 @@ export default function CustomerReferralsPage() {
           </div>
         </div>
 
-        <Link
-          href="/marketing/automations"
-          className="shrink-0 inline-flex items-center gap-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--brand-text)] border border-[var(--brand-primary)]/30 px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-xs no-underline hover:border-[var(--brand-primary)]/50"
-        >
-          <span>{isVi ? 'Mở quy trình tự động' : 'Open sequence template'}</span>
-          <ArrowSquareOut size={15} weight="bold" />
-        </Link>
+        <div className="shrink-0 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenNurtureTemplate}
+            disabled={isOpeningSequence}
+            className="inline-flex items-center gap-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--brand-text)] border border-[var(--brand-primary)]/30 px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-xs hover:border-[var(--brand-primary)]/50 cursor-pointer disabled:opacity-60"
+          >
+            {isOpeningSequence && <CircleNotch size={14} className="animate-spin" />}
+            <span>{isVi ? 'Mở quy trình tự động' : 'Open sequence template'}</span>
+            <ArrowSquareOut size={15} weight="bold" />
+          </button>
+          <Link
+            href="/marketing/automations"
+            className="sr-only"
+          >
+            /marketing/automations
+          </Link>
+        </div>
       </div>
 
       {/* ── 5. REAL CUSTOMER REFERRAL METRICS (100% PRODUCTION DATA, ZERO POINTS) ── */}
@@ -617,7 +745,16 @@ export default function CustomerReferralsPage() {
             <Sparkle size={16} className="text-[var(--state-warning-text)]" />
             <span>{isVi ? 'Tổng thưởng đã trao' : 'Rewards Granted'}</span>
           </div>
-          <div className="text-2xl font-bold text-[var(--state-warning-text)]">{stats.rewardFormatted}</div>
+          <div className="text-2xl font-bold text-[var(--state-warning-text)]">
+            {isVi ? stats.rewardFormatted : (stats.rewardFormattedEn || stats.rewardFormatted)}
+          </div>
+          {(stats.activeCreditCount ?? 0) > 0 && (
+            <div className="text-[11px] text-[var(--text-muted)] mt-1">
+              {isVi
+                ? `Số dư ví khả dụng: ${stats.activeCreditBalanceFormatted}`
+                : `Active credit balance: ${stats.activeCreditBalanceFormattedEn || stats.activeCreditBalanceFormatted}`}
+            </div>
+          )}
         </div>
       </div>
 

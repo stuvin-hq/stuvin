@@ -299,15 +299,19 @@ function SettingsPageContent() {
     queryKey: ['organization'],
     queryFn: () => apiClient.organization.get(),
   })
+  const isCommunity = process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
+
   const [clientOrigin, setClientOrigin] = useState('')
   useEffect(() => {
     setClientOrigin(window.location.origin)
   }, [])
 
   const landingUrl = orgData?.slug && clientOrigin
-    ? clientOrigin.includes('localhost')
-      ? `http://${orgData.slug}.localhost:${new URL(clientOrigin).port || '4000'}`
-      : `https://${orgData.slug}.${new URL(clientOrigin).host.split('.').slice(-2).join('.')}`
+    ? isCommunity
+      ? clientOrigin
+      : clientOrigin.includes('localhost')
+        ? `http://${orgData.slug}.localhost:${new URL(clientOrigin).port || '4000'}`
+        : `https://${orgData.slug}.${new URL(clientOrigin).host.split('.').slice(-2).join('.')}`
     : null
 
   // Payment settings state
@@ -962,7 +966,18 @@ function SettingsPageContent() {
             {SETTINGS_CATEGORIES_GRID.map((cat) => {
               const IconComp = cat.icon
               const catTitle = isEn ? cat.title : (cat.titleVi || cat.title)
-              const catDesc = isEn ? cat.description : (cat.descriptionVi || cat.description)
+              const catDesc =
+                isCommunity && cat.id === 'host-account'
+                  ? isEn
+                    ? 'Edit your business info, time zone, security and payment methods'
+                    : 'Chỉnh sửa thông tin studio, múi giờ, bảo mật và phương thức thanh toán'
+                  : isCommunity && cat.id === 'administrative'
+                    ? isEn
+                      ? 'Manage payment gateways, e-invoices, taxes, tipping and sale documents.'
+                      : 'Quản lý cổng nhận tiền, hóa đơn điện tử, thuế, tip và mẫu chứng từ.'
+                    : isEn
+                      ? cat.description
+                      : cat.descriptionVi || cat.description
 
               return (
                 <div key={cat.id} style={{ display: 'flex', flexDirection: 'column' }}>
@@ -983,7 +998,9 @@ function SettingsPageContent() {
 
                   {/* Sub Links */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    {cat.links.map((link) => {
+                    {cat.links
+                      .filter((link) => !(isCommunity && (link.id === 'billing' || link.id === 'custom-domain')))
+                      .map((link) => {
                       const destination = link.href || (link.section ? `/settings?tab=${link.section}` : '/settings')
                       const linkText = isEn ? link.label : (link.labelVi || link.label)
 
@@ -1441,14 +1458,22 @@ function SettingsPageContent() {
                 }}
               />
               <p style={{ fontSize: '12px', color: 'var(--text-muted, #6B7280)', margin: '4px 0 0' }}>
-                {isEn ? 'Displayed on your public booking page, receipts, and notifications. Need to change your subdomain? ' : 'Hiển thị trên trang đặt lịch công khai, biên lai và thông báo. Cần đổi subdomain? '}
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent('stuvin:open-support'))}
-                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--brand-text)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', fontSize: '12px' }}
-                >
-                  {isEn ? 'Contact STUVIN Support' : 'Liên hệ Hỗ trợ STUVIN'}
-                </button>
+                {isCommunity ? (
+                  isEn
+                    ? 'Displayed on your public booking page, receipts, and notifications.'
+                    : 'Hiển thị trên trang đặt lịch công khai, biên lai và thông báo.'
+                ) : (
+                  <>
+                    {isEn ? 'Displayed on your public booking page, receipts, and notifications. Need to change your subdomain? ' : 'Hiển thị trên trang đặt lịch công khai, biên lai và thông báo. Cần đổi subdomain? '}
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('stuvin:open-support'))}
+                      style={{ background: 'none', border: 'none', padding: 0, color: 'var(--brand-text)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', fontSize: '12px' }}
+                    >
+                      {isEn ? 'Contact STUVIN Support' : 'Liên hệ Hỗ trợ STUVIN'}
+                    </button>
+                  </>
+                )}
               </p>
             </div>
 
@@ -1908,7 +1933,15 @@ function SettingsPageContent() {
                 <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>{user?.email || '—'}</div>
               </div>
               <div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '2px' }}>{isEn ? 'Subdomain' : 'Tên miền phụ (Subdomain)'}</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '2px' }}>
+                  {isCommunity
+                    ? isEn
+                      ? 'Studio URL'
+                      : 'Địa chỉ Studio'
+                    : isEn
+                      ? 'Subdomain'
+                      : 'Tên miền phụ (Subdomain)'}
+                </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--brand-text)' }}>
                     {landingUrl || '—'}

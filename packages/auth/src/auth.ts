@@ -11,8 +11,37 @@ import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { twoFactor } from 'better-auth/plugins/two-factor'
 import { studioTwoFactorPolicy } from './studio-two-factor-policy'
 import { credentialSessionPolicy } from './credential-session-policy'
+import { isCommunityEdition } from './edition'
 import { prisma } from '@stuvin/db'
 import bcrypt from 'bcryptjs'
+
+function isRealEmailSecret(val?: string | null): boolean {
+  const s = val?.trim()
+  if (!s) return false
+  const lower = s.toLowerCase()
+  return !lower.includes('placeholder') && !lower.includes('changeme') && !lower.includes('your_')
+}
+
+function hasDirectEmailTransportInEnv(env: Record<string, string | undefined> = process.env): boolean {
+  const configuredProvider = (env.EMAIL_PROVIDER ?? 'resend').trim().toLowerCase()
+  const hasResend = isRealEmailSecret(env.RESEND_API_KEY)
+  const hasBrevo = isRealEmailSecret(env.BREVO_API_KEY)
+  const explicitSmtpHost = env.SMTP_HOST?.trim() || ''
+  const brevoSmtpHost = env.BREVO_SMTP_HOST?.trim() || ''
+  const smtpUser = env.SMTP_USER?.trim() || env.BREVO_SMTP_USER?.trim() || ''
+  const smtpPass = env.SMTP_PASS?.trim() || env.BREVO_SMTP_PASS?.trim() || ''
+  const hasSmtp = Boolean(
+    explicitSmtpHost
+      ? (smtpUser ? Boolean(smtpPass) : true)
+      : (brevoSmtpHost && smtpUser && smtpPass),
+  )
+
+  if (configuredProvider === 'resend') return hasResend
+  if (configuredProvider === 'brevo') return hasBrevo
+  if (configuredProvider === 'smtp') return hasSmtp
+  if (configuredProvider === 'auto') return hasResend || hasBrevo || hasSmtp
+  return false
+}
 
 type StudioAuthOptions = BetterAuthOptions & { plugins: [BetterAuthPlugin, ReturnType<typeof twoFactor>, BetterAuthPlugin] }
 
@@ -174,6 +203,11 @@ export const auth: Auth<StudioAuthOptions> = betterAuth<StudioAuthOptions>({
             }
           } catch {
             // Fail closed: keep emailVerified unchanged if lookup fails.
+          }
+          // In self-hosted STUVIN Community Edition, allow zero-config operation when
+          // no external email transport (Resend/Brevo/SMTP) is configured yet.
+          if (isCommunityEdition() && !hasDirectEmailTransportInEnv()) {
+            return { data: { ...user, emailVerified: true } }
           }
           return { data: user }
         },

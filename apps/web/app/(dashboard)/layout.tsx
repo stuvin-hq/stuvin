@@ -1,7 +1,7 @@
 import { getTenantContext } from "@/lib/tenant";
 import { redirect } from "next/navigation";
 import { AppShellClient } from "./app-shell-client";
-import { auth, getUserPermissions, resolveEffectivePlanTier, normalizePlanTier } from "@stuvin/auth";
+import { auth, getUserPermissions, isCommunityEdition, resolveEffectivePlanTier, normalizePlanTier } from "@stuvin/auth";
 import { withTenantContext, platformPrisma } from "@stuvin/db";
 import { headers } from "next/headers";
 import { NAV_ITEMS_V2, isRouteActive } from "@/lib/config/navigation-data";
@@ -215,13 +215,28 @@ export default async function DashboardLayout({
     isRouteActive(invokePath, item),
   );
 
+  // STUVIN Community (Self-Hosted) hides the STUVIN Cloud SaaS studio referral program
+  if (
+    isCommunityEdition() &&
+    (invokePath === "/refer-stuvin" ||
+      invokePath.startsWith("/refer-stuvin/") ||
+      invokePath === "/loyalty" ||
+      invokePath.startsWith("/loyalty/"))
+  ) {
+    redirect("/dashboard");
+  }
+
   if (activeNavItem) {
     // Check plan eligibility & app activation gate
     if (activeNavItem.appId) {
       if (!isAppEligibleForPlan(activeNavItem.appId, effectivePlanTier)) {
         redirect(`/billing?feature=${encodeURIComponent(activeNavItem.appId)}`);
       }
-      if (!effectiveActiveApps[activeNavItem.appId]) {
+      // Allow /inbox* to render its dedicated in-page activation prompt instead of silently bouncing to /dashboard
+      if (
+        activeNavItem.appId !== "app-inbox" &&
+        !effectiveActiveApps[activeNavItem.appId]
+      ) {
         redirect("/dashboard");
       }
     }

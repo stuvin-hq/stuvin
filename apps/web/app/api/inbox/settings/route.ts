@@ -2,7 +2,7 @@ import { type NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { z } from 'zod'
 import { auth, checkPermission } from '@stuvin/auth'
-import { isAiProviderConfigured } from '@stuvin/ai'
+import { isStudioAiProviderConfigured } from '@/lib/ai-provider-config'
 import { withTenantContext } from '@stuvin/db'
 import { requireTenant } from '@/lib/tenant'
 import { getStudioAiAgentSettings, isAiAgentOperatingNow } from '@/lib/ai-agent-engine'
@@ -22,8 +22,8 @@ export async function GET(): Promise<Response> {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const providerConfigured = isAiProviderConfigured()
-    const [settings, activated] = await Promise.all([
+    const [providerConfigured, settings, activated] = await Promise.all([
+      isStudioAiProviderConfigured(webCtx.organizationId),
       getStudioAiAgentSettings(webCtx.organizationId),
       withTenantContext(webCtx.organizationId, async (tx) => Boolean(await tx.appActivation.findFirst({
         where: { organizationId: webCtx.organizationId, appId: 'app-ai-support', deactivatedAt: null },

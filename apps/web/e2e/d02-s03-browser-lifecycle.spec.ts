@@ -244,7 +244,20 @@ test.describe.serial('DOMAIN 02 — STUDIO & ACCOUNT LIFECYCLE (Mission D02-S03)
   })
 
   test.afterAll(async () => {
-    // Teardown: ensure pilot org subscription is restored to ACTIVE
+    // Teardown: restore via Admin API first so both DB and Redis tenant cache
+    // (invalidateTenantCache) are reset even if an earlier test fails mid-suite.
+    if (platformAdminSessionId) {
+      await fetch(`${ADMIN_API_URL}/api/studios/${PILOT_ORG_ID}/restore`, {
+        method: 'POST',
+        headers: {
+          Cookie: `admin_session=${platformAdminSessionId}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ reason: 'Playwright afterAll teardown restore' }),
+      }).catch(() => {})
+    }
+
+    // Fallback DB teardown: ensure pilot org subscription is restored to ACTIVE
     await platformPrisma.platformSubscription.update({
       where: { organizationId: PILOT_ORG_ID },
       data: { status: 'ACTIVE' },
@@ -331,10 +344,12 @@ test.describe.serial('DOMAIN 02 — STUDIO & ACCOUNT LIFECYCLE (Mission D02-S03)
 
     // Navigating to /dashboard should redirect to /billing
     await page.goto(`${WEB_PILOT_URL}/dashboard`, { waitUntil: 'domcontentloaded' })
-    expect(page.url()).toContain('/billing')
+    await expect(page).toHaveURL(/\/billing/)
 
-    const billingText = await page.locator('body').innerText()
-    expect(billingText).toMatch(/Gói|Billing|Thanh toán|Subscription/i)
+    // Wait for <Suspense><BillingClient /></Suspense> to hydrate before asserting billing content
+    await expect(page.locator('body')).toContainText(/Gói|Billing|Thanh toán|Subscription/i, {
+      timeout: 15000,
+    })
 
     // Verify operational mutation guard returns 403 when suspended
     const mutationRes = await page.request.patch(`${WEB_PILOT_URL}/api/staff-accounts/mem_test_target`, {

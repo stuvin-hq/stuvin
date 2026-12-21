@@ -24,6 +24,7 @@ vi.mock('@stuvin/auth', () => ({
       getSession: vi.fn(),
     },
   },
+  isCommunityEdition: vi.fn(() => false),
   requirePermission: vi.fn(),
   getUserPermissions: vi.fn(),
   ForbiddenError: class ForbiddenError extends Error {
@@ -48,6 +49,10 @@ vi.mock('../lib/service-factory', () => ({
   createReferralService: vi.fn(),
   createAiService: vi.fn(),
   createSearchService: vi.fn(),
+}))
+
+vi.mock('@/lib/ai-provider-config', () => ({
+  createStudioAiService: vi.fn(async () => ({ aiService: createAiService() })),
 }))
 
 describe('Wave 2B Security & Authorization Suite', () => {

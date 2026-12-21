@@ -75,7 +75,23 @@ function RegisterContent() {
   const signedInUser = sessionData?.user ?? null
   const isAuthenticated = Boolean(signedInUser)
 
+  // Edition & Community Self-Hosted bootstrap awareness
+  const [isCommunityMode, setIsCommunityMode] = useState(
+    process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community',
+  )
+  const [communityStudio, setCommunityStudio] = useState<{
+    id: string
+    name: string
+    slug: string
+    logo: string | null
+  } | null>(null)
+  const [emailVerificationRequired, setEmailVerificationRequired] = useState(true)
+  const requestedStudioInCommunity =
+    isCommunityMode && (initialType === 'studio' || initialType === 'demo')
+
   // Account Type Selection View: 'CHOOSE' | 'CUSTOMER' | 'STUDIO'
+  // In STUVIN Community (Single-Studio Self-Hosted), Studio Host creation is handled once on /setup,
+  // so /register strictly serves Member/Customer registration for the single Studio.
   const rawPlanParam = (searchParams.get('plan') || '').trim().toLowerCase()
   const normalizedPlanParam: 'free' | 'starter' | 'pro' | 'scale' | null =
     rawPlanParam === 'starter'
@@ -104,13 +120,41 @@ function RegisterContent() {
           : 'Free'
 
   const [accountType, setAccountType] = useState<'CHOOSE' | 'CUSTOMER' | 'STUDIO'>(
-    initialType === 'customer'
+    process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
       ? 'CUSTOMER'
-      : initialType === 'studio' || initialType === 'demo' || Boolean(normalizedPlanParam)
-      ? 'STUDIO'
-      : 'CHOOSE'
+      : initialType === 'customer'
+        ? 'CUSTOMER'
+        : initialType === 'studio' || initialType === 'demo' || Boolean(normalizedPlanParam)
+          ? 'STUDIO'
+          : 'CHOOSE',
   )
   const [selectedCard, setSelectedCard] = useState<'CUSTOMER' | 'STUDIO'>('CUSTOMER')
+
+  // Probe server setup status on mount (handles runtime STUVIN_EDITION=community even without build-time NEXT_PUBLIC_STUVIN_EDITION)
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/setup/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return
+        if (data.edition === 'community') {
+          setIsCommunityMode(true)
+          if (data.initialized === false) {
+            window.location.replace('/setup')
+            return
+          }
+          setAccountType('CUSTOMER')
+          setEmailVerificationRequired(Boolean(data.emailVerificationRequired))
+          if (data.studio) {
+            setCommunityStudio(data.studio)
+          }
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Customer Form State (4 fields)
   const [custFirstName, setCustFirstName] = useState('')
@@ -293,9 +337,15 @@ function RegisterContent() {
     return true
   }
 
-  // When an already-authenticated user visits /register, route directly into "Create New Studio" under their active account
+  // When an already-authenticated user visits /register:
+  // - In STUVIN Cloud: route directly into "Create New Studio" under their active account.
+  // - In STUVIN Community (Single-Studio): redirect directly to /app (no second studio creation).
   useEffect(() => {
     if (!signedInUser) return
+    if (isCommunityMode) {
+      router.replace('/app')
+      return
+    }
     if (signedInUser.email) {
       setStudioEmail(signedInUser.email)
       setEmailExists(false)
@@ -313,7 +363,7 @@ function RegisterContent() {
     if (accountType === 'CHOOSE' || accountType === 'CUSTOMER') {
       setAccountType('STUDIO')
     }
-  }, [signedInUser, accountType])
+  }, [signedInUser, accountType, isCommunityMode, router])
 
   async function handleSwitchAccountForRegister() {
     if (switchingAccount) return
@@ -443,25 +493,31 @@ function RegisterContent() {
       return
     }
 
-    // Step 1: Send 5-digit email verification code before creating the account
-    if (otpFlow !== 'CUSTOMER' || otpEmail !== cleanEmail) {
-      await requestEmailOtp(cleanEmail, 'CUSTOMER')
-      return
-    }
+    const needsEmailOtp = !isCommunityMode || emailVerificationRequired
 
-    // Step 2: Verify 5-digit code
-    if (otpCode.trim().length < 5) {
-      setError(locale === 'vi' ? 'Vui lòng nhập đủ mã xác thực 5 chữ số đã gửi về email.' : 'Please enter the 5-digit verification code sent to your email.')
-      return
+    if (needsEmailOtp) {
+      // Step 1: Send 5-digit email verification code before creating the account
+      if (otpFlow !== 'CUSTOMER' || otpEmail !== cleanEmail) {
+        await requestEmailOtp(cleanEmail, 'CUSTOMER')
+        return
+      }
+
+      // Step 2: Verify 5-digit code
+      if (otpCode.trim().length < 5) {
+        setError(locale === 'vi' ? 'Vui lòng nhập đủ mã xác thực 5 chữ số đã gửi về email.' : 'Please enter the 5-digit verification code sent to your email.')
+        return
+      }
     }
 
     setLoading(true)
 
     try {
-      const otpValid = await verifyEmailOtp(cleanEmail, otpCode)
-      if (!otpValid) {
-        setLoading(false)
-        return
+      if (needsEmailOtp) {
+        const otpValid = await verifyEmailOtp(cleanEmail, otpCode)
+        if (!otpValid) {
+          setLoading(false)
+          return
+        }
       }
 
       const fullName = [custLastName.trim(), custFirstName.trim()].filter(Boolean).join(' ')
@@ -831,7 +887,7 @@ function RegisterContent() {
               <ArrowLeft size={14} weight="bold" />
               <span>{locale === 'vi' ? 'Quay lại Workspace' : 'Back to Workspaces'}</span>
             </Link>
-          ) : accountType !== 'CHOOSE' ? (
+          ) : !isCommunityMode && accountType !== 'CHOOSE' ? (
             <button
               type="button"
               onClick={() => {
@@ -920,7 +976,7 @@ function RegisterContent() {
         {/* ============================================================ */}
         {/* 1. CHOOSE ACCOUNT TYPE VIEW (STUVIN STYLE)                  */}
         {/* ============================================================ */}
-        {accountType === 'CHOOSE' && (
+        {!isCommunityMode && accountType === 'CHOOSE' && (
           <div>
             <div style={{ textAlign: 'center', marginBottom: '24px' }}>
               <h1 style={{ color: 'white', fontSize: '24px', fontWeight: 800, margin: '0 0 8px 0', fontFamily: 'var(--font-manrope)' }}>
@@ -1068,16 +1124,63 @@ function RegisterContent() {
         {/* ============================================================ */}
         {/* 2. CUSTOMER SIGN UP VIEW (4 FIELDS: FIRST, LAST, EMAIL, PWD) */}
         {/* ============================================================ */}
-        {accountType === 'CUSTOMER' && (
+        {(isCommunityMode || accountType === 'CUSTOMER') && (
           <div>
             <div style={{ textAlign: 'center', marginBottom: '20px' }}>
               <h1 style={{ color: 'white', fontSize: '22px', fontWeight: 800, margin: '0 0 6px 0', fontFamily: 'var(--font-manrope)' }}>
-                {t('customerTitle')}
+                {isCommunityMode && communityStudio
+                  ? locale === 'vi'
+                    ? `Đăng ký học viên · ${communityStudio.name}`
+                    : `Join ${communityStudio.name}`
+                  : t('customerTitle')}
               </h1>
               <p style={{ color: '#94A3B8', fontSize: '13.5px', margin: 0 }}>
-                {t('customerSubtitle')}
+                {isCommunityMode && communityStudio
+                  ? locale === 'vi'
+                    ? 'Tạo tài khoản hội viên để đặt lịch tập, theo dõi thẻ tập và lịch sử điểm danh.'
+                    : 'Create your member account to book classes, manage passes, and view attendance.'
+                  : t('customerSubtitle')}
               </p>
             </div>
+
+            {requestedStudioInCommunity && (
+              <div
+                style={{
+                  backgroundColor: 'rgba(79, 70, 229, 0.16)',
+                  border: '1px solid rgba(129, 140, 248, 0.35)',
+                  borderRadius: '10px',
+                  padding: '12px 14px',
+                  color: '#E0E7FF',
+                  fontSize: '12.5px',
+                  marginBottom: '16px',
+                  lineHeight: 1.5,
+                }}
+              >
+                {locale === 'vi' ? (
+                  <>
+                    Máy chủ <strong>STUVIN Community</strong> này đã được thiết lập cho 1 Studio duy nhất. Nếu bạn là Quản trị viên/Nhân sự, vui lòng{' '}
+                    <Link href="/login" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'underline' }}>
+                      đăng nhập tại đây
+                    </Link>
+                    . Cần quản lý nhiều Studio? Xem{' '}
+                    <a href="https://stuvin.com" target="_blank" rel="noopener noreferrer" style={{ color: '#A5B4FC', fontWeight: 600, textDecoration: 'underline' }}>
+                      STUVIN Cloud
+                    </a>.
+                  </>
+                ) : (
+                  <>
+                    This <strong>STUVIN Community</strong> server is already initialized for a single Studio. If you are a Studio Admin or Staff member, please{' '}
+                    <Link href="/login" style={{ color: '#5EEAD4', fontWeight: 600, textDecoration: 'underline' }}>
+                      sign in here
+                    </Link>
+                    . Need multi-studio management? Explore{' '}
+                    <a href="https://stuvin.com" target="_blank" rel="noopener noreferrer" style={{ color: '#A5B4FC', fontWeight: 600, textDecoration: 'underline' }}>
+                      STUVIN Cloud
+                    </a>.
+                  </>
+                )}
+              </div>
+            )}
 
             <div
               style={{
@@ -1410,13 +1513,17 @@ function RegisterContent() {
                         : 'Sending verification code...'
                       : loading
                         ? t('customerSubmitting')
-                        : otpFlow === 'CUSTOMER' && otpEmail === custEmail.trim().toLowerCase()
+                        : isCommunityMode && !emailVerificationRequired
                           ? locale === 'vi'
-                            ? 'Xác nhận mã & Hoàn tất đăng ký'
-                            : 'Verify code & Complete sign up'
-                          : locale === 'vi'
-                            ? 'Gửi mã xác thực Email'
-                            : 'Send verification code'}
+                            ? 'Tạo tài khoản học viên'
+                            : 'Create member account'
+                          : otpFlow === 'CUSTOMER' && otpEmail === custEmail.trim().toLowerCase()
+                            ? locale === 'vi'
+                              ? 'Xác nhận mã & Hoàn tất đăng ký'
+                              : 'Verify code & Complete sign up'
+                            : locale === 'vi'
+                              ? 'Gửi mã xác thực Email'
+                              : 'Send verification code'}
                   </span>
                   {!loading && !otpSending && <ArrowRight size={16} weight="bold" />}
                 </button>
@@ -1444,7 +1551,7 @@ function RegisterContent() {
         {/* ============================================================ */}
         {/* 3. STUDIO SIGN UP VIEW (3 TABS RESTRUCTURED ACCORDING TO BRIEF) */}
         {/* ============================================================ */}
-        {accountType === 'STUDIO' && (
+        {!isCommunityMode && accountType === 'STUDIO' && (
           <div>
             <div style={{ textAlign: 'center', marginBottom: '16px' }}>
               <h1 style={{ color: 'white', fontSize: '22px', fontWeight: 800, margin: '0 0 6px 0', fontFamily: 'var(--font-manrope)' }}>

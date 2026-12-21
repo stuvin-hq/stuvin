@@ -81,10 +81,10 @@ export default function WorkspaceSelectorClient() {
           workspaceId: item.workspaceId,
           experience: item.highestRole,
         }),
-      }).catch((_err) => {
+      }).catch(() => {
         // Silently ignore context update failure in dev/offline
       })
-    } catch (_err) {
+    } catch {
       // Ignore background persistence failure
     }
 
@@ -202,13 +202,30 @@ export default function WorkspaceSelectorClient() {
                 ? 'Bạn chưa tham gia Studio nào với tư cách nhân viên hoặc học viên.'
                 : 'You have not joined any studio as staff or customer yet.'}
             </p>
-            <Link
-              href="/register?type=studio"
-              className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors shadow-sm"
-            >
-              <Plus size={16} weight="bold" />
-              <span>{isVi ? 'Tạo Studio mới ngay' : 'Create a New Studio'}</span>
-            </Link>
+            {isCommunity ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-500">
+                  {isVi
+                    ? 'Nếu bạn là nhân sự hoặc quản trị viên, vui lòng liên hệ Chủ Studio để được gửi lời mời truy cập.'
+                    : 'If you are a staff member, please ask your Studio Owner to invite your account.'}
+                </p>
+                <Link
+                  href="/"
+                  className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors shadow-sm"
+                >
+                  <span>{isVi ? 'Về trang chủ Studio' : 'Go to Studio Home'}</span>
+                  <ArrowRight size={15} weight="bold" />
+                </Link>
+              </div>
+            ) : (
+              <Link
+                href="/register?type=studio"
+                className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors shadow-sm"
+              >
+                <Plus size={16} weight="bold" />
+                <span>{isVi ? 'Tạo Studio mới ngay' : 'Create a New Studio'}</span>
+              </Link>
+            )}
           </div>
         ) : (
           <div className="w-full max-w-2xl space-y-4">

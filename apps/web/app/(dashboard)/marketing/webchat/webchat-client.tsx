@@ -49,12 +49,21 @@ export function WebchatClient() {
   useEffect(() => {
     if (webchatRes?.data) {
       if (webchatRes.data.widgetColor) setWidgetColor(webchatRes.data.widgetColor)
-      if (webchatRes.data.greetingText) setGreetingText(webchatRes.data.greetingText)
+      if (webchatRes.data.greetingText) {
+        const isDefaultViGreeting =
+          webchatRes.data.greetingText.trim() ===
+          'Xin chào! Hãy để lại thông tin để studio liên hệ tư vấn cho bạn.'
+        setGreetingText(
+          isEn && isDefaultViGreeting
+            ? 'Hello! Leave your contact details and our studio team will get back to you shortly.'
+            : webchatRes.data.greetingText,
+        )
+      }
       if (webchatRes.data.studioSlug) setStudioSlug(webchatRes.data.studioSlug)
       setIsEnabled(webchatRes.data.isEnabled)
       setPublishedEnabled(webchatRes.data.isEnabled && webchatRes.data.hasLeadPipeline)
     }
-  }, [webchatRes])
+  }, [webchatRes, isEn])
 
   const [webchatSaveError, setWebchatSaveError] = useState<string | null>(null)
   const saveWebchatMutation = useMutation({

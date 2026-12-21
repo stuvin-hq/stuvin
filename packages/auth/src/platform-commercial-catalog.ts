@@ -608,6 +608,31 @@ export interface SubscriptionCommercialTerms {
 }
 
 /**
+ * Retrieves the canonical commercial add-on definition by key.
+ */
+export function getAddonDefinition(addonKey: string): CommercialAddonDefinition | null {
+  return CANONICAL_ADDON_CATALOG[addonKey] ?? null
+}
+
+/**
+ * Returns the authoritative cycle price (per 1 unit) for an add-on in the requested billing cycle & currency.
+ */
+export function getAddonCyclePrice(
+  addonKey: string,
+  billingCycle: 'MONTHLY' | 'YEARLY' | 'ANNUAL' | string,
+  currency: 'VND' | 'USD' | string = 'VND',
+): number {
+  const def = CANONICAL_ADDON_CATALOG[addonKey]
+  if (!def) return 0
+  const isYearly = billingCycle === 'YEARLY' || billingCycle === 'ANNUAL'
+  const isUsd = (currency || '').toUpperCase() === 'USD'
+  if (isUsd) {
+    return isYearly ? def.annualPriceUSD : def.monthlyPriceUSD
+  }
+  return isYearly ? def.annualPrice : def.monthlyPrice
+}
+
+/**
  * Computes canonical MRR for a subscription from its authoritative commercial terms.
  */
 export function calculateSubscriptionCanonicalMrr(terms: SubscriptionCommercialTerms): number {
@@ -639,8 +664,13 @@ export function calculateSubscriptionCanonicalMrr(terms: SubscriptionCommercialT
       }
       const qty = addon.quantity ?? 1
       const price = typeof addon.unitPrice === 'number' ? addon.unitPrice : Number(addon.unitPrice.toString())
+      const catalogDef = addon.addonKey ? CANONICAL_ADDON_CATALOG[addon.addonKey] : undefined
       if (addon.billingCycle === 'YEARLY' || addon.billingCycle === 'ANNUAL') {
-        addonMonthlyTotal += Math.round((price * qty * 10) / 12)
+        if (catalogDef && price === catalogDef.monthlyPrice) {
+          addonMonthlyTotal += Math.round((catalogDef.annualPrice * qty) / 12)
+        } else {
+          addonMonthlyTotal += Math.round((price * qty * 10) / 12)
+        }
       } else {
         addonMonthlyTotal += price * qty
       }

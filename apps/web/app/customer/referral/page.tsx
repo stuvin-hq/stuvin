@@ -77,6 +77,17 @@ interface ReferralPlan {
   refereeRewardFormattedEn?: string
 }
 
+interface ReferralCreditCard {
+  id: string
+  code: string
+  currentBalance: number
+  initialBalance: number
+  currency: string
+  formatted: string
+  formattedEn: string
+  expiresAt: string | null
+}
+
 interface CustomerReferralResponse {
   success: boolean
   hosts: HostItem[]
@@ -91,6 +102,13 @@ interface CustomerReferralResponse {
     successfulReferrals: number
     earnedRewardFormatted: string
     earnedRewardFormattedEn?: string
+  }
+  referralCredits?: {
+    totalBalance: number
+    currency: string
+    formatted: string
+    formattedEn: string
+    cards: ReferralCreditCard[]
   }
   referredFriends: ReferredFriend[]
   b2bReferrals: B2BReferral[]
@@ -245,13 +263,14 @@ export default function CustomerReferralPage() {
 function CustomerReferralContent() {
   const locale = useLocale()
   const isEn = locale === 'en'
+  const isCommunity = process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
   const searchParams = useSearchParams()
 
   // ── Sub-navigation derived from URL searchParams (STUVIN Parity) ──
   const tabParam = searchParams?.get('tab')
   const urlHostId = searchParams?.get('hostId') || searchParams?.get('organizationId') || ''
   const activeTab: 'recommend-host' | 'recommend-stuvin' =
-    tabParam === 'stuvin' || tabParam === 'business' ? 'recommend-stuvin' : 'recommend-host'
+    !isCommunity && (tabParam === 'stuvin' || tabParam === 'business') ? 'recommend-stuvin' : 'recommend-host'
 
   // ── Host Filter State ──
   const [selectedHostId, setSelectedHostId] = useState<string>(urlHostId)
@@ -432,16 +451,18 @@ function CustomerReferralContent() {
         >
           {isEn ? 'Recommend a host' : 'Giới thiệu studio'}
         </Link>
-        <Link
-          href="/customer/referral?tab=stuvin"
-          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all no-underline ${
-            activeTab === 'recommend-stuvin'
-              ? 'bg-[#5B52D6] text-white shadow-xs'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
-          }`}
-        >
-          {isEn ? 'Recommend STUVIN to a business' : 'Giới thiệu STUVIN cho doanh nghiệp'}
-        </Link>
+        {!isCommunity && (
+          <Link
+            href="/customer/referral?tab=stuvin"
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all no-underline ${
+              activeTab === 'recommend-stuvin'
+                ? 'bg-[#5B52D6] text-white shadow-xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
+            }`}
+          >
+            {isEn ? 'Recommend STUVIN to a business' : 'Giới thiệu STUVIN cho doanh nghiệp'}
+          </Link>
+        )}
       </div>
 
       {isLoading ? (
@@ -526,13 +547,15 @@ function CustomerReferralContent() {
                       <span>{isEn ? 'Discover & join a studio' : 'Khám phá & tham gia studio'}</span>
                       <ArrowRight size={15} weight="bold" />
                     </Link>
-                    <Link
-                      href="/customer/referral?tab=stuvin"
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-muted)] hover:border-[var(--brand-primary)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold transition-all no-underline"
-                    >
-                      <Gift size={15} />
-                      <span>{isEn ? 'Recommend STUVIN to a business' : 'Giới thiệu STUVIN cho doanh nghiệp'}</span>
-                    </Link>
+                    {!isCommunity && (
+                      <Link
+                        href="/customer/referral?tab=stuvin"
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-muted)] hover:border-[var(--brand-primary)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold transition-all no-underline"
+                      >
+                        <Gift size={15} />
+                        <span>{isEn ? 'Recommend STUVIN to a business' : 'Giới thiệu STUVIN cho doanh nghiệp'}</span>
+                      </Link>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -748,6 +771,54 @@ function CustomerReferralContent() {
                       )}
                     </div>
                   </div>
+
+                  {/* ── CARD 2b: Real Referral Money Credits Wallet ── */}
+                  {data?.referralCredits && data.referralCredits.cards.length > 0 && (
+                    <div className="bg-[var(--bg-surface)] rounded-2xl border border-emerald-500/30 p-6 shadow-xs space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-base font-bold text-[var(--text-primary)] font-manrope">
+                            {isEn ? 'Your Available Referral Credits' : 'Số dư thưởng giới thiệu khả dụng'}
+                          </h2>
+                          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                            {isEn
+                              ? 'Use at POS checkout or have it automatically deducted on your next membership renewal.'
+                              : 'Sử dụng tại quầy POS hoặc tự động cấn trừ vào kỳ gia hạn gói hội viên tiếp theo.'}
+                          </p>
+                        </div>
+                        <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                          {isEn ? data.referralCredits.formattedEn : data.referralCredits.formatted}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {data.referralCredits.cards.map((card) => (
+                          <div
+                            key={card.id}
+                            className="p-3.5 rounded-xl bg-[var(--bg-surface-muted)] border border-[var(--border-default)] flex items-center justify-between gap-3"
+                          >
+                            <div>
+                              <div className="font-mono text-xs font-bold text-[var(--text-primary)] select-all">
+                                {card.code}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                                {isEn ? card.formattedEn : card.formatted}
+                                {card.expiresAt
+                                  ? ` · ${isEn ? 'Exp' : 'HSD'} ${new Date(card.expiresAt).toLocaleDateString(isEn ? 'en-US' : 'vi-VN')}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => copyTextToClipboard(card.code)}
+                              className="px-2.5 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer shrink-0"
+                            >
+                              {isEn ? 'Copy' : 'Sao chép'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* ── CARD 3: Friends you have referred (STUVIN Parity) ── */}
                   <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-default)] p-6 shadow-xs space-y-4">

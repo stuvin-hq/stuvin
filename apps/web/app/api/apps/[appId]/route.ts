@@ -1,6 +1,6 @@
 /** App activation changes require current tenant authority and an atomic audit. */
 import { type NextRequest } from 'next/server'
-import { auth, ForbiddenError, isCommunityEdition, normalizePlanTier, requirePermission, requireSubscriptionPermission, resolveEffectivePlanTier, resolvePlatformPermissions } from '@stuvin/auth'
+import { auth, ForbiddenError, hasAiAssistantAccess, isCommunityEdition, normalizePlanTier, requirePermission, requireSubscriptionPermission, resolveEffectivePlanTier, resolvePlatformPermissions } from '@stuvin/auth'
 import { withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
@@ -97,6 +97,16 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<Respo
         throw new AppActivationError(402, `Ứng dụng yêu cầu gói ${app.requiredPlan}.`, {
           requiredPlan: app.requiredPlan, currentPlan: effectivePlanTier,
         })
+      }
+      if (active && !isCommunityEdition() && appId === 'app-ai-support') {
+        const aiAccess = await hasAiAssistantAccess(organizationId, tx)
+        if (!aiAccess.allowed) {
+          throw new AppActivationError(
+            402,
+            'Trợ lý AI & Chatbot Studio là tiện ích mở rộng (Add-on). Vui lòng mua Add-on tại Thanh toán (/billing#addons) trước khi kích hoạt.',
+            { code: 'ADDON_REQUIRED', addonKey: 'addon_ai_assistant', currentPlan: effectivePlanTier },
+          )
+        }
       }
       const existing = await tx.appActivation.findUnique({
         where: { organizationId_appId: { organizationId, appId } },

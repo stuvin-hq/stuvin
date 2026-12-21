@@ -9,10 +9,10 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { z } from 'zod'
-import { auth, checkPermission } from '@stuvin/auth'
+import { auth, checkPermission, hasAiAssistantAccess } from '@stuvin/auth'
 import { requireTenant } from '@/lib/tenant'
 import { withTenantContext } from '@stuvin/db'
-import { isAiProviderConfigured } from '@stuvin/ai'
+import { getPublicStudioAiProviderStatus } from '@/lib/ai-provider-config'
 import { studioAiAgentSettingsPatchSchema } from '@/lib/ai-agent-settings-validation'
 import { InvalidAiAgentSettingsError, saveStudioAiAgentSettings } from '@/lib/ai-agent-settings-store'
 import {
@@ -31,8 +31,10 @@ export async function GET(): Promise<Response> {
     const hasRead = await checkPermission(session.user.id, webCtx.organizationId, 'org.settings.read')
     if (!hasRead) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
-    const [settings, { isAppActivated, totalAiReplies, totalEscalations }] = await Promise.all([
+    const [settings, aiProviderStatus, aiEntitlement, { isAppActivated, totalAiReplies, totalEscalations }] = await Promise.all([
       getStudioAiAgentSettings(webCtx.organizationId),
+      getPublicStudioAiProviderStatus(webCtx.organizationId),
+      hasAiAssistantAccess(webCtx.organizationId),
       withTenantContext(webCtx.organizationId, async (tx) => {
         const [activation, replies, escalations] = await Promise.all([
           tx.appActivation.findFirst({ where: { organizationId: webCtx.organizationId, appId: 'app-ai-support', deactivatedAt: null }, select: { id: true } }),
@@ -45,15 +47,27 @@ export async function GET(): Promise<Response> {
         return { isAppActivated: Boolean(activation), totalAiReplies: replies, totalEscalations: escalations }
       }),
     ])
-    const providerConfigured = isAiProviderConfigured()
+    const providerConfigured = aiProviderStatus.providerConfigured
 
     return NextResponse.json({
       success: true,
       data: {
         ...settings,
         isAppActivated,
+        hasAiAddonAccess: aiEntitlement.allowed,
+        aiAccessPlanTier: aiEntitlement.planTier,
         providerConfigured,
-        autoReplyReady: settings.enabled && settings.operatingHours !== 'DISABLED' && isAppActivated
+        aiProvider: {
+          provider: aiProviderStatus.provider,
+          providerName: aiProviderStatus.providerName,
+          model: aiProviderStatus.model,
+          baseUrl: aiProviderStatus.baseUrl,
+          hasCustomApiKey: aiProviderStatus.hasCustomApiKey,
+          maskedApiKey: aiProviderStatus.maskedApiKey,
+          keySource: aiProviderStatus.keySource,
+          canConfigureInUi: aiProviderStatus.canConfigureInUi,
+        },
+        autoReplyReady: settings.enabled && settings.operatingHours !== 'DISABLED' && isAppActivated && aiEntitlement.allowed
           && providerConfigured && (settings.operatingHours !== 'OUTSIDE_HOURS' || Boolean(settings.businessHours)),
         stats: {
           totalAiReplies,

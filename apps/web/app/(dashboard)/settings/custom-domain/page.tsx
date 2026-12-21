@@ -31,6 +31,7 @@ interface CustomDomain {
 export default function CustomDomainSettingsPage() {
   const locale = useLocale()
   const isEn = locale === 'en'
+  const isCommunity = process.env.NEXT_PUBLIC_STUVIN_EDITION === 'community'
 
   const queryClient = useQueryClient()
   const [newDomain, setNewDomain] = useState('')
@@ -39,6 +40,7 @@ export default function CustomDomainSettingsPage() {
 
   const { data: domains = [], isLoading } = useQuery<CustomDomain[]>({
     queryKey: ['custom-domains'],
+    enabled: !isCommunity,
     queryFn: async () => {
       const res = await fetch('/api/organization/custom-domains')
       if (!res.ok) throw new Error(isEn ? 'Unable to load domain list' : 'Không thể tải danh sách tên miền')
@@ -106,6 +108,57 @@ export default function CustomDomainSettingsPage() {
     navigator.clipboard.writeText(text)
     setCopiedToken(text)
     setTimeout(() => setCopiedToken(null), 2000)
+  }
+
+  if (isCommunity) {
+    return (
+      <div className="p-6 space-y-6 max-w-4xl mx-auto">
+        <PageHeader
+          title={isEn ? 'Self-Hosted Domain & HTTPS' : 'Tên miền & HTTPS (Self-Hosted)'}
+          subtitle={
+            isEn
+              ? 'STUVIN Community runs your single Studio directly on your server root domain without wildcard subdomains.'
+              : 'STUVIN Community chạy trực tiếp Studio duy nhất trên tên miền chính của máy chủ mà không cần cấu hình wildcard subdomain.'
+          }
+        />
+
+        <div className="p-6 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-xs space-y-4">
+          <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+            <Globe size={20} className="text-indigo-600" />
+            {isEn ? 'How to connect your domain on STUVIN Community' : 'Cách gắn tên miền riêng trên STUVIN Community'}
+          </h3>
+          <ol className="text-sm text-zinc-600 dark:text-zinc-400 space-y-2 list-decimal pl-5 leading-relaxed">
+            <li>
+              {isEn
+                ? 'Point an A / AAAA DNS record from your domain (e.g. studio.yourdomain.com) to your server IP.'
+                : 'Trỏ bản ghi DNS A / AAAA của tên miền (ví dụ: studio.yourdomain.vn) về địa chỉ IP máy chủ của bạn.'}
+            </li>
+            <li>
+              {isEn
+                ? 'Configure TLS/HTTPS via Caddy, Nginx + Certbot, or Cloudflare Tunnel proxying to STUVIN Web (port 4000).'
+                : 'Bật chứng chỉ HTTPS/SSL bằng Caddy, Nginx + Certbot hoặc Cloudflare Tunnel trỏ về container STUVIN Web (cổng 4000).'}
+            </li>
+            <li>
+              {isEn
+                ? 'Update NEXT_PUBLIC_APP_URL, BETTER_AUTH_URL, and APP_DOMAIN in your .env file, then restart Docker Compose.'
+                : 'Cập nhật NEXT_PUBLIC_APP_URL, BETTER_AUTH_URL và APP_DOMAIN trong tệp .env rồi khởi động lại Docker Compose.'}
+            </li>
+          </ol>
+
+          <pre className="p-4 rounded-xl bg-zinc-950 text-zinc-100 text-xs overflow-x-auto font-mono">
+{`NEXT_PUBLIC_APP_URL="https://studio.yourdomain.com"
+BETTER_AUTH_URL="https://studio.yourdomain.com"
+APP_DOMAIN="studio.yourdomain.com"`}
+          </pre>
+
+          <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-800 dark:text-indigo-200">
+            {isEn
+              ? 'Want zero-ops automated On-Demand SSL across multiple Studios? Explore STUVIN Cloud at https://stuvin.com.'
+              : 'Muốn tự động cấp phát SSL cho nhiều Studio mà không cần tự vận hành hạ tầng? Xem thêm STUVIN Cloud tại https://stuvin.com.'}
+          </div>
+        </div>
+      </div>
+    )
   }
 
     return (

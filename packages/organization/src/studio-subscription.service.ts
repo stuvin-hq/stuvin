@@ -13,7 +13,14 @@ import {
   type PlatformSubscription,
 } from '@stuvin/db'
 import * as stuvinAuth from '@stuvin/auth'
-import { resolveEffectivePlanTier, normalizePlanTier, getPlanDefinition } from '@stuvin/auth'
+import {
+  CANONICAL_ADDON_CATALOG,
+  getAddonCyclePrice,
+  getAddonDefinition,
+  getPlanDefinition,
+  normalizePlanTier,
+  resolveEffectivePlanTier,
+} from '@stuvin/auth'
 import { emitBillingSignal } from './billing-observability.ts'
 import {
   calculateUpgradeProration,
@@ -591,7 +598,7 @@ export class StudioSubscriptionService {
    * Get studio subscription overview, card on file, and billing history from canonical Platform models.
    */
   static async getBillingOverview(organizationId: string) {
-    const [org, platformInvoices, locationsCount, studentsCount, staffCount, instructorsCount, quotaOverrides] = await Promise.all([
+    const [org, platformInvoices, locationsCount, studentsCount, staffCount, instructorsCount, quotaOverrides, activePurchasedAddons] = await Promise.all([
       getDb().organization.findUnique({
         where: { id: organizationId },
         select: {
@@ -627,7 +634,7 @@ export class StudioSubscriptionService {
       getDb().platformInvoice.findMany({
         where: { organizationId },
         orderBy: { createdAt: 'desc' },
-        take: 20,
+        take: 25,
         select: {
           id: true,
           amount: true,
@@ -637,6 +644,7 @@ export class StudioSubscriptionService {
           marketingPlanName: true,
           paymentCode: true,
           provider: true,
+          metadata: true,
           createdAt: true,
           dueAt: true,
           paidAt: true,
@@ -663,6 +671,12 @@ export class StudioSubscriptionService {
             select: { resourceKey: true, overrideLimit: true },
           })
         : Promise.resolve([]),
+      typeof getDb().tenantPurchasedAddon?.findMany === 'function'
+        ? getDb().tenantPurchasedAddon.findMany({
+            where: { organizationId, status: 'ACTIVE' },
+            orderBy: { createdAt: 'asc' },
+          })
+        : Promise.resolve([]),
     ])
 
     if (!org) {
@@ -683,10 +697,16 @@ export class StudioSubscriptionService {
       }
       return fallback
     }
+    const activeLocationAddonQty = activePurchasedAddons
+      .filter((a) => a.resourceKey === 'locations' || a.resourceKey === 'max_locations')
+      .reduce((sum, a) => sum + a.quantity, 0)
+    const baseLocationLimit = resolveLimit(['locations', 'max_locations'], planDef.quotas.locations)
     const usageSummary = {
       locations: {
         used: locationsCount,
-        limit: resolveLimit(['locations', 'max_locations'], planDef.quotas.locations),
+        baseLimit: baseLocationLimit,
+        addonQuota: activeLocationAddonQty,
+        limit: baseLocationLimit === -1 ? -1 : baseLocationLimit + activeLocationAddonQty,
       },
       activeStudents: {
         used: studentsCount,
@@ -728,6 +748,10 @@ export class StudioSubscriptionService {
         isManualInvoice &&
         !!inv.paymentCode &&
         !!manualConfig
+      const invMeta = (inv.metadata && typeof inv.metadata === 'object' && !Array.isArray(inv.metadata)
+        ? (inv.metadata as Record<string, unknown>)
+        : null)
+      const isAddonPurchase = invMeta?.kind === 'ADDON_PURCHASE'
       return {
         id: inv.id,
         description: inv.marketingPlanName ?? `STUVIN Studio ${inv.planTier ?? effectiveTier} Plan - 1 Month`,
@@ -743,6 +767,9 @@ export class StudioSubscriptionService {
           ? buildVietQRTransferMemo(inv.paymentCode, vietqrAccount)
           : inv.paymentCode,
         provider: inv.provider,
+        isAddonPurchase,
+        addonKey: typeof invMeta?.addonKey === 'string' ? invMeta.addonKey : null,
+        addQuantity: typeof invMeta?.addQuantity === 'number' ? invMeta.addQuantity : null,
         qrImageUrl: canTransfer
           ? buildVietQRUrl({ amount: amountNum, paymentCode: inv.paymentCode!, account: vietqrAccount })
           : null,
@@ -795,6 +822,129 @@ export class StudioSubscriptionService {
     const isScheduledDowngrade = Boolean(sub?.pendingPlanTier && !sub?.pendingPlanInvoiceId)
     const latestPaidInv = platformInvoices.find((inv) => inv.status === 'PAID')
 
+    const effectiveCycle: 'MONTHLY' | 'YEARLY' =
+      sub?.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'
+
+    const activeAddonByKey = new Map<string, (typeof activePurchasedAddons)[number]>()
+    for (const row of activePurchasedAddons) {
+      const existing = activeAddonByKey.get(row.addonKey)
+      if (!existing) {
+        activeAddonByKey.set(row.addonKey, row)
+      } else {
+        activeAddonByKey.set(row.addonKey, {
+          ...existing,
+          quantity: existing.quantity + row.quantity,
+        })
+      }
+    }
+
+    const purchasedAddonsDto = Array.from(activeAddonByKey.values()).map((row) => {
+      const def = getAddonDefinition(row.addonKey)
+      const renewingQty =
+        row.cancelAtPeriodEnd
+          ? 0
+          : row.pendingQuantity !== null && row.pendingQuantity !== undefined
+            ? Math.max(0, row.pendingQuantity)
+            : row.quantity
+      return {
+        id: row.id,
+        addonKey: row.addonKey,
+        name: def?.name ?? row.addonKey,
+        nameEn: def?.nameEn ?? row.addonKey,
+        resourceKey: row.resourceKey,
+        quantity: row.quantity,
+        pendingQuantity: row.pendingQuantity ?? null,
+        renewingQuantity: renewingQty,
+        unitPrice: Number(row.unitPrice),
+        currency: row.currency || 'VND',
+        billingCycle: row.billingCycle,
+        status: row.status,
+        cancelAtPeriodEnd: Boolean(row.cancelAtPeriodEnd),
+        canceledAt: row.canceledAt ? row.canceledAt.toISOString() : null,
+        currentPeriodEnd: (row.currentPeriodEnd ?? sub?.currentPeriodEnd ?? null)?.toISOString() ?? null,
+        cycleAmountVND: getAddonCyclePrice(row.addonKey, effectiveCycle, 'VND') * renewingQty,
+        cycleAmountUSD: getAddonCyclePrice(row.addonKey, effectiveCycle, 'USD') * renewingQty,
+      }
+    })
+
+    const availableAddonsDto = Object.values(CANONICAL_ADDON_CATALOG).map((def) => {
+      const activeRow = activeAddonByKey.get(def.addonKey)
+      const isIncludedInPlan =
+        def.addonKey === 'addon_white_label' && (effectiveTier === 'PRO' || effectiveTier === 'SCALE')
+      const requiresPaidPlan = effectiveTier === 'FREE'
+      const eligible = !requiresPaidPlan && !isIncludedInPlan && def.eligiblePlans.includes(effectiveTier)
+      const ineligibleReason = requiresPaidPlan
+        ? ('REQUIRES_PAID_PLAN' as const)
+        : isIncludedInPlan
+          ? ('INCLUDED_IN_PLAN' as const)
+          : !eligible
+            ? ('PLAN_NOT_ELIGIBLE' as const)
+            : null
+      const multiUnit = def.addonKey === 'addon_extra_location'
+      return {
+        addonKey: def.addonKey,
+        name: def.name,
+        nameEn: def.nameEn,
+        description: def.description,
+        descriptionEn: def.descriptionEn,
+        resourceKey: def.resourceKey,
+        unitQuantity: def.unitQuantity,
+        multiUnit,
+        monthlyPriceVND: def.monthlyPrice,
+        annualPriceVND: def.annualPrice,
+        annualMonthlyPriceVND: Math.round(def.annualPrice / 12),
+        monthlyPriceUSD: def.monthlyPriceUSD,
+        annualPriceUSD: def.annualPriceUSD,
+        annualMonthlyPriceUSD: Math.round(def.annualPriceUSD / 12),
+        eligible,
+        ineligibleReason,
+        activeQuantity: activeRow?.quantity ?? 0,
+        pendingQuantity: activeRow?.pendingQuantity ?? null,
+        cancelAtPeriodEnd: Boolean(activeRow?.cancelAtPeriodEnd),
+        currentPeriodEnd: (activeRow?.currentPeriodEnd ?? sub?.currentPeriodEnd ?? null)?.toISOString() ?? null,
+      }
+    })
+
+    const pendingAddonInvoices = billingHistory.filter(
+      (item) => item.status === 'PENDING' && item.isAddonPurchase,
+    )
+
+    const renewalBaseVND =
+      effectiveTier === 'FREE'
+        ? 0
+        : effectiveCycle === 'YEARLY'
+          ? planDef.annualPrice
+          : planDef.monthlyPrice
+    const renewalBaseUSD =
+      effectiveTier === 'FREE'
+        ? 0
+        : effectiveCycle === 'YEARLY'
+          ? planDef.annualPriceUSD
+          : planDef.monthlyPriceUSD
+    const renewalAddonItems = purchasedAddonsDto
+      .filter((a) => a.renewingQuantity > 0 && effectiveTier !== 'FREE')
+      .map((a) => ({
+        addonKey: a.addonKey,
+        name: a.name,
+        nameEn: a.nameEn,
+        quantity: a.renewingQuantity,
+        amountVND: a.cycleAmountVND,
+        amountUSD: a.cycleAmountUSD,
+      }))
+    const renewalAddonsVND = renewalAddonItems.reduce((sum, item) => sum + item.amountVND, 0)
+    const renewalAddonsUSD = renewalAddonItems.reduce((sum, item) => sum + item.amountUSD, 0)
+    const nextRenewalBreakdown = {
+      billingCycle: effectiveCycle,
+      nextBillingDate: sub?.currentPeriodEnd?.toISOString() ?? null,
+      basePlanAmountVND: renewalBaseVND,
+      basePlanAmountUSD: renewalBaseUSD,
+      addonsAmountVND: renewalAddonsVND,
+      addonsAmountUSD: renewalAddonsUSD,
+      totalAmountVND: renewalBaseVND + renewalAddonsVND,
+      totalAmountUSD: renewalBaseUSD + renewalAddonsUSD,
+      items: renewalAddonItems,
+    }
+
     return {
       organization: {
         id: org.id,
@@ -846,6 +996,10 @@ export class StudioSubscriptionService {
           }
         : null,
       usageSummary,
+      purchasedAddons: purchasedAddonsDto,
+      availableAddons: availableAddonsDto,
+      pendingAddonInvoices,
+      nextRenewalBreakdown,
       card: null,
       paymentGateways: {
         stripe: billingConfig.stripeReady,
@@ -1307,6 +1461,18 @@ export class StudioSubscriptionService {
           })
         }
 
+        if (targetTier === 'FREE' && typeof tx.tenantPurchasedAddon?.updateMany === 'function') {
+          await tx.tenantPurchasedAddon.updateMany({
+            where: { organizationId: org.id, status: 'ACTIVE' },
+            data: {
+              cancelAtPeriodEnd: true,
+              pendingQuantity: 0,
+              canceledAt: now,
+              currentPeriodEnd: effectiveAt,
+            },
+          })
+        }
+
         const sub = await tx.platformSubscription.update({
           where: { id: existingSub.id },
           data: {
@@ -1421,6 +1587,18 @@ export class StudioSubscriptionService {
           await tx.platformDunningCase.updateMany({
             where: { organizationId: org.id, status: 'ACTIVE' },
             data: { status: 'CANCELLED', resolvedAt: now },
+          })
+        }
+
+        if (typeof tx.tenantPurchasedAddon?.updateMany === 'function') {
+          await tx.tenantPurchasedAddon.updateMany({
+            where: { organizationId: org.id, status: 'ACTIVE' },
+            data: {
+              status: 'CANCELLED',
+              cancelAtPeriodEnd: false,
+              pendingQuantity: null,
+              canceledAt: now,
+            },
           })
         }
 
@@ -1547,6 +1725,19 @@ export class StudioSubscriptionService {
             org.id,
           )
         }
+        if (typeof tx.tenantPurchasedAddon?.updateMany === 'function') {
+          if (targetTier === 'PRO' || targetTier === 'SCALE') {
+            await tx.tenantPurchasedAddon.updateMany({
+              where: { organizationId: org.id, addonKey: 'addon_white_label', status: 'ACTIVE' },
+              data: { status: 'CANCELLED', cancelAtPeriodEnd: false, pendingQuantity: null, canceledAt: now },
+            })
+          }
+          await tx.tenantPurchasedAddon.updateMany({
+            where: { organizationId: org.id, status: 'ACTIVE' },
+            data: { billingCycle: targetCycle, currentPeriodEnd: periodEnd },
+          })
+        }
+
         const sub = await tx.platformSubscription.update({
           where: { id: existingSub.id },
           data: {
@@ -2034,13 +2225,22 @@ export class StudioSubscriptionService {
         throw new Error('PLATFORM_SETTLEMENT_OBLIGATION_CONFLICT')
       }
       const terminal = inv.status === 'VOID' || inv.status === 'REFUNDED'
+      const invMeta =
+        inv.metadata && typeof inv.metadata === 'object' && !Array.isArray(inv.metadata)
+          ? (inv.metadata as Record<string, unknown>)
+          : null
+      const isAddonPurchase = invMeta?.kind === 'ADDON_PURCHASE' && typeof invMeta?.addonKey === 'string'
       const hasPendingPlan = Boolean(subscription.pendingPlanInvoiceId)
       const currentPending = subscription.pendingPlanInvoiceId === inv.id
       const eligibleStatus = !['CANCELLED', 'CANCELED', 'ARCHIVED', 'PAUSED'].includes(subscription.status)
       const regularCycle = !hasPendingPlan &&
         (!inv.planTier || normalizePlanTier(inv.planTier) === normalizePlanTier(subscription.planTier)) &&
         inv.periodEnd >= subscription.currentPeriodEnd
-      const stale = terminal || !eligibleStatus || (!currentPending && !regularCycle)
+      const addonEligible = isAddonPurchase && normalizePlanTier(subscription.planTier) !== 'FREE'
+      const stale =
+        terminal ||
+        !eligibleStatus ||
+        (isAddonPurchase ? !addonEligible : (!currentPending && !regularCycle))
       const key = { provider_transactionRef: { provider: params.provider, transactionRef: params.transactionRef } }
       const sameFact = (payment: PlatformPayment) => payment.invoiceId === inv.id &&
         payment.organizationId === inv.organizationId && payment.currency === params.currency && payment.amount.eq(amount)
@@ -2092,7 +2292,86 @@ export class StudioSubscriptionService {
         },
       })
       let updatedSubscription = subscription
-      if (activate) {
+      if (activate && isAddonPurchase && invMeta) {
+        const addonKey = String(invMeta.addonKey)
+        const addQuantity = Math.max(1, Math.min(50, Math.floor(Number(invMeta.addQuantity ?? 1))))
+        const addonDef = getAddonDefinition(addonKey)
+        const resourceKey = typeof invMeta.resourceKey === 'string'
+          ? invMeta.resourceKey
+          : (addonDef?.resourceKey ?? 'addon')
+        const unitMonthlyPrice =
+          inv.currency === 'USD'
+            ? (addonDef?.monthlyPriceUSD ?? Number(invMeta.unitPriceUSD ?? 0))
+            : (addonDef?.monthlyPrice ?? Number(invMeta.unitPriceVND ?? 0))
+        const addonCycle: BillingCycle = subscription.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'
+        const existingAddon = await tx.tenantPurchasedAddon.findFirst({
+          where: { organizationId: inv.organizationId, addonKey, status: 'ACTIVE' },
+          orderBy: { createdAt: 'asc' },
+        })
+        const activatedAddon = existingAddon
+          ? await tx.tenantPurchasedAddon.update({
+              where: { id: existingAddon.id },
+              data: {
+                quantity:
+                  addonKey === 'addon_extra_location'
+                    ? existingAddon.quantity + addQuantity
+                    : 1,
+                pendingQuantity: null,
+                cancelAtPeriodEnd: false,
+                canceledAt: null,
+                unitPrice: new Prisma.Decimal(unitMonthlyPrice),
+                currency: inv.currency,
+                billingCycle: addonCycle,
+                currentPeriodEnd: subscription.currentPeriodEnd,
+                metadata: {
+                  ...((existingAddon.metadata && typeof existingAddon.metadata === 'object' && !Array.isArray(existingAddon.metadata))
+                    ? (existingAddon.metadata as Record<string, unknown>)
+                    : {}),
+                  lastActivatedInvoiceId: inv.id,
+                  lastActivatedAt: paymentDate.toISOString(),
+                },
+              },
+            })
+          : await tx.tenantPurchasedAddon.create({
+              data: {
+                organizationId: inv.organizationId,
+                subscriptionId: subscription.id,
+                addonKey,
+                resourceKey,
+                quantity: addonKey === 'addon_extra_location' ? addQuantity : 1,
+                unitPrice: new Prisma.Decimal(unitMonthlyPrice),
+                currency: inv.currency,
+                billingCycle: addonCycle,
+                status: 'ACTIVE',
+                cancelAtPeriodEnd: false,
+                currentPeriodEnd: subscription.currentPeriodEnd,
+                metadata: {
+                  activatedByInvoiceId: inv.id,
+                  activatedAt: paymentDate.toISOString(),
+                },
+              },
+            })
+        await tx.auditLogBusiness.create({
+          data: {
+            organizationId: inv.organizationId,
+            actorId,
+            action: 'PLATFORM_ADDON_ACTIVATED',
+            entity: 'TenantPurchasedAddon',
+            entityId: activatedAddon.id,
+            before: existingAddon
+              ? { quantity: existingAddon.quantity, status: existingAddon.status, cancelAtPeriodEnd: existingAddon.cancelAtPeriodEnd }
+              : Prisma.JsonNull,
+            after: {
+              addonKey,
+              addQuantity,
+              newQuantity: activatedAddon.quantity,
+              invoiceId: inv.id,
+              currency: inv.currency,
+              billingCycle: addonCycle,
+            },
+          },
+        })
+      } else if (activate) {
         const rawTier = currentPending
           ? subscription.pendingPlanTier ?? inv.planTier ?? subscription.planTier
           : subscription.planTier
@@ -2116,6 +2395,32 @@ export class StudioSubscriptionService {
           },
         })
         await tx.organization.update({ where: { id: inv.organizationId }, data: { planTier: tier } })
+        if (typeof tx.tenantPurchasedAddon?.updateMany === 'function') {
+          if (tier === 'PRO' || tier === 'SCALE') {
+            // Pro & Scale include White-label for free — auto-cancel any Starter White-label add-on to prevent double billing
+            await tx.tenantPurchasedAddon.updateMany({
+              where: {
+                organizationId: inv.organizationId,
+                addonKey: 'addon_white_label',
+                status: 'ACTIVE',
+              },
+              data: {
+                status: 'CANCELLED',
+                cancelAtPeriodEnd: false,
+                pendingQuantity: null,
+                canceledAt: paymentDate,
+              },
+            })
+          }
+          // Sync active add-ons' billing cycle & period end with the newly settled subscription period
+          await tx.tenantPurchasedAddon.updateMany({
+            where: { organizationId: inv.organizationId, status: 'ACTIVE' },
+            data: {
+              ...(settledCycle ? { billingCycle: settledCycle } : {}),
+              currentPeriodEnd: updatedSubscription.currentPeriodEnd,
+            },
+          })
+        }
         if (typeof tx.platformDunningCase?.updateMany === 'function') {
           await tx.platformDunningCase.updateMany({
             where: { organizationId: inv.organizationId, status: 'ACTIVE' },
@@ -2132,14 +2437,17 @@ export class StudioSubscriptionService {
             planTier: subscription.planTier, pendingPlanInvoiceId: subscription.pendingPlanInvoiceId },
           after: { paymentId: payment.id, receiptAmount: amount.toString(), paidAmount: balance.total.toString(),
             currency: inv.currency, invoiceStatus: updatedInvoice.status, planTier: updatedSubscription.planTier,
-            pendingPlanInvoiceId: updatedSubscription.pendingPlanInvoiceId, activated: activate, reconciliationRequired },
+            pendingPlanInvoiceId: updatedSubscription.pendingPlanInvoiceId, activated: activate, reconciliationRequired,
+            isAddonPurchase },
         },
       })
       return {
         invoice: updatedInvoice, payment, subscription: updatedSubscription, effectivePlanTier: updatedSubscription.planTier,
         alreadySettled: false, staleSettlement: stale, isStaleSettlement: stale, reconciliationRequired,
         settlementResult: stale ? 'STALE_PLAN_INVOICE_SETTLED' as const : !fullyPaid ? 'PARTIAL_PAYMENT' as const
-          : activate && currentPending ? 'PLAN_ACTIVATED' as const : activate ? 'RENEWAL_SETTLED' as const : 'ADDITIONAL_PAYMENT' as const,
+          : activate && isAddonPurchase ? 'ADDON_ACTIVATED' as const
+          : activate && currentPending ? 'PLAN_ACTIVATED' as const
+          : activate ? 'RENEWAL_SETTLED' as const : 'ADDITIONAL_PAYMENT' as const,
       }
     }
     const result = transaction ? await execute(transaction) : await getDb().$transaction(execute)
@@ -2151,5 +2459,592 @@ export class StudioSubscriptionService {
       })
     }
     return result
+  }
+
+  /**
+   * Computes a transparent mid-cycle prorated checkout preview for adding or increasing a commercial add-on.
+   */
+  static async previewAddonPurchase(
+    organizationId: string,
+    input: { addonKey: string; addQuantity?: number },
+  ) {
+    const addonDef = getAddonDefinition(input.addonKey)
+    if (!addonDef) {
+      throw Object.assign(new Error('Add-on không tồn tại trong danh mục STUVIN.'), {
+        statusCode: 400,
+        code: 'INVALID_ADDON_KEY',
+      })
+    }
+
+    const isMultiUnit = addonDef.addonKey === 'addon_extra_location'
+    const addQuantity = isMultiUnit ? Math.floor(Number(input.addQuantity ?? 1)) : 1
+    if (!Number.isFinite(addQuantity) || addQuantity < 1 || addQuantity > 50) {
+      throw Object.assign(new Error('Số lượng add-on phải từ 1 đến 50.'), {
+        statusCode: 400,
+        code: 'INVALID_ADDON_QUANTITY',
+      })
+    }
+
+    const [org, activeAddons] = await Promise.all([
+      getDb().organization.findUnique({
+        where: { id: organizationId },
+        include: { platformSubscription: true },
+      }),
+      getDb().tenantPurchasedAddon.findMany({
+        where: { organizationId, status: 'ACTIVE' },
+      }),
+    ])
+
+    if (!org) {
+      throw Object.assign(new Error('Organization not found'), {
+        statusCode: 404,
+        code: 'ORGANIZATION_NOT_FOUND',
+      })
+    }
+
+    const effectiveTier = normalizePlanTier(resolveEffectivePlanTier(org))
+    const sub = org.platformSubscription
+
+    if (effectiveTier === 'FREE' || !sub) {
+      throw Object.assign(
+        new Error(
+          'Gói Free chưa hỗ trợ mua Add-on. Vui lòng nâng cấp lên gói Starter, Pro hoặc Scale để mua thêm cơ sở hoặc tiện ích mở rộng.',
+        ),
+        { statusCode: 400, code: 'ADDON_REQUIRES_PAID_PLAN' },
+      )
+    }
+
+    if (addonDef.addonKey === 'addon_white_label' && (effectiveTier === 'PRO' || effectiveTier === 'SCALE')) {
+      throw Object.assign(
+        new Error('Tính năng Gỡ thương hiệu STUVIN (White-label) đã được bao gồm miễn phí trong gói Pro và Scale.'),
+        { statusCode: 400, code: 'ADDON_ALREADY_INCLUDED_IN_PLAN' },
+      )
+    }
+
+    if (!addonDef.eligiblePlans.includes(effectiveTier)) {
+      throw Object.assign(
+        new Error(`Add-on ${addonDef.name} không khả dụng cho gói ${effectiveTier}.`),
+        { statusCode: 400, code: 'ADDON_NOT_ELIGIBLE' },
+      )
+    }
+
+    const now = new Date()
+    if (sub.currentPeriodEnd.getTime() <= now.getTime()) {
+      throw Object.assign(
+        new Error('Chu kỳ gói hiện tại đã hết hạn. Vui lòng gia hạn gói chính trước khi mua thêm Add-on.'),
+        { statusCode: 400, code: 'SUBSCRIPTION_EXPIRED_RENEW_FIRST' },
+      )
+    }
+
+    const existingSameAddon = activeAddons.find((a) => a.addonKey === addonDef.addonKey)
+    const currentQuantity = activeAddons
+      .filter((a) => a.addonKey === addonDef.addonKey)
+      .reduce((sum, a) => sum + a.quantity, 0)
+
+    if (!isMultiUnit && currentQuantity >= 1 && !existingSameAddon?.cancelAtPeriodEnd) {
+      throw Object.assign(
+        new Error(`Add-on "${addonDef.name}" đã được kích hoạt cho studio của bạn.`),
+        { statusCode: 409, code: 'ADDON_ALREADY_ACTIVE' },
+      )
+    }
+
+    const cycle: 'MONTHLY' | 'YEARLY' = sub.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'
+    const fallbackPeriodDays = cycle === 'YEARLY' ? 365 : 30
+    const rawPeriodDays = Math.round(
+      (sub.currentPeriodEnd.getTime() - sub.currentPeriodStart.getTime()) / 86_400_000,
+    )
+    const totalPeriodDays = rawPeriodDays >= 1 ? rawPeriodDays : fallbackPeriodDays
+    const remainingDays = Math.max(
+      1,
+      Math.min(totalPeriodDays, Math.ceil((sub.currentPeriodEnd.getTime() - now.getTime()) / 86_400_000)),
+    )
+
+    const unitCycleVND = getAddonCyclePrice(addonDef.addonKey, cycle, 'VND')
+    const unitCycleUSD = getAddonCyclePrice(addonDef.addonKey, cycle, 'USD')
+    const fullCycleAmountVND = unitCycleVND * addQuantity
+    const fullCycleAmountUSD = unitCycleUSD * addQuantity
+
+    const isFullCycle = remainingDays >= totalPeriodDays
+    const proratedAmountVND = isFullCycle
+      ? fullCycleAmountVND
+      : Math.max(1000, Math.round(((fullCycleAmountVND * remainingDays) / totalPeriodDays) / 1000) * 1000)
+    const proratedAmountUSD = isFullCycle
+      ? fullCycleAmountUSD
+      : Math.max(1, Math.round(((fullCycleAmountUSD * remainingDays) / totalPeriodDays) * 100) / 100)
+
+    const planDef = getPlanDefinition(effectiveTier)
+    const basePlanCycleVND = cycle === 'YEARLY' ? planDef.annualPrice : planDef.monthlyPrice
+    const basePlanCycleUSD = cycle === 'YEARLY' ? planDef.annualPriceUSD : planDef.monthlyPriceUSD
+    const existingOtherAddonsVND = activeAddons
+      .filter((a) => !a.cancelAtPeriodEnd)
+      .reduce((sum, a) => {
+        const effQty =
+          a.pendingQuantity !== null && a.pendingQuantity !== undefined ? Math.max(0, a.pendingQuantity) : a.quantity
+        return sum + getAddonCyclePrice(a.addonKey, cycle, 'VND') * effQty
+      }, 0)
+    const existingOtherAddonsUSD = activeAddons
+      .filter((a) => !a.cancelAtPeriodEnd)
+      .reduce((sum, a) => {
+        const effQty =
+          a.pendingQuantity !== null && a.pendingQuantity !== undefined ? Math.max(0, a.pendingQuantity) : a.quantity
+        return sum + getAddonCyclePrice(a.addonKey, cycle, 'USD') * effQty
+      }, 0)
+
+    return {
+      addon: {
+        addonKey: addonDef.addonKey,
+        name: addonDef.name,
+        nameEn: addonDef.nameEn,
+        resourceKey: addonDef.resourceKey,
+        multiUnit: isMultiUnit,
+      },
+      planTier: effectiveTier,
+      billingCycle: cycle,
+      addQuantity,
+      currentQuantity,
+      newTotalQuantity: isMultiUnit ? currentQuantity + addQuantity : 1,
+      remainingDays,
+      totalPeriodDays,
+      periodEnd: sub.currentPeriodEnd.toISOString(),
+      unitCycleVND,
+      unitCycleUSD,
+      fullCycleAmountVND,
+      fullCycleAmountUSD,
+      proratedAmountVND,
+      proratedAmountUSD,
+      nextRenewalTotalVND: basePlanCycleVND + existingOtherAddonsVND + fullCycleAmountVND,
+      nextRenewalTotalUSD: basePlanCycleUSD + existingOtherAddonsUSD + fullCycleAmountUSD,
+    }
+  }
+
+  /**
+   * Creates a real prorated PlatformInvoice for purchasing an add-on.
+   * The add-on is ONLY activated once payment settles atomically via settlePlatformInvoice().
+   */
+  static async createAddonPurchaseInvoice(
+    organizationId: string,
+    input: {
+      addonKey: string
+      addQuantity?: number
+      preferredProvider?: PlatformPaymentProvider
+      vietqrAccountId?: string
+      actorId?: string
+    },
+  ) {
+    const preview = await StudioSubscriptionService.previewAddonPurchase(organizationId, {
+      addonKey: input.addonKey,
+      ...(input.addQuantity !== undefined ? { addQuantity: input.addQuantity } : {}),
+    })
+
+    const billingConfig = await resolvePlatformBillingConfig()
+    const selectedVietQRAccount =
+      (input.vietqrAccountId
+        ? billingConfig.vietqrAccounts.find((a) => a.id === input.vietqrAccountId)
+        : undefined) ?? billingConfig.vietqrAccount
+    const manualConfig = billingConfig.manualConfig
+
+    const providerReadyMap: Record<PlatformPaymentProvider, boolean> = {
+      STRIPE: billingConfig.stripeReady,
+      SEPAY: Boolean(selectedVietQRAccount),
+      VIETQR: Boolean(selectedVietQRAccount),
+      PAYPAL: billingConfig.paypalReady,
+      POLAR: false, // Polar requires pre-mapped fixed product IDs; prorated add-on uses Stripe/PayPal/VietQR/VNPay/Manual
+      VNPAY: billingConfig.vnpayReady,
+      MANUAL: billingConfig.manualReady,
+    }
+
+    let effectiveProvider: PlatformPaymentProvider | null = null
+    if (input.preferredProvider) {
+      if (!providerReadyMap[input.preferredProvider]) {
+        throw Object.assign(
+          new Error(`Cổng thanh toán ${input.preferredProvider} chưa sẵn sàng cho giao dịch Add-on.`),
+          { statusCode: 400, code: 'ADDON_PROVIDER_UNAVAILABLE' },
+        )
+      }
+      effectiveProvider = input.preferredProvider
+    } else {
+      const fallbackOrder: PlatformPaymentProvider[] = ['SEPAY', 'STRIPE', 'PAYPAL', 'VNPAY', 'MANUAL']
+      if (billingConfig.defaultProvider && providerReadyMap[billingConfig.defaultProvider]) {
+        effectiveProvider = billingConfig.defaultProvider
+      } else {
+        effectiveProvider = fallbackOrder.find((p) => providerReadyMap[p]) ?? null
+      }
+    }
+
+    if (!effectiveProvider) {
+      throw Object.assign(new Error('PLATFORM_PAYMENT_GATEWAY_NOT_CONFIGURED'), {
+        statusCode: 503,
+        code: 'PLATFORM_PAYMENT_GATEWAY_NOT_CONFIGURED',
+      })
+    }
+
+    const invoiceCurrency: 'USD' | 'VND' = effectiveProvider === 'PAYPAL' ? 'USD' : 'VND'
+    const invoiceAmount = invoiceCurrency === 'USD' ? preview.proratedAmountUSD : preview.proratedAmountVND
+    const fullCycleAmount = invoiceCurrency === 'USD' ? preview.fullCycleAmountUSD : preview.fullCycleAmountVND
+    const addonDef = getAddonDefinition(preview.addon.addonKey)!
+    const paymentCode = generatePaymentCode()
+    const now = new Date()
+    const dueAt = new Date(now.getTime() + 7 * 86_400_000)
+    const invoiceLabel =
+      preview.addQuantity > 1
+        ? `Add-on: ${addonDef.name} (×${preview.addQuantity}) — ${preview.remainingDays}/${preview.totalPeriodDays} ngày`
+        : `Add-on: ${addonDef.name} — ${preview.remainingDays}/${preview.totalPeriodDays} ngày`
+
+    const invResult = await getDb().$transaction(async (tx) => {
+      if (typeof tx.$executeRawUnsafe === 'function') {
+        await tx.$executeRawUnsafe(
+          'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
+          organizationId,
+        )
+      }
+
+      const sub = await tx.platformSubscription.findUnique({
+        where: { organizationId },
+      })
+      if (!sub) {
+        throw Object.assign(new Error('Subscription not found'), { statusCode: 404, code: 'SUBSCRIPTION_NOT_FOUND' })
+      }
+
+      // Void any prior unpaid PENDING add-on invoice for the same addonKey to avoid duplicate pending bills
+      const existingPending = await tx.platformInvoice.findMany({
+        where: { organizationId, status: 'PENDING' },
+        select: { id: true, metadata: true },
+      })
+      for (const prior of existingPending) {
+        const meta =
+          prior.metadata && typeof prior.metadata === 'object' && !Array.isArray(prior.metadata)
+            ? (prior.metadata as Record<string, unknown>)
+            : null
+        if (meta?.kind === 'ADDON_PURCHASE' && meta?.addonKey === preview.addon.addonKey) {
+          await tx.platformInvoice.update({
+            where: { id: prior.id },
+            data: { status: 'VOID' },
+          })
+        }
+      }
+
+      const inv = await tx.platformInvoice.create({
+        data: {
+          subscriptionId: sub.id,
+          organizationId,
+          amount: new Prisma.Decimal(invoiceAmount),
+          currency: invoiceCurrency,
+          status: 'PENDING',
+          planTier: sub.planTier,
+          marketingPlanName: invoiceLabel,
+          billingInterval: preview.billingCycle,
+          unitPrice: new Prisma.Decimal(fullCycleAmount),
+          discount: new Prisma.Decimal(Math.max(0, fullCycleAmount - invoiceAmount)),
+          finalAmount: new Prisma.Decimal(invoiceAmount),
+          provider: effectiveProvider,
+          paymentCode,
+          periodStart: now,
+          periodEnd: sub.currentPeriodEnd,
+          dueAt,
+          metadata: {
+            kind: 'ADDON_PURCHASE',
+            addonKey: addonDef.addonKey,
+            resourceKey: addonDef.resourceKey,
+            addQuantity: preview.addQuantity,
+            billingCycle: preview.billingCycle,
+            unitPriceVND: addonDef.monthlyPrice,
+            unitPriceUSD: addonDef.monthlyPriceUSD,
+            proration: {
+              remainingDays: preview.remainingDays,
+              totalPeriodDays: preview.totalPeriodDays,
+              proratedAmountVND: preview.proratedAmountVND,
+              proratedAmountUSD: preview.proratedAmountUSD,
+              fullCycleAmountVND: preview.fullCycleAmountVND,
+              fullCycleAmountUSD: preview.fullCycleAmountUSD,
+            },
+          } as never,
+        },
+      })
+
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: input.actorId ?? 'studio_owner',
+          action: 'PLATFORM_ADDON_INVOICE_CREATED',
+          entity: 'PlatformInvoice',
+          entityId: inv.id,
+          after: {
+            addonKey: addonDef.addonKey,
+            addQuantity: preview.addQuantity,
+            amount: invoiceAmount,
+            currency: invoiceCurrency,
+            provider: effectiveProvider,
+            paymentCode,
+          },
+        },
+      })
+
+      return inv
+    })
+
+    const useVietQR =
+      (effectiveProvider === 'SEPAY' || effectiveProvider === 'VIETQR') && Boolean(selectedVietQRAccount)
+    const useManual = effectiveProvider === 'MANUAL' && Boolean(manualConfig)
+    const qrImageUrl = useVietQR
+      ? buildVietQRUrl({ amount: preview.proratedAmountVND, paymentCode, account: selectedVietQRAccount })
+      : null
+    const transferInstructions = useVietQR
+      ? buildTransferInstructions({
+          amount: preview.proratedAmountVND,
+          paymentCode,
+          currency: 'VND',
+          account: selectedVietQRAccount,
+        })
+      : useManual && manualConfig
+        ? buildManualInvoiceInstructions({
+            amount: preview.proratedAmountVND,
+            paymentCode,
+            currency: 'VND',
+            config: manualConfig,
+          })
+        : null
+
+    return {
+      provider: effectiveProvider,
+      preview,
+      invoice: {
+        id: invResult.id,
+        description: invoiceLabel,
+        currency: invoiceCurrency,
+        amountUSD: preview.proratedAmountUSD,
+        amountVND: preview.proratedAmountVND,
+        billingCycle: preview.billingCycle,
+        status: invResult.status,
+        date: invResult.createdAt.toISOString(),
+        paidAt: null,
+        paymentCode,
+        transferMemo:
+          useVietQR && selectedVietQRAccount
+            ? buildVietQRTransferMemo(paymentCode, selectedVietQRAccount)
+            : paymentCode,
+        provider: effectiveProvider,
+        isAddonPurchase: true,
+        addonKey: addonDef.addonKey,
+        addQuantity: preview.addQuantity,
+        qrImageUrl,
+        transferInstructions,
+        bankCode:
+          useVietQR && selectedVietQRAccount
+            ? selectedVietQRAccount.bankCode
+            : useManual && manualConfig
+              ? manualConfig.bankCode
+              : null,
+        bankAccount:
+          useVietQR && selectedVietQRAccount
+            ? selectedVietQRAccount.bankAccount
+            : useManual && manualConfig
+              ? manualConfig.bankAccount
+              : null,
+        bankAccountName:
+          useVietQR && selectedVietQRAccount
+            ? selectedVietQRAccount.accountName
+            : useManual && manualConfig
+              ? manualConfig.accountName
+              : null,
+      },
+      qrImageUrl,
+      transferInstructions,
+    }
+  }
+
+  /**
+   * Schedules an active add-on for end-of-period cancellation (or quantity reduction for multi-unit add-ons).
+   * Customers keep full access through the already-paid period end.
+   */
+  static async scheduleAddonCancellation(
+    organizationId: string,
+    input: { addonKey: string; targetQuantity?: number; actorId?: string },
+  ) {
+    return getDb().$transaction(async (tx) => {
+      if (typeof tx.$executeRawUnsafe === 'function') {
+        await tx.$executeRawUnsafe(
+          'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
+          organizationId,
+        )
+      }
+
+      const [sub, addon] = await Promise.all([
+        tx.platformSubscription.findUnique({
+          where: { organizationId },
+          select: { id: true, currentPeriodEnd: true },
+        }),
+        tx.tenantPurchasedAddon.findFirst({
+          where: { organizationId, addonKey: input.addonKey, status: 'ACTIVE' },
+          orderBy: { createdAt: 'asc' },
+        }),
+      ])
+
+      if (!addon) {
+        throw Object.assign(new Error('Không tìm thấy Add-on đang hoạt động để hủy.'), {
+          statusCode: 404,
+          code: 'ADDON_NOT_FOUND',
+        })
+      }
+
+      const isMultiUnit = addon.addonKey === 'addon_extra_location'
+      const desiredQty =
+        input.targetQuantity !== undefined ? Math.floor(Number(input.targetQuantity)) : 0
+      if (!Number.isFinite(desiredQty) || desiredQty < 0 || desiredQty >= addon.quantity) {
+        throw Object.assign(
+          new Error(
+            isMultiUnit
+              ? `Số lượng sau khi giảm phải nhỏ hơn số lượng hiện tại (${addon.quantity}).`
+              : 'Chỉ hỗ trợ hủy toàn bộ Add-on này.',
+          ),
+          { statusCode: 400, code: 'INVALID_TARGET_QUANTITY' },
+        )
+      }
+
+      const now = new Date()
+      const effectiveAt = sub?.currentPeriodEnd ?? addon.currentPeriodEnd ?? now
+      const cancelFull = desiredQty === 0
+      const updated = await tx.tenantPurchasedAddon.update({
+        where: { id: addon.id },
+        data: {
+          cancelAtPeriodEnd: cancelFull,
+          pendingQuantity: cancelFull ? 0 : desiredQty,
+          canceledAt: now,
+          currentPeriodEnd: effectiveAt,
+        },
+      })
+
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: input.actorId ?? 'studio_owner',
+          action: 'PLATFORM_ADDON_CANCEL_SCHEDULED',
+          entity: 'TenantPurchasedAddon',
+          entityId: addon.id,
+          before: {
+            quantity: addon.quantity,
+            pendingQuantity: addon.pendingQuantity,
+            cancelAtPeriodEnd: addon.cancelAtPeriodEnd,
+          },
+          after: {
+            addonKey: addon.addonKey,
+            quantity: updated.quantity,
+            pendingQuantity: updated.pendingQuantity,
+            cancelAtPeriodEnd: updated.cancelAtPeriodEnd,
+            effectiveAt: effectiveAt.toISOString(),
+          },
+        },
+      })
+
+      return {
+        addon: updated,
+        effectiveAt: effectiveAt.toISOString(),
+      }
+    })
+  }
+
+  /**
+   * Resumes an active add-on that was previously scheduled for end-of-period cancellation or quantity reduction.
+   */
+  static async resumeAddon(
+    organizationId: string,
+    input: { addonKey: string; actorId?: string },
+  ) {
+    return getDb().$transaction(async (tx) => {
+      if (typeof tx.$executeRawUnsafe === 'function') {
+        await tx.$executeRawUnsafe(
+          'SELECT id FROM "platform_subscriptions" WHERE "organizationId" = $1 FOR UPDATE',
+          organizationId,
+        )
+      }
+
+      const addon = await tx.tenantPurchasedAddon.findFirst({
+        where: { organizationId, addonKey: input.addonKey, status: 'ACTIVE' },
+        orderBy: { createdAt: 'asc' },
+      })
+
+      if (!addon) {
+        throw Object.assign(new Error('Không tìm thấy Add-on đang hoạt động để khôi phục.'), {
+          statusCode: 404,
+          code: 'ADDON_NOT_FOUND',
+        })
+      }
+
+      const updated = await tx.tenantPurchasedAddon.update({
+        where: { id: addon.id },
+        data: {
+          cancelAtPeriodEnd: false,
+          pendingQuantity: null,
+          canceledAt: null,
+        },
+      })
+
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: input.actorId ?? 'studio_owner',
+          action: 'PLATFORM_ADDON_RESUMED',
+          entity: 'TenantPurchasedAddon',
+          entityId: addon.id,
+          before: {
+            cancelAtPeriodEnd: addon.cancelAtPeriodEnd,
+            pendingQuantity: addon.pendingQuantity,
+          },
+          after: {
+            addonKey: addon.addonKey,
+            quantity: updated.quantity,
+            cancelAtPeriodEnd: false,
+            pendingQuantity: null,
+          },
+        },
+      })
+
+      return { addon: updated }
+    })
+  }
+
+  /**
+   * Voids an unpaid PENDING add-on purchase invoice.
+   */
+  static async cancelPendingAddonInvoice(
+    organizationId: string,
+    invoiceId: string,
+    actorId?: string,
+  ) {
+    return getDb().$transaction(async (tx) => {
+      const inv = await tx.platformInvoice.findFirst({
+        where: { id: invoiceId, organizationId, status: 'PENDING' },
+      })
+      if (!inv) {
+        throw Object.assign(new Error('Không tìm thấy hóa đơn Add-on đang chờ thanh toán.'), {
+          statusCode: 404,
+          code: 'INVOICE_NOT_FOUND',
+        })
+      }
+      const meta =
+        inv.metadata && typeof inv.metadata === 'object' && !Array.isArray(inv.metadata)
+          ? (inv.metadata as Record<string, unknown>)
+          : null
+      if (meta?.kind !== 'ADDON_PURCHASE') {
+        throw Object.assign(new Error('Hóa đơn này không phải hóa đơn mua Add-on.'), {
+          statusCode: 400,
+          code: 'NOT_ADDON_INVOICE',
+        })
+      }
+      const voided = await tx.platformInvoice.update({
+        where: { id: inv.id },
+        data: { status: 'VOID' },
+      })
+      await tx.auditLogBusiness.create({
+        data: {
+          organizationId,
+          actorId: actorId ?? 'studio_owner',
+          action: 'PLATFORM_ADDON_INVOICE_VOIDED',
+          entity: 'PlatformInvoice',
+          entityId: inv.id,
+          after: { status: 'VOID', addonKey: meta.addonKey ?? null },
+        },
+      })
+      return { invoice: voided }
+    })
   }
 }
