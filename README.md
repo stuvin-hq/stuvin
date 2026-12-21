@@ -70,14 +70,15 @@ Open **`http://localhost:4000`** — you will be guided directly to create your 
 # 1. Install dependencies (Node.js >= 22.12.0, pnpm >= 10.33.0)
 pnpm install
 
-# 2. Copy local environment files
-cp .env.local.example .env.local
+# 2. Copy local environment files (.env for Prisma CLI, apps/web/.env.local for Next.js)
+cp .env.local.example .env
 cp apps/web/.env.example apps/web/.env.local
 
 # 3. Start local Postgres (port 5434) and Redis (port 6379)
 docker compose -f docker-compose.local.yml up -d
 
-# 4. Bootstrap RLS roles, run 148 migrations, apply FORCE RLS, and seed sample data
+# 4. Generate Prisma Client, bootstrap RLS roles, run migrations, apply FORCE RLS, and seed sample data
+pnpm --filter @stuvin/db db:generate
 pnpm --filter @stuvin/db db:bootstrap:test-roles
 pnpm --filter @stuvin/db db:migrate:deploy
 pnpm --filter @stuvin/db db:apply:rls
