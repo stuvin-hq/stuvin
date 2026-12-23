@@ -48,6 +48,7 @@ describe.skipIf(!isolatedDatabase)('AI agent settings on tenant PostgreSQL', () 
 
   afterAll(async () => {
     await db.tenantPurchasedAddon.deleteMany({ where: { organizationId } })
+    await db.platformSubscription.deleteMany({ where: { organizationId } })
     await db.appActivation.deleteMany({ where: { organizationId } })
     await db.organization.deleteMany({ where: { id: organizationId } })
     await db.$disconnect()
@@ -66,6 +67,11 @@ describe.skipIf(!isolatedDatabase)('AI agent settings on tenant PostgreSQL', () 
   it('stores only validated studio settings while preserving other organization settings', async () => {
     expect((await update({ enabled: true })).status).toBe(400)
     await db.organization.update({ where: { id: organizationId }, data: { planTier: 'STARTER' } })
+    const now = new Date()
+    await db.platformSubscription.create({ data: {
+      organizationId, planTier: 'STARTER', status: 'ACTIVE',
+      currentPeriodStart: now, currentPeriodEnd: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+    } })
     await db.tenantPurchasedAddon.create({ data: {
       organizationId, addonKey: 'addon_ai_assistant', resourceKey: 'ai_assistant', quantity: 1, unitPrice: 149000, status: 'ACTIVE',
     } })

@@ -12,6 +12,8 @@ import { platformPrisma, withTenantContext } from '@stuvin/db'
 import { PublicStudioPage, type PublicStudioData } from '@/components/public/public-studio-page'
 import { StudioTrackingPixels } from '@/components/marketing/studio-tracking-pixels'
 import { isPublicStripeCheckoutAvailable } from '@/lib/public-stripe-availability'
+import { resolvePublicStudioViewer } from '@/lib/public-studio-viewer'
+import { normalizeSocialLinksFromBusiness } from '@/lib/studio-profile-options'
 
 export const dynamic = 'force-dynamic'
 
@@ -400,6 +402,8 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
       website: (businessInfo.website as string | undefined) || '',
       instagram: (businessInfo.instagram as string | undefined) || '',
       facebook: (businessInfo.facebook as string | undefined) || '',
+      socialLinks: normalizeSocialLinksFromBusiness(businessInfo),
+      allowTimezoneSwitch: businessInfo.allowTimezoneSwitch !== false,
       amenities: Array.isArray(businessInfo.amenities) ? (businessInfo.amenities as string[]) : [],
       timezone: orgTimezone,
       locale: org.locale || 'vi-VN',
@@ -434,13 +438,20 @@ export default async function UniversalStudioPage({ params }: StudioSlugPageProp
     allTags: payload.allTags,
   }
 
+  const viewer = await resolvePublicStudioViewer(org.id)
+
   return (
     <>
       <StudioTrackingPixels
         metaPixelId={typeof pixelsInfo.metaPixelId === 'string' ? pixelsInfo.metaPixelId : null}
         tiktokPixelId={typeof pixelsInfo.tiktokPixelId === 'string' ? pixelsInfo.tiktokPixelId : null}
       />
-      <PublicStudioPage initialData={initialData as unknown as PublicStudioData} slug={org.slug} />
+      <PublicStudioPage
+        initialData={initialData as unknown as PublicStudioData}
+        slug={org.slug}
+        homeHref={`/u/${org.slug}`}
+        viewer={viewer}
+      />
       {payload.publishedReviews.length > 0 && (
         <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-14">
           <div className="border-t border-slate-200 dark:border-slate-800 pt-10">

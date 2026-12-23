@@ -10,8 +10,30 @@ vi.mock('@/lib/tenant', () => ({ requireTenant: vi.fn(async () => ({ organizatio
 vi.mock('@stuvin/auth', () => ({
   auth: { api: { getSession: vi.fn(async () => ({ user: { id: 'owner_ai' } })) } },
   checkPermission: vi.fn(async () => true),
+  hasAiAssistantAccess: vi.fn(async () => ({
+    allowed: true,
+    planTier: 'STARTER',
+    viaCommunity: false,
+    viaAddon: true,
+    viaOverride: false,
+  })),
 }))
 vi.mock('@stuvin/ai', () => ({ isAiProviderConfigured: configured }))
+vi.mock('@/lib/ai-provider-config', () => ({
+  isStudioAiProviderConfigured: vi.fn(async () => configured()),
+  getPublicStudioAiProviderStatus: vi.fn(async () => ({
+    edition: 'cloud',
+    canConfigureInUi: false,
+    provider: 'gemini',
+    providerName: 'STUVIN AI',
+    model: 'gemini-2.5-flash',
+    baseUrl: null,
+    hasCustomApiKey: false,
+    maskedApiKey: null,
+    keySource: configured() ? 'SERVER_ENV' : 'NONE',
+    providerConfigured: configured(),
+  })),
+}))
 vi.mock('@stuvin/db', () => ({
   withTenantContext: vi.fn(async (_id: string, callback: (tx: unknown) => Promise<unknown>) => callback({
     $queryRaw: vi.fn(async () => []),

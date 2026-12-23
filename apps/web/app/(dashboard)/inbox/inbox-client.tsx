@@ -200,6 +200,30 @@ function ToolbarBtn({
   )
 }
 
+function sanitizeEmbedUrl(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('/')) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'mailto:') {
+      return parsed.href
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 // ─── WYSIWYG Toolbar ────────────────────────────────────────────
 function RichToolbar({
   headingMenuRef,
@@ -215,6 +239,13 @@ function RichToolbar({
   const locale = useLocale()
   const isEn = locale === 'en'
 
+  const [insertPopover, setInsertPopover] = useState<'link' | 'image' | null>(null)
+  const [popoverUrl, setPopoverUrl] = useState('https://')
+  const [popoverLabel, setPopoverLabel] = useState('')
+  const [popoverError, setPopoverError] = useState<string | null>(null)
+  const savedRangeRef = useRef<Range | null>(null)
+  const savedSelectedTextRef = useRef('')
+
   const exec = (cmd: string, val?: string) => {
     if (cmd === 'formatBlock' && val) {
       try {
@@ -227,9 +258,62 @@ function RichToolbar({
     document.execCommand(cmd, false, val)
   }
 
+  const openInsertPopover = (mode: 'link' | 'image') => {
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange()
+      savedSelectedTextRef.current = sel.toString()
+    } else {
+      savedRangeRef.current = null
+      savedSelectedTextRef.current = ''
+    }
+    setPopoverUrl('https://')
+    setPopoverLabel(mode === 'link' ? savedSelectedTextRef.current : '')
+    setPopoverError(null)
+    setInsertPopover((prev) => (prev === mode ? null : mode))
+  }
+
+  const applyInsertPopover = (e?: React.SyntheticEvent) => {
+    e?.preventDefault()
+    e?.stopPropagation()
+    const safeUrl = sanitizeEmbedUrl(popoverUrl)
+    if (!safeUrl) {
+      setPopoverError(
+        isEn
+          ? 'Please enter a valid http(s):// or mailto: URL.'
+          : 'Vui lòng nhập đường dẫn hợp lệ (https://, http:// hoặc mailto:).',
+      )
+      return
+    }
+    if (savedRangeRef.current) {
+      const sel = window.getSelection()
+      if (sel) {
+        sel.removeAllRanges()
+        sel.addRange(savedRangeRef.current)
+      }
+    }
+    if (insertPopover === 'link') {
+      const label = popoverLabel.trim() || savedSelectedTextRef.current || safeUrl
+      if (savedSelectedTextRef.current && label === savedSelectedTextRef.current) {
+        exec('createLink', safeUrl)
+      } else {
+        document.execCommand(
+          'insertHTML',
+          false,
+          `<a href="${escapeHtmlAttr(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtmlAttr(label)}</a>`,
+        )
+      }
+    } else if (insertPopover === 'image') {
+      exec('insertImage', safeUrl)
+    }
+    setInsertPopover(null)
+    setPopoverError(null)
+  }
+
   return (
     <div
       style={{
+        position: 'relative',
         display: 'flex',
         alignItems: 'center',
         gap: '2px',
@@ -339,41 +423,162 @@ function RichToolbar({
       <div style={{ width: '1px', height: '16px', backgroundColor: 'var(--bg-surface-muted)', margin: '0 2px' }} />
 
       <ToolbarBtn
-        title={isEn ? "Insert link" : "Chèn liên kết"}
-        isActive={false}
-        onClick={() => {
-          const sel = window.getSelection()
-          const selectedText = sel?.toString() || ''
-          const url = prompt(isEn ? 'Enter URL:' : 'Nhập URL:', 'https://')
-          if (url) {
-            if (selectedText) {
-              exec('createLink', url)
-            } else {
-              const text = prompt(isEn ? 'Enter link text:' : 'Nhập văn bản liên kết:', url) || url
-              document.execCommand(
-                'insertHTML',
-                false,
-                `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`
-              )
-            }
-          }
-        }}
+        title={isEn ? 'Insert link' : 'Chèn liên kết'}
+        isActive={insertPopover === 'link'}
+        onClick={() => openInsertPopover('link')}
       >
         <LinkIcon size={14} />
       </ToolbarBtn>
       <ToolbarBtn
-        title={isEn ? "Insert image" : "Chèn hình ảnh"}
-        isActive={false}
-        onClick={() => {
-          const url = prompt(isEn ? 'Enter image URL:' : 'Nhập URL ảnh:', 'https://')
-          if (url) exec('insertImage', url)
-        }}
+        title={isEn ? 'Insert image' : 'Chèn hình ảnh'}
+        isActive={insertPopover === 'image'}
+        onClick={() => openInsertPopover('image')}
       >
         <ImageIcon size={14} />
       </ToolbarBtn>
-      <ToolbarBtn title={isEn ? "Code block" : "Khối code"} isActive={activeFormats.has('pre')} onClick={() => exec('formatBlock', 'pre')}>
+      <ToolbarBtn title={isEn ? 'Code block' : 'Khối code'} isActive={activeFormats.has('pre')} onClick={() => exec('formatBlock', 'pre')}>
         <CodeIcon size={14} />
       </ToolbarBtn>
+
+      {insertPopover && (
+        <div
+          role="dialog"
+          aria-label={
+            insertPopover === 'link'
+              ? (isEn ? 'Insert link' : 'Chèn liên kết')
+              : (isEn ? 'Insert image URL' : 'Chèn đường dẫn ảnh')
+          }
+          data-rich-popover={insertPopover}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation()
+              setInsertPopover(null)
+              setPopoverError(null)
+            } else if (e.key === 'Enter') {
+              e.preventDefault()
+              e.stopPropagation()
+              applyInsertPopover(e)
+            }
+          }}
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 4px)',
+            left: '10px',
+            zIndex: 250,
+            width: '300px',
+            maxWidth: 'calc(100% - 20px)',
+            backgroundColor: 'var(--bg-surface, #FFFFFF)',
+            border: '1px solid var(--border-default, #E2E8F0)',
+            borderRadius: '10px',
+            boxShadow: '0 10px 24px rgba(15, 23, 42, 0.14)',
+            padding: '12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-primary)' }}>
+              {insertPopover === 'link'
+                ? (isEn ? 'Insert link' : 'Chèn liên kết')
+                : (isEn ? 'Insert image URL' : 'Chèn đường dẫn ảnh')}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setInsertPopover(null)
+                setPopoverError(null)
+              }}
+              aria-label={isEn ? 'Close' : 'Đóng'}
+              style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '2px' }}
+            >
+              <X size={14} weight="bold" />
+            </button>
+          </div>
+          <input
+            type="text"
+            inputMode="url"
+            autoFocus
+            value={popoverUrl}
+            onChange={(e) => {
+              setPopoverUrl(e.target.value)
+              setPopoverError(null)
+            }}
+            placeholder="https://"
+            data-rich-popover-url="true"
+            style={{
+              width: '100%',
+              padding: '7px 10px',
+              borderRadius: '6px',
+              border: '1px solid var(--border-default, #CBD5E1)',
+              backgroundColor: 'var(--bg-surface, #FFFFFF)',
+              color: 'var(--text-primary)',
+              fontSize: '12.5px',
+            }}
+          />
+          {insertPopover === 'link' && (
+            <input
+              type="text"
+              value={popoverLabel}
+              onChange={(e) => setPopoverLabel(e.target.value)}
+              placeholder={isEn ? 'Link display text (optional)' : 'Văn bản hiển thị (tùy chọn)'}
+              data-rich-popover-label="true"
+              style={{
+                width: '100%',
+                padding: '7px 10px',
+                borderRadius: '6px',
+                border: '1px solid var(--border-default, #CBD5E1)',
+                backgroundColor: 'var(--bg-surface, #FFFFFF)',
+                color: 'var(--text-primary)',
+                fontSize: '12.5px',
+              }}
+            />
+          )}
+          {popoverError && (
+            <div role="alert" style={{ fontSize: '11.5px', color: 'var(--state-danger-text, #DC2626)', fontWeight: 600 }}>
+              {popoverError}
+            </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '2px' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setInsertPopover(null)
+                setPopoverError(null)
+              }}
+              style={{
+                padding: '5px 10px',
+                borderRadius: '6px',
+                border: '1px solid var(--border-default, #CBD5E1)',
+                backgroundColor: 'transparent',
+                color: 'var(--text-secondary)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {isEn ? 'Cancel' : 'Hủy'}
+            </button>
+            <button
+              type="button"
+              data-rich-popover-submit="true"
+              onClick={applyInsertPopover}
+              style={{
+                padding: '5px 12px',
+                borderRadius: '6px',
+                border: 'none',
+                backgroundColor: '#4F46E5',
+                color: '#FFFFFF',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {isEn ? 'Insert' : 'Chèn'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -839,8 +1044,8 @@ export function InboxClient() {
     setAiSuggesting(true)
     try {
       const res = await fetch(`/api/inbox/conversations/${activeConv.id}/ai-suggest`, { method: 'POST' })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Failed to generate AI suggestion')
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to generate AI suggestion' : 'Không thể tạo gợi ý AI'))
       if (json.data?.suggestedReply) {
         setPlainMessageBody(json.data.suggestedReply)
         if (editorRef.current) {
@@ -848,7 +1053,7 @@ export function InboxClient() {
         }
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : String(err))
+      showToast(err instanceof Error ? err.message : String(err), 'error')
     } finally {
       setAiSuggesting(false)
     }

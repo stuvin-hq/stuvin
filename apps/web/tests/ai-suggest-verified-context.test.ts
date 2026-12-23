@@ -23,6 +23,14 @@ vi.mock('@stuvin/ai', () => ({
   isAiProviderConfigured: vi.fn(() => state.providerConfigured),
   AiService: class { generateInboxReply = generateReply },
 }))
+vi.mock('@/lib/ai-provider-config', () => ({
+  createStudioAiService: vi.fn(async () => ({
+    aiService: { generateInboxReply: generateReply },
+    runtime: null,
+    fallbackRuntime: null,
+    configured: state.providerConfigured,
+  })),
+}))
 vi.mock('@stuvin/db', async original => ({
   Prisma: (await original<typeof import('@stuvin/db')>()).Prisma,
   withTenantContext: vi.fn(async (_id: string, callback: (tx: unknown) => Promise<unknown>) => callback({

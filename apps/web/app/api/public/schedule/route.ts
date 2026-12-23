@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma, withTenantContext } from '@stuvin/db'
 import { getTenantContext } from '@/lib/tenant'
 import { isPublicStripeCheckoutAvailable } from '@/lib/public-stripe-availability'
+import { normalizeSocialLinksFromBusiness } from '@/lib/studio-profile-options'
 
 export const dynamic = 'force-dynamic'
 
@@ -418,6 +419,8 @@ export async function GET(request: NextRequest) {
         website: (businessInfo.website as string | undefined) || '',
         instagram: (businessInfo.instagram as string | undefined) || '',
         facebook: (businessInfo.facebook as string | undefined) || '',
+        socialLinks: normalizeSocialLinksFromBusiness(businessInfo),
+        allowTimezoneSwitch: businessInfo.allowTimezoneSwitch !== false,
         amenities: Array.isArray(businessInfo.amenities) ? (businessInfo.amenities as string[]) : [],
         timezone: orgTimezone,
         locale: org.locale || 'vi-VN',

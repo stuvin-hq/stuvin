@@ -143,6 +143,7 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
   const [approvingAppointment, setApprovingAppointment] = useState<AppointmentItem | null>(null)
   const [decliningAppointment, setDecliningAppointment] = useState<AppointmentItem | null>(null)
   const [declineReason, setDeclineReason] = useState('')
+  const [declineError, setDeclineError] = useState<string | null>(null)
   const [isSubmittingDecline, setIsSubmittingDecline] = useState(false)
 
   // Feedback Notification
@@ -925,6 +926,7 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
   const handleConfirmDecline = async () => {
     if (!decliningAppointment) return
     setIsSubmittingDecline(true)
+    setDeclineError(null)
 
     try {
       const res = await fetch(`/api/appointments/${decliningAppointment.id}`, {
@@ -950,8 +952,9 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
       )
       setDecliningAppointment(null)
       setDeclineReason('')
+      setDeclineError(null)
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Error')
+      setDeclineError(err instanceof Error ? err.message : (isEn ? 'Unable to decline request' : 'Không thể từ chối yêu cầu'))
     } finally {
       setIsSubmittingDecline(false)
     }
@@ -2081,7 +2084,10 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                     <Button
                       variant="danger-outlined"
                       size="sm"
-                      onClick={() => setDecliningAppointment(req)}
+                      onClick={() => {
+                        setDeclineError(null)
+                        setDecliningAppointment(req)
+                      }}
                     >
                       {isEn ? 'Decline' : 'Từ chối'}
                     </Button>
@@ -2760,7 +2766,10 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
                 {isEn ? 'Decline Appointment Request' : 'Từ chối yêu cầu đặt lịch'}
               </h3>
               <button
-                onClick={() => setDecliningAppointment(null)}
+                onClick={() => {
+                  setDeclineError(null)
+                  setDecliningAppointment(null)
+                }}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: '4px' }}
               >
                 <X size={20} />
@@ -2768,6 +2777,22 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px' }}>
+              {declineError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--state-danger-bg, #FEF2F2)',
+                    border: '1px solid var(--state-danger-border, #FECACA)',
+                    color: 'var(--state-danger-text, #B91C1C)',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                  }}
+                >
+                  {declineError}
+                </div>
+              )}
               <p style={{ margin: 0, color: 'var(--color-text-secondary)' }}>
                 {isEn
                   ? `Are you sure you want to decline the appointment request from ${decliningAppointment.customerName}?`
@@ -2798,7 +2823,14 @@ function AppointmentsClientContent({ fixedTab }: AppointmentsClientProps) {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', borderTop: '1px solid var(--color-border)', paddingTop: '12px' }}>
-              <Button variant="secondary" onClick={() => setDecliningAppointment(null)} disabled={isSubmittingDecline}>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setDeclineError(null)
+                  setDecliningAppointment(null)
+                }}
+                disabled={isSubmittingDecline}
+              >
                 {isEn ? 'Back' : 'Quay lại'}
               </Button>
               <Button variant="danger" onClick={handleConfirmDecline} disabled={isSubmittingDecline}>

@@ -11,10 +11,12 @@ vi.mock('@stuvin/auth', () => ({
 vi.mock('@stuvin/db', async original => ({ Prisma: (await original<typeof import('@stuvin/db')>()).Prisma, withTenantContext: vi.fn() }))
 const cashReport = vi.hoisted(() => vi.fn())
 vi.mock('@stuvin/finance', () => ({ readRecordedCashReport: cashReport }))
-vi.mock('@/lib/service-factory', () => ({ createAiService: vi.fn() }))
+vi.mock('@/lib/ai-provider-config', () => ({
+  createStudioAiService: vi.fn(),
+}))
 
 import { withTenantContext, Prisma } from '@stuvin/db'
-import { createAiService } from '@/lib/service-factory'
+import { createStudioAiService } from '@/lib/ai-provider-config'
 import { POST } from '../app/api/ai/report-insights/route'
 
 describe('AI prompt metrics and route contract over declared cash adapter fixtures', () => {
@@ -34,7 +36,12 @@ describe('AI prompt metrics and route contract over declared cash adapter fixtur
       customerProfile: { count: customerCount },
     }
     vi.mocked(withTenantContext).mockImplementation(async (_id, callback) => callback(tx as never))
-    vi.mocked(createAiService).mockReturnValue({ generateReportInsights } as never)
+    vi.mocked(createStudioAiService).mockResolvedValue({
+      aiService: { generateReportInsights } as never,
+      runtime: null,
+      fallbackRuntime: null,
+      configured: true,
+    })
   })
 
   it('derives current and previous period metrics from the tenant database', async () => {
@@ -83,7 +90,7 @@ describe('AI prompt metrics and route contract over declared cash adapter fixtur
     const response = await POST(new NextRequest('http://localhost/api/ai/report-insights', { method: 'POST', body: JSON.stringify({ days: 7 }) }))
     expect(response.status).toBe(409)
     expect(await response.json()).toMatchObject({ code: 'CASH_REPORT_RECONCILIATION_REQUIRED', currentReviewCount: 1 })
-    expect(createAiService).not.toHaveBeenCalled()
+    expect(createStudioAiService).not.toHaveBeenCalled()
     expect(generateReportInsights).not.toHaveBeenCalled()
   })
 

@@ -28,6 +28,7 @@ export default function CustomerFieldsPage() {
 
   const [showAddModal, setShowAddModal] = useState(false)
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   // Form State
   const [fieldName, setFieldName] = useState('')
@@ -62,11 +63,12 @@ export default function CustomerFieldsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to create field' : 'Không thể tạo trường thông tin'))
       return json
     },
     onSuccess: () => {
+      setErrorMsg(null)
       queryClient.invalidateQueries({ queryKey: ['customers-custom-fields'] })
       setShowAddModal(false)
       setFieldName('')
@@ -75,21 +77,22 @@ export default function CustomerFieldsPage() {
       setIsRequired(false)
       setOptionsStr('')
     },
-    onError: (err: Error) => alert(err.message),
+    onError: (err: Error) => setErrorMsg(err.message),
   })
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       const res = await fetch(`/api/customers/custom-fields/${id}`, { method: 'DELETE' })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to delete field' : 'Không thể xóa trường thông tin'))
       return json
     },
     onSuccess: () => {
+      setErrorMsg(null)
       queryClient.invalidateQueries({ queryKey: ['customers-custom-fields'] })
       setActiveMenuId(null)
     },
-    onError: (err: Error) => alert(err.message),
+    onError: (err: Error) => setErrorMsg(err.message),
   })
 
   const handleNameChange = (val: string) => {
@@ -132,12 +135,32 @@ export default function CustomerFieldsPage() {
           variant="primary"
           size="md"
           icon={<Plus size={16} weight="bold" />}
-          onClick={() => setShowAddModal(true)}
+          onClick={() => {
+            setErrorMsg(null)
+            setShowAddModal(true)
+          }}
           className="shrink-0 bg-[#4F46E5] hover:bg-[#4338CA] text-white rounded-xl font-semibold shadow-xs"
         >
           {isEn ? 'Add field' : 'Thêm trường'}
         </Button>
       </div>
+
+      {errorMsg && !showAddModal && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="p-1 rounded hover:bg-red-100 cursor-pointer"
+            aria-label={isEn ? 'Dismiss error' : 'Đóng thông báo lỗi'}
+          >
+            <X size={14} weight="bold" />
+          </button>
+        </div>
+      )}
 
       {/* ── Main Fields Table Card (STUVIN Image 2 Parity) ── */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl shadow-xs overflow-hidden">
@@ -225,7 +248,10 @@ export default function CustomerFieldsPage() {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowAddModal(false)}
+                onClick={() => {
+                  setErrorMsg(null)
+                  setShowAddModal(false)
+                }}
                 className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg cursor-pointer"
               >
                 <X size={18} weight="bold" />
@@ -236,6 +262,7 @@ export default function CustomerFieldsPage() {
               onSubmit={(e) => {
                 e.preventDefault()
                 if (!fieldName.trim() || !fieldKey.trim()) return
+                setErrorMsg(null)
                 const opts = optionsStr.split(',').map((s) => s.trim()).filter(Boolean)
                 createMutation.mutate({
                   name: fieldName.trim(),
@@ -247,6 +274,14 @@ export default function CustomerFieldsPage() {
               }}
               className="space-y-4 text-xs"
             >
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                >
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="font-semibold block mb-1.5 text-[var(--text-secondary)]">
                   {isEn ? 'Field label *' : 'Tên trường hiển thị *'}

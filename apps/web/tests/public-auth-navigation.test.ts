@@ -66,7 +66,7 @@ describe('Public marketing navbar & authenticated studio registration flow', () 
     expect(htmlEn).toContain('Get Started Free')
   })
 
-  it('renders Go to Dashboard (/app) and account trigger on PublicNavbar when authenticated', () => {
+  it('renders Go to Dashboard (/app) and compact avatar-only trigger on PublicNavbar when authenticated', () => {
     sessionState.data = {
       user: {
         id: 'usr_owner_1',
@@ -78,7 +78,9 @@ describe('Public marketing navbar & authenticated studio registration flow', () 
     const htmlVi = renderToStaticMarkup(React.createElement(PublicNavbar))
     expect(htmlVi).toContain('href="/app"')
     expect(htmlVi).toContain('Vào bảng điều khiển')
-    expect(htmlVi).toContain('Trinh Duong')
+    expect(htmlVi).toContain('aria-label="Trinh Duong"')
+    expect(htmlVi).toContain('>TD<')
+    expect(htmlVi).not.toContain('>Trinh Duong<')
     expect(htmlVi).not.toContain('href="/login"')
     expect(htmlVi).not.toContain('Bắt đầu miễn phí')
 

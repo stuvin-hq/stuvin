@@ -79,6 +79,7 @@ export function AiAgentSettingsSection() {
   const [customPromptInstructions, setCustomPromptInstructions] = useState('')
   const [faqs, setFaqs] = useState<StudioAiAgentFaqItem[]>([])
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null)
+  const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null)
 
   // FAQ Modal state
   const [showFaqModal, setShowFaqModal] = useState(false)
@@ -97,6 +98,7 @@ export function AiAgentSettingsSection() {
     matchedFaq?: string | null
   } | null>(null)
   const [testLoading, setTestLoading] = useState(false)
+  const [testErrorMsg, setTestErrorMsg] = useState<string | null>(null)
 
   // 1. Fetch AI Agent Settings
   const { data: agentData, isLoading } = useQuery<ApiResponse>({
@@ -145,13 +147,18 @@ export function AiAgentSettingsSection() {
       if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to save configuration' : 'Lỗi khi lưu cấu hình'))
       return json
     },
+    onMutate: () => {
+      setSaveErrorMsg(null)
+      setSaveSuccessMsg(null)
+    },
     onSuccess: () => {
+      setSaveErrorMsg(null)
       queryClient.invalidateQueries({ queryKey: ['ai-agent-settings'] })
       setSaveSuccessMsg(isEn ? 'Settings saved successfully!' : 'Đã lưu cấu hình AI Support Agent thành công!')
       setTimeout(() => setSaveSuccessMsg(null), 4000)
     },
     onError: (err: Error) => {
-      alert(err.message)
+      setSaveErrorMsg(err.message || (isEn ? 'Failed to save configuration' : 'Lỗi khi lưu cấu hình'))
     },
   })
 
@@ -162,6 +169,7 @@ export function AiAgentSettingsSection() {
     if (!q) return
     setTestLoading(true)
     setTestResult(null)
+    setTestErrorMsg(null)
     try {
       const res = await fetch('/api/ai/agent/test', {
         method: 'POST',
@@ -179,11 +187,11 @@ export function AiAgentSettingsSection() {
           },
         }),
       })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error || (isEn ? 'Simulation failed' : 'Chạy thử nghiệm thất bại'))
       setTestResult(json.data.result)
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : String(err))
+      setTestErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
       setTestLoading(false)
     }
@@ -382,6 +390,23 @@ export function AiAgentSettingsSection() {
         <div className="p-4 rounded-2xl bg-[var(--state-success-bg)] border border-[var(--state-success-border)] text-xs text-[var(--state-success-text)] flex items-center gap-2 animate-in fade-in">
           <CheckCircle size={18} weight="fill" className="text-[var(--state-success-text)] shrink-0" />
           <span>{saveSuccessMsg}</span>
+        </div>
+      )}
+
+      {saveErrorMsg && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-[var(--state-danger-bg)] border border-[var(--state-danger-border)] text-xs text-[var(--state-danger-text)] flex items-center justify-between gap-2 animate-in fade-in"
+        >
+          <span>{saveErrorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setSaveErrorMsg(null)}
+            className="p-1 rounded hover:bg-black/5 cursor-pointer"
+            aria-label={isEn ? 'Dismiss error' : 'Đóng thông báo lỗi'}
+          >
+            <X size={14} weight="bold" />
+          </button>
         </div>
       )}
 
@@ -778,6 +803,22 @@ export function AiAgentSettingsSection() {
             </div>
 
             {/* Result Preview */}
+            {testErrorMsg && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-950/60 border border-red-800/80 text-red-200 text-xs flex items-center justify-between gap-2"
+              >
+                <span>{testErrorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setTestErrorMsg(null)}
+                  className="p-0.5 rounded hover:bg-red-900/60 cursor-pointer shrink-0"
+                  aria-label={isEn ? 'Dismiss simulation error' : 'Đóng lỗi thử nghiệm'}
+                >
+                  <X size={13} weight="bold" />
+                </button>
+              </div>
+            )}
             {testResult && (
               <div className="p-3.5 rounded-xl bg-slate-800/90 border border-slate-700 space-y-2 text-xs animate-in fade-in">
                 <div className="flex items-center justify-between text-[11px]">

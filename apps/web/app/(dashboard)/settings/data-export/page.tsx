@@ -190,10 +190,9 @@ function DataExportContent() {
         const payload =
           importTarget === 'customers'
             ? {
-                name: row.name,
+                fullName: row.name,
                 ...(row.email ? { email: row.email } : {}),
-                ...(row.phone ? { phoneNumber: row.phone } : {}),
-                ...(row.notes ? { notes: row.notes } : {}),
+                ...(row.phone ? { phone: row.phone } : {}),
               }
             : {
                 displayName: row.name,

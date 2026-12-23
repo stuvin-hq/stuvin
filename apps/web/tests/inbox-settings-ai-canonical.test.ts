@@ -14,6 +14,9 @@ vi.mock('@stuvin/auth', () => ({
   checkPermission: vi.fn(async () => state.allowed),
 }))
 vi.mock('@stuvin/ai', () => ({ isAiProviderConfigured: vi.fn(() => state.provider) }))
+vi.mock('@/lib/ai-provider-config', () => ({
+  isStudioAiProviderConfigured: vi.fn(async () => state.provider),
+}))
 vi.mock('@stuvin/db', () => ({
   withTenantContext: vi.fn(async (_id: string, callback: (tx: unknown) => Promise<unknown>) => callback({
     appActivation: { findFirst: vi.fn(async () => state.activated ? { id: 'activation' } : null) },

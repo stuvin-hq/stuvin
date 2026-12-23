@@ -21,21 +21,7 @@ import {
 } from '@phosphor-icons/react'
 import { switchLocale } from '@/lib/locale-client'
 import { getCurrencyOptions, getTimezoneOptions } from '@/lib/i18n-options'
-
-const INDUSTRY_OPTIONS = [
-  { value: 'yoga', labelEn: 'Yoga', labelVi: 'Yoga' },
-  { value: 'pilates', labelEn: 'Pilates', labelVi: 'Pilates' },
-  { value: 'dance', labelEn: 'Dance', labelVi: 'Dance / Khiêu vũ' },
-  { value: 'fitness_gym', labelEn: 'Fitness / Gym', labelVi: 'Fitness / Gym' },
-  { value: 'martial_arts', labelEn: 'Martial Arts', labelVi: 'Võ thuật' },
-  { value: 'boxing', labelEn: 'Boxing / Kickboxing', labelVi: 'Boxing / Kickboxing' },
-  { value: 'swimming', labelEn: 'Swimming', labelVi: 'Bơi lội' },
-  { value: 'climbing', labelEn: 'Climbing', labelVi: 'Leo núi trong nhà' },
-  { value: 'crossfit', labelEn: 'CrossFit', labelVi: 'CrossFit' },
-  { value: 'personal_training', labelEn: 'Personal Training', labelVi: 'Huấn luyện cá nhân (PT)' },
-  { value: 'wellness_spa', labelEn: 'Wellness / Spa', labelVi: 'Wellness / Spa' },
-  { value: 'other', labelEn: 'Other', labelVi: 'Khác' },
-]
+import { STUDIO_INDUSTRY_OPTIONS } from '@/lib/studio-profile-options'
 
 function generateSlug(text: string): string {
   return text
@@ -780,7 +766,7 @@ export default function SetupWizardClient({
                   onChange={(e) => setIndustry(e.target.value)}
                   style={inputStyle}
                 >
-                  {INDUSTRY_OPTIONS.map((opt) => (
+                  {STUDIO_INDUSTRY_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {isVi ? opt.labelVi : opt.labelEn}
                     </option>

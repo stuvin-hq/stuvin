@@ -23,6 +23,8 @@ import {
   Globe,
   ShoppingBag,
   CreditCard,
+  ArrowsLeftRight,
+  ArrowSquareOut,
 } from '@phosphor-icons/react'
 import { formatCurrencyAmount } from '@stuvin/organization/org-preferences'
 import {
@@ -32,6 +34,14 @@ import {
   type StudioTaxConfig,
 } from './public-appointments-view'
 import { PublicStudioHeader } from './public-studio-header'
+import type { PublicStudioViewer } from '@/lib/public-studio-viewer'
+import {
+  normalizeSocialLinksFromBusiness,
+  formatSocialLinkHref,
+  formatSocialDisplayLabel,
+  getSocialPlatformMeta,
+  type StudioSocialLink,
+} from '@/lib/studio-profile-options'
 import { useLocale } from 'next-intl'
 
 interface Teacher {
@@ -97,6 +107,8 @@ export interface PublicStudioData {
     website?: string
     instagram?: string
     facebook?: string
+    socialLinks?: StudioSocialLink[]
+    allowTimezoneSwitch?: boolean
     amenities?: string[]
     timezone: string
     currency: string
@@ -142,6 +154,9 @@ interface CheckoutSuccessData {
 interface PublicStudioPageProps {
   initialData?: PublicStudioData | null
   slug?: string
+  homeHref?: string
+  viewer?: PublicStudioViewer | null
+  embedMode?: 'schedule' | 'memberships'
 }
 
 const MONTH_NAMES_VI = [
@@ -303,7 +318,8 @@ function getOfferingTypeBadge(type: string, isVi: boolean): string {
   }
 }
 
-export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
+export function PublicStudioPage({ initialData, slug, homeHref, viewer = null, embedMode }: PublicStudioPageProps) {
+  const isEmbed = Boolean(embedMode)
   const [data, setData] = useState<PublicStudioData | null>(initialData || null)
   const [loading, setLoading] = useState(!initialData)
 
@@ -326,7 +342,55 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
   }, [cookieLocale, intlLocale, studioLocale])
 
   const studioTimezone = data?.organization?.timezone || initialData?.organization?.timezone || 'Asia/Ho_Chi_Minh'
-  const todayDateString = useMemo(() => getTodayInTimezone(studioTimezone), [studioTimezone])
+  const allowTimezoneSwitch = (data?.organization?.allowTimezoneSwitch ?? initialData?.organization?.allowTimezoneSwitch) !== false
+  const [browserTimezone, setBrowserTimezone] = useState<string | null>(null)
+  const [useLocalTimezone, setUseLocalTimezone] = useState(false)
+
+  useEffect(() => {
+    try {
+      const detected = Intl.DateTimeFormat().resolvedOptions().timeZone
+      if (detected) setBrowserTimezone(detected)
+    } catch {
+      // Ignore environments without Intl timezone detection
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || loading) return
+    const params = new URLSearchParams(window.location.search)
+    const targetSection = params.get('section') || window.location.hash.replace(/^#/, '')
+    if (targetSection !== 'memberships') return
+    const timer = window.setTimeout(() => {
+      document.getElementById('memberships')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 100)
+    return () => window.clearTimeout(timer)
+  }, [loading])
+
+  const canToggleTimezone = allowTimezoneSwitch && Boolean(browserTimezone) && browserTimezone !== studioTimezone
+  const activeTimezone = canToggleTimezone && useLocalTimezone && browserTimezone ? browserTimezone : studioTimezone
+  const todayDateString = useMemo(() => getTodayInTimezone(activeTimezone), [activeTimezone])
+
+  const resolvedSocialLinks = useMemo(() => {
+    const org = data?.organization || initialData?.organization
+    if (!org) return []
+    const normalized = normalizeSocialLinksFromBusiness({
+      socialLinks: org.socialLinks,
+      instagram: org.instagram,
+      facebook: org.facebook,
+    })
+    return normalized
+      .map((item) => {
+        const href = formatSocialLinkHref(item.platform, item.url)
+        if (!href) return null
+        return {
+          ...item,
+          href,
+          meta: getSocialPlatformMeta(item.platform),
+          display: formatSocialDisplayLabel(item.platform, item.url),
+        }
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+  }, [data?.organization, initialData?.organization])
 
   const [selectedDate, setSelectedDate] = useState(() => {
     return initialData?.selectedDate || getTodayInTimezone(initialData?.organization?.timezone || 'Asia/Ho_Chi_Minh')
@@ -688,7 +752,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
 
     const targetDate = filterScope === 'today' ? todayDateString : selectedDate
     const list = (data.sessions || []).filter((s) => {
-      const sessionDate = getLocalDateInTimezone(new Date(s.startsAt), studioTimezone)
+      const sessionDate = getLocalDateInTimezone(new Date(s.startsAt), activeTimezone)
       if (sessionDate !== targetDate) return false
       return filterSession(s)
     })
@@ -702,7 +766,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
     selectedLocationId,
     todayDateString,
     selectedDate,
-    studioTimezone,
+    activeTimezone,
   ])
 
   useEffect(() => {
@@ -754,12 +818,22 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
   }
 
   const timezoneDisplay = useMemo(() => {
-    const tz = data?.organization?.timezone || 'Asia/Ho_Chi_Minh'
+    const tz = activeTimezone || 'Asia/Ho_Chi_Minh'
     if (tz.includes('Ho_Chi_Minh') || tz.includes('Saigon')) {
-      return isVi ? 'Hồ Chí Minh GMT+7' : 'Saigon GMT+7'
+      return isVi ? 'Hồ Chí Minh (GMT+7)' : 'Ho Chi Minh (GMT+7)'
     }
-    return tz.replace('_', ' ')
-  }, [data?.organization?.timezone, isVi])
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        timeZoneName: 'shortOffset',
+      }).formatToParts(new Date())
+      const offset = parts.find((p) => p.type === 'timeZoneName')?.value || ''
+      const city = tz.split('/').pop()?.replace(/_/g, ' ') || tz.replace(/_/g, ' ')
+      return offset ? `${city} (${offset})` : city
+    } catch {
+      return tz.replace(/_/g, ' ')
+    }
+  }, [activeTimezone, isVi])
 
   const renderTagsFilter = () => {
     const allStudioTags = data?.allTags || []
@@ -949,9 +1023,9 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
   }
 
   const renderSessionCard = (session: ClassSessionItem, badgeText?: string) => {
-    const startTimeStr = formatDeterministicTime(session.startsAt, studioTimezone)
-    const endTimeStr = formatDeterministicTime(session.endsAt, studioTimezone)
-    const dateFormatted = formatDeterministicDate(session.startsAt, isVi, studioTimezone)
+    const startTimeStr = formatDeterministicTime(session.startsAt, activeTimezone)
+    const endTimeStr = formatDeterministicTime(session.endsAt, activeTimezone)
+    const dateFormatted = formatDeterministicDate(session.startsAt, isVi, activeTimezone)
     const formattedPrice = formatCurrencyAmount(session.priceAmount, {
       currency: session.currency,
       locale: isVi ? 'vi-VN' : 'en-US',
@@ -1321,64 +1395,70 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
     <div
       suppressHydrationWarning
       style={{
-        minHeight: '100dvh',
-        backgroundColor: '#F8FAFC',
+        minHeight: isEmbed ? 'auto' : '100dvh',
+        backgroundColor: isEmbed ? 'transparent' : '#F8FAFC',
         color: '#111827',
         fontFamily: 'var(--font-inter)',
       }}
     >
-      <PublicStudioHeader
-        studioName={studioName}
-        logoUrl={data?.organization?.logo}
-        slug={data?.organization?.slug || slug}
-      />
-      <div style={{ maxWidth: '820px', margin: '0 auto', padding: '36px 16px 64px' }}>
+      {!isEmbed && (
+        <PublicStudioHeader
+          studioName={studioName}
+          logoUrl={data?.organization?.logo}
+          slug={data?.organization?.slug || slug}
+          homeHref={homeHref}
+          viewer={viewer}
+        />
+      )}
+      <div style={{ maxWidth: isEmbed ? '100%' : '820px', margin: '0 auto', padding: isEmbed ? '12px 12px 24px' : '36px 16px 64px' }}>
         
         {/* Studio Identity Header (Prominent Logo & Title) */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', marginBottom: '28px', gap: '14px', textAlign: 'center' }}>
-          <div
-            style={{
-              width: '88px',
-              height: '88px',
-              borderRadius: '24px',
-              backgroundColor: '#FFFFFF',
-              border: '2px solid #E2E8F0',
-              color: '#6366F1',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 800,
-              fontSize: '32px',
-              fontFamily: 'var(--font-manrope)',
-              overflow: 'hidden',
-              flexShrink: 0,
-              boxShadow: '0 8px 24px -4px rgba(0,0,0,0.08)',
-            }}
-          >
-            {data?.organization?.logo ? (
-              <img
-                src={data.organization.logo}
-                alt={studioName}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none'
-                }}
-              />
-            ) : (
-              studioName.charAt(0).toUpperCase()
-            )}
+        {!isEmbed && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', marginBottom: '28px', gap: '14px', textAlign: 'center' }}>
+            <div
+              style={{
+                width: '88px',
+                height: '88px',
+                borderRadius: '24px',
+                backgroundColor: '#FFFFFF',
+                border: '2px solid #E2E8F0',
+                color: '#6366F1',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 800,
+                fontSize: '32px',
+                fontFamily: 'var(--font-manrope)',
+                overflow: 'hidden',
+                flexShrink: 0,
+                boxShadow: '0 8px 24px -4px rgba(0,0,0,0.08)',
+              }}
+            >
+              {data?.organization?.logo ? (
+                <img
+                  src={data.organization.logo}
+                  alt={studioName}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none'
+                  }}
+                />
+              ) : (
+                studioName.charAt(0).toUpperCase()
+              )}
+            </div>
+            <h1 style={{ fontFamily: 'var(--font-manrope)', fontSize: '26px', fontWeight: 800, margin: 0, color: '#111827', letterSpacing: '-0.02em' }}>
+              {studioName}
+            </h1>
           </div>
-          <h1 style={{ fontFamily: 'var(--font-manrope)', fontSize: '26px', fontWeight: 800, margin: 0, color: '#111827', letterSpacing: '-0.02em' }}>
-            {studioName}
-          </h1>
-        </div>
+        )}
 
         <main
           style={{
             backgroundColor: '#FFFFFF',
-            borderRadius: '24px',
+            borderRadius: isEmbed ? '16px' : '24px',
             border: '1px solid #E5E7EB',
-            padding: '36px 36px 40px',
+            padding: isEmbed ? '20px 20px 24px' : '36px 36px 40px',
             boxShadow: '0 4px 20px -2px rgba(0,0,0,0.03)',
           }}
         >
@@ -1420,14 +1500,14 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 {stripeReturnReceipt.appointment && (
                   <span>
                     <strong>{isVi ? 'Lịch hẹn:' : 'Appointment:'}</strong>{' '}
-                    {formatDeterministicDate(stripeReturnReceipt.appointment.startAt, isVi, studioTimezone)} • {formatDeterministicTime(stripeReturnReceipt.appointment.startAt, studioTimezone)} ({stripeReturnReceipt.appointment.status})
+                    {formatDeterministicDate(stripeReturnReceipt.appointment.startAt, isVi, activeTimezone)} • {formatDeterministicTime(stripeReturnReceipt.appointment.startAt, activeTimezone)} ({stripeReturnReceipt.appointment.status})
                   </span>
                 )}
               </div>
             </div>
           )}
           {/* Top Level Navigation: Class Schedule | Book Appointments | Shop Products (opt-in) */}
-          {(hasAppointmentServices || showShopProductsTab) && (
+          {embedMode !== 'memberships' && (hasAppointmentServices || (showShopProductsTab && !isEmbed)) && (
             <div
               role="tablist"
               aria-label={isVi ? 'Điều hướng trang studio' : 'Studio sections'}
@@ -1485,7 +1565,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                   {isVi ? 'Đặt Lịch Hẹn' : 'Book Appointments'}
                 </button>
               )}
-              {showShopProductsTab && (
+              {showShopProductsTab && !isEmbed && (
                 <button
                   type="button"
                   role="tab"
@@ -1515,11 +1595,107 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
             </div>
           )}
 
-          {activeMainTab === 'appointments' ? (
+          {embedMode === 'memberships' ? (
+            <div id="memberships" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <div>
+                <h1 style={{ fontFamily: 'var(--font-manrope)', fontSize: '24px', fontWeight: 800, margin: '0 0 6px', color: '#111827', letterSpacing: '-0.01em' }}>
+                  {isVi ? `Gói Hội Viên & Thẻ Tập — ${studioName}` : `Memberships & Packs — ${studioName}`}
+                </h1>
+                <p style={{ margin: 0, fontSize: '13.5px', color: '#6B7280' }}>
+                  {isVi
+                    ? 'Chọn gói phù hợp và hoàn tất đăng ký trực tuyến nhanh chóng.'
+                    : 'Choose a membership or class pack and complete checkout online.'}
+                </p>
+              </div>
+              {memberships.length > 0 ? (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+                  {memberships.map((pkg) => (
+                    <div
+                      key={pkg.id}
+                      style={{
+                        border: '1px solid #E5E7EB',
+                        borderRadius: '14px',
+                        padding: '20px',
+                        backgroundColor: '#FFFFFF',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: '14px',
+                      }}
+                    >
+                      <div>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '3px 10px',
+                            borderRadius: '9999px',
+                            backgroundColor: '#EEF2FF',
+                            color: '#4338CA',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            letterSpacing: '0.03em',
+                            marginBottom: '10px',
+                          }}
+                        >
+                          {getOfferingTypeBadge(pkg.type, isVi)}
+                        </span>
+                        <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '17px', fontWeight: 800, margin: '0 0 6px', color: '#111827' }}>
+                          {pkg.name}
+                        </h2>
+                        {pkg.description && (
+                          <p style={{ margin: 0, fontSize: '13px', color: '#6B7280', lineHeight: 1.5 }}>
+                            {pkg.description}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '22px', fontWeight: 800, color: '#4F46E5', fontFamily: 'var(--font-manrope)', marginBottom: '12px' }}>
+                          {formatCurrencyAmount(pkg.price, { currency: pkg.currency, locale: isVi ? 'vi-VN' : 'en-US' })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenOfferingCheckout(pkg)}
+                          style={{
+                            width: '100%',
+                            padding: '10px 16px',
+                            borderRadius: '10px',
+                            backgroundColor: '#4F46E5',
+                            color: '#FFFFFF',
+                            border: 'none',
+                            fontWeight: 700,
+                            fontSize: '13.5px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {isVi ? 'Chọn gói ngay' : 'Purchase now'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: '40px 24px',
+                    textAlign: 'center',
+                    backgroundColor: '#F8FAFC',
+                    borderRadius: '16px',
+                    border: '1px dashed #E5E7EB',
+                    color: '#6B7280',
+                  }}
+                >
+                  <CreditCard size={36} weight="duotone" color="#94A3B8" style={{ marginBottom: '10px' }} />
+                  <p style={{ margin: 0, fontWeight: 600, fontSize: '14.5px', color: '#374151' }}>
+                    {isVi ? 'Studio chưa mở bán gói hội viên hoặc thẻ tập trực tuyến.' : 'No memberships or packs are currently available for online purchase.'}
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : activeMainTab === 'appointments' ? (
             <PublicAppointmentsView
               organizationId={data?.organization?.id || ''}
               studioName={studioName}
-              timezone={data?.organization?.timezone || 'Asia/Ho_Chi_Minh'}
+              timezone={activeTimezone}
               currency={data?.organization?.currency || 'VND'}
               locale={isVi ? 'vi' : 'en'}
               advanceBookingDays={data?.organization?.advanceBookingDays ?? 14}
@@ -1647,23 +1823,38 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
             </div>
           ) : (
             <>
-              {studioBio ? (
+              {!isEmbed && (studioBio ||
+                data?.organization?.address ||
+                data?.organization?.openingHours ||
+                data?.organization?.phone ||
+                data?.organization?.email ||
+                data?.organization?.website ||
+                resolvedSocialLinks.length > 0) ? (
             <div style={{ marginBottom: '28px' }}>
-              <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '28px', fontWeight: 800, margin: '0 0 16px', color: '#111827', letterSpacing: '-0.01em' }}>
-                {isVi ? `Về ${studioName}` : `About ${studioName}`}
-              </h2>
-              <p style={{ fontSize: '14px', lineHeight: '1.6', color: '#4B5563', margin: 0, whiteSpace: 'pre-line' }}>
-                {studioBio}
-              </p>
+              {studioBio && (
+                <>
+                  <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '28px', fontWeight: 800, margin: '0 0 16px', color: '#111827', letterSpacing: '-0.01em' }}>
+                    {isVi ? `Về ${studioName}` : `About ${studioName}`}
+                  </h2>
+                  <p style={{ fontSize: '14px', lineHeight: '1.6', color: '#4B5563', margin: 0, whiteSpace: 'pre-line' }}>
+                    {studioBio}
+                  </p>
+                </>
+              )}
 
               {/* Studio Contact & Info Strip */}
-              {(data?.organization?.address || data?.organization?.openingHours || data?.organization?.phone || data?.organization?.email || data?.organization?.website) && (
+              {(data?.organization?.address ||
+                data?.organization?.openingHours ||
+                data?.organization?.phone ||
+                data?.organization?.email ||
+                data?.organization?.website ||
+                resolvedSocialLinks.length > 0) && (
                 <div
                   style={{
                     display: 'flex',
                     flexWrap: 'wrap',
                     gap: '10px 20px',
-                    marginTop: '14px',
+                    marginTop: studioBio ? '14px' : '0px',
                     padding: '12px 16px',
                     backgroundColor: '#F8FAFC',
                     borderRadius: '12px',
@@ -1713,14 +1904,37 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                       <span>{data.organization.website.replace(/^https?:\/\//, '')}</span>
                     </a>
                   )}
+                  {resolvedSocialLinks.map((social, idx) => (
+                    <a
+                      key={`${social.platform}-${idx}`}
+                      href={social.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '2px 10px',
+                        borderRadius: '9999px',
+                        backgroundColor: '#EEF2FF',
+                        color: '#3730A3',
+                        textDecoration: 'none',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <span>{social.meta.label}:</span>
+                      <span style={{ fontWeight: 500 }}>{social.display}</span>
+                      <ArrowSquareOut size={12} weight="bold" color="#6366F1" />
+                    </a>
+                  ))}
                 </div>
               )}
             </div>
           ) : null}
 
           {/* Purchase Options: Rendered directly below About if available */}
-          {memberships.length > 0 && (
-            <div style={{ marginBottom: '32px' }}>
+          {!isEmbed && memberships.length > 0 && (
+            <div id="memberships" style={{ marginBottom: '32px', scrollMarginTop: '24px' }}>
               <h2 style={{ fontFamily: 'var(--font-manrope)', fontSize: '28px', fontWeight: 800, margin: '0 0 16px', color: '#111827', letterSpacing: '-0.01em' }}>
                 {isVi ? 'Gói Dịch Vụ' : 'Purchase Options'}
               </h2>
@@ -1759,8 +1973,8 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
             {isVi ? 'Lịch Học' : 'Schedule'}
           </h2>
 
-          {/* Centered Timezone Info Pill */}
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
+          {/* Centered Timezone Info Pill (with optional Studio / Local Timezone toggle) */}
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '20px' }}>
             <div
               style={{
                 display: 'inline-flex',
@@ -1772,12 +1986,43 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 backgroundColor: '#FFFFFF',
                 fontSize: '13px',
                 fontWeight: 600,
-                color: '#374151',
+                color: '#3730A3',
                 boxShadow: '0 1px 2px rgba(0,0,0,0.02)',
               }}
             >
-              <Clock size={14} weight="bold" color="#6B7280" />
-              <span>{timezoneDisplay}</span>
+              <Clock size={14} weight="bold" color="#6366F1" />
+              <span style={{ color: '#374151' }}>{timezoneDisplay}</span>
+              {canToggleTimezone && (
+                <button
+                  type="button"
+                  onClick={() => setUseLocalTimezone((prev) => !prev)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    marginLeft: '6px',
+                    padding: '3px 10px',
+                    borderRadius: '9999px',
+                    border: '1px solid #C7D2FE',
+                    backgroundColor: '#EEF2FF',
+                    color: '#4338CA',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <ArrowsLeftRight size={12} weight="bold" />
+                  <span>
+                    {useLocalTimezone
+                      ? isVi
+                        ? 'Giờ Studio'
+                        : 'Studio time'
+                      : isVi
+                        ? 'Giờ của bạn'
+                        : 'My local time'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -2256,10 +2501,10 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                 <>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                     {paginatedSessions.map((session, index) => {
-                      const sessionDayStr = getLocalDateInTimezone(new Date(session.startsAt), studioTimezone)
+                      const sessionDayStr = getLocalDateInTimezone(new Date(session.startsAt), activeTimezone)
                       const prevSessionDayStr =
                         index > 0
-                          ? getLocalDateInTimezone(new Date(paginatedSessions[index - 1]!.startsAt), studioTimezone)
+                          ? getLocalDateInTimezone(new Date(paginatedSessions[index - 1]!.startsAt), activeTimezone)
                           : null
                       const showDateHeader = sessionDayStr !== prevSessionDayStr
 
@@ -2277,7 +2522,7 @@ export function PublicStudioPage({ initialData, slug }: PublicStudioPageProps) {
                                 textTransform: 'uppercase',
                               }}
                             >
-                              {formatDaySectionHeader(session.startsAt, studioTimezone, isVi, todayDateString)}
+                              {formatDaySectionHeader(session.startsAt, activeTimezone, isVi, todayDateString)}
                             </div>
                           )}
                           {renderSessionCard(session)}

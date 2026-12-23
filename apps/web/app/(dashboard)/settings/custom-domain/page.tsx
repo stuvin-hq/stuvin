@@ -93,14 +93,19 @@ export default function CustomDomainSettingsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
+      setErrorMsg(null)
       const res = await fetch(`/api/organization/custom-domains/${id}`, {
         method: 'DELETE',
       })
-      if (!res.ok) throw new Error(isEn ? 'Error deleting domain' : 'Lỗi xóa tên miền')
-      return res.json()
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || (isEn ? 'Error deleting domain' : 'Lỗi xóa tên miền'))
+      return json
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['custom-domains'] })
+    },
+    onError: (err: Error) => {
+      setErrorMsg(err.message)
     },
   })
 

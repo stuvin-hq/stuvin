@@ -431,7 +431,7 @@ export function PublicNavbar() {
 
           {sessionUser ? (
             <>
-              {/* Authenticated Account Menu (Desktop) */}
+              {/* Authenticated Account Menu (Desktop — Compact Avatar Icon Only) */}
               <div ref={accountMenuRef} className="public-navbar-desktop-only" style={{ position: 'relative' }}>
                 <button
                   type="button"
@@ -439,62 +439,63 @@ export function PublicNavbar() {
                     setActiveDropdown(null)
                     setAccountMenuOpen((prev) => !prev)
                   }}
+                  aria-label={sessionUser.name || sessionUser.email || (locale === 'vi' ? 'Tài khoản STUVIN' : 'STUVIN Account')}
+                  title={sessionUser.name ? `${sessionUser.name} (${sessionUser.email})` : sessionUser.email}
                   aria-haspopup="menu"
                   aria-expanded={accountMenuOpen}
                   className="no-min-touch"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '7px',
+                    justifyContent: 'center',
+                    width: '34px',
                     height: '34px',
-                    padding: '0 10px 0 4px',
-                    borderRadius: '999px',
-                    backgroundColor: accountMenuOpen ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.1)',
-                    border: '1px solid rgba(255, 255, 255, 0.18)',
-                    color: 'white',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    fontFamily: 'var(--font-inter)',
+                    padding: 0,
+                    borderRadius: '50%',
+                    backgroundColor: accountMenuOpen ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.12)',
+                    border: accountMenuOpen
+                      ? '1.5px solid var(--brand-mint-500)'
+                      : '1.5px solid rgba(255, 255, 255, 0.22)',
                     cursor: 'pointer',
-                    maxWidth: '170px',
-                    transition: 'background-color 150ms',
+                    flexShrink: 0,
+                    overflow: 'hidden',
+                    transition: 'border-color 150ms, background-color 150ms, transform 150ms',
                   }}
                 >
-                  <span
-                    style={{
-                      width: '26px',
-                      height: '26px',
-                      borderRadius: '50%',
-                      backgroundColor: 'var(--brand-mint-500)',
-                      color: '#0F172A',
-                      fontSize: '11px',
-                      fontWeight: 800,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {userInitials}
-                  </span>
-                  <span
-                    style={{
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {sessionUser.name || sessionUser.email}
-                  </span>
-                  <CaretDown
-                    size={12}
-                    weight="bold"
-                    style={{
-                      flexShrink: 0,
-                      transform: accountMenuOpen ? 'rotate(180deg)' : 'rotate(0)',
-                      transition: 'transform 150ms',
-                    }}
-                  />
+                  {sessionUser.image ? (
+                    <Image
+                      src={sessionUser.image}
+                      alt={sessionUser.name || sessionUser.email || 'STUVIN'}
+                      width={34}
+                      height={34}
+                      unoptimized
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        display: 'block',
+                      }}
+                    />
+                  ) : (
+                    <span
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '50%',
+                        backgroundColor: 'var(--brand-mint-500)',
+                        color: '#0F172A',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        fontFamily: 'var(--font-inter)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {userInitials}
+                    </span>
+                  )}
                 </button>
 
                 {accountMenuOpen && (

@@ -100,6 +100,43 @@ describe('OrganizationService - Tenant Isolation', () => {
     expect(prefs.terminology.preset).toBe('yoga_center')
   })
 
+  it('prefers top-level Organization columns over legacy settings JSON in getPreferences', async () => {
+    const mockOrg = {
+      id: 'org_top',
+      country: 'JP',
+      locale: 'en-US',
+      timezone: 'Asia/Tokyo',
+      currency: 'JPY',
+      dateFormat: 'YYYY-MM-DD',
+      timeFormat: '24h',
+      terminologyPreset: 'pilates_studio',
+      settings: {
+        country: 'VN',
+        dateFormat: 'DD/MM/YYYY',
+        timeFormat: '12h',
+        terminologyPreset: 'fitness_studio',
+      },
+    }
+
+    vi.mocked(prisma.organization.findUnique).mockResolvedValueOnce(mockOrg as never)
+
+    const prefs = await OrganizationService.getPreferences('org_top')
+
+    expect(prisma.organization.findUnique).toHaveBeenCalledWith({
+      where: { id: 'org_top', deletedAt: null },
+      select: expect.objectContaining({
+        country: true,
+        dateFormat: true,
+        timeFormat: true,
+        terminologyPreset: true,
+      }),
+    })
+    expect(prefs.country).toBe('JP')
+    expect(prefs.dateFormat).toBe('YYYY-MM-DD')
+    expect(prefs.timeFormat).toBe('24h')
+    expect(prefs.terminology.preset).toBe('pilates_studio')
+  })
+
   it('should update preferences specifically for the requested organization', async () => {
     vi.mocked(prisma.organization.update).mockResolvedValueOnce({} as never)
     vi.mocked(prisma.organization.findUnique).mockResolvedValueOnce({

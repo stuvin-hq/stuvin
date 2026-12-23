@@ -5,7 +5,10 @@ const generateReply = vi.hoisted(() => vi.fn(async () => ({
   suggestedReply: 'Studio sẽ kiểm tra và phản hồi thông tin đã xác minh.',
   intent: 'GENERAL', confidence: 0.95, needsHuman: false, matchedFaq: null,
 })))
-vi.mock('@stuvin/ai', () => ({ AiService: class { generateInboxReply = generateReply } }))
+vi.mock('@stuvin/ai', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@stuvin/ai')>()),
+  AiService: class { generateInboxReply = generateReply },
+}))
 import {
   executeAiAutoReply,
   getStudioAiAgentSettings,
@@ -40,6 +43,8 @@ describe.skipIf(!isolatedDatabase)('AI agent uses only verified studio knowledge
   afterAll(async () => {
     await db.inboxMessage.deleteMany({ where: { organizationId } })
     await db.inboxConversation.deleteMany({ where: { organizationId } })
+    await db.tenantPurchasedAddon.deleteMany({ where: { organizationId } })
+    await db.platformSubscription.deleteMany({ where: { organizationId } })
     await db.appActivation.deleteMany({ where: { organizationId } })
     await db.customerProfile.deleteMany({ where: { organizationId } })
     if (userId) await db.user.deleteMany({ where: { id: userId } })
@@ -83,6 +88,11 @@ describe.skipIf(!isolatedDatabase)('AI agent uses only verified studio knowledge
       idempotencyKey: `ai_inbound_${organizationId}`, payloadHash: 'inbound',
     } })).id
     await db.organization.update({ where: { id: organizationId }, data: { planTier: 'STARTER' } })
+    const now = new Date()
+    await db.platformSubscription.create({ data: {
+      organizationId, planTier: 'STARTER', status: 'ACTIVE',
+      currentPeriodStart: now, currentPeriodEnd: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+    } })
     await db.tenantPurchasedAddon.create({ data: {
       organizationId, addonKey: 'addon_ai_assistant', resourceKey: 'ai_assistant', quantity: 1, unitPrice: 149000, status: 'ACTIVE',
     } })

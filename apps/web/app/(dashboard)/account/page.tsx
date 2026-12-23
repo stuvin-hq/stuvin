@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { Suspense, useState, useEffect, useRef } from 'react'
 import { useLocale } from 'next-intl'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Info,
   Check,
@@ -82,14 +82,28 @@ const DATE_TIME_PREVIEWS = {
   },
 }
 
-export default function UserAccountPage() {
+function UserAccountPageContent() {
   const currentLocale = useLocale()
   const isEn = currentLocale === 'en'
 
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const activeTab = searchParams.get('tab')
+  const isSecurityHighlighted = activeTab === 'security'
   const queryClient = useQueryClient()
   const { data: sessionData } = authClient.useSession()
   const user = sessionData?.user
+
+  useEffect(() => {
+    if (activeTab !== 'security') return
+    const timer = window.setTimeout(() => {
+      document.getElementById('account-security-section')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      })
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [activeTab])
 
   // Profile Form States
   const [firstName, setFirstName] = useState('')
@@ -1424,10 +1438,15 @@ export default function UserAccountPage() {
         style={{
           marginTop: '24px',
           backgroundColor: 'var(--color-surface, #FFFFFF)',
-          border: '1px solid var(--color-border, #E2E8F0)',
+          border: isSecurityHighlighted
+            ? '2px solid var(--brand-primary, #4F46E5)'
+            : '1px solid var(--color-border, #E2E8F0)',
           borderRadius: '12px',
           padding: '20px 24px',
-          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.04)',
+          boxShadow: isSecurityHighlighted
+            ? '0 0 0 4px rgba(79, 70, 229, 0.12)'
+            : '0 1px 3px rgba(0, 0, 0, 0.04)',
+          scrollMarginTop: '24px',
           display: 'flex',
           flexDirection: 'column',
           gap: '16px',
@@ -1809,5 +1828,13 @@ export default function UserAccountPage() {
         </div>
       )}
     </div>
+  )
+}
+
+export default function UserAccountPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: '48px', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading...</div>}>
+      <UserAccountPageContent />
+    </Suspense>
   )
 }

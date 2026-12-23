@@ -53,13 +53,25 @@ export async function POST(request: NextRequest) {
     await requireQuota(webCtx.organizationId, 'active_students')
 
     const body = await request.json()
+    const fullName = typeof body.fullName === 'string' && body.fullName.trim()
+      ? body.fullName.trim()
+      : typeof body.name === 'string' && body.name.trim()
+        ? body.name.trim()
+        : ''
+
+    if (!fullName) {
+      return NextResponse.json(
+        { error: 'Họ và tên khách hàng không được để trống', code: 'VALIDATION_ERROR' },
+        { status: 400 },
+      )
+    }
 
     const customer = await CustomerProfileService.createProfile({
       organizationId: webCtx.organizationId,
-      fullName: body.fullName,
+      fullName,
       preferredName: body.preferredName || undefined,
       email: body.email || undefined,
-      phone: body.phone || undefined,
+      phone: body.phone || body.phoneNumber || undefined,
       dateOfBirth: body.dateOfBirth ? new Date(body.dateOfBirth) : undefined,
       gender: body.gender || undefined,
       code: body.code || undefined,

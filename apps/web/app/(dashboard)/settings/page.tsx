@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, Suspense } from 'react'
+import { useState, useEffect, useRef, useMemo, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale } from 'next-intl'
@@ -29,11 +29,31 @@ import {
   CheckCircle,
   WarningCircle,
   Robot,
+  Plus,
+  Trash,
   type Icon,
 } from '@phosphor-icons/react'
 import { DEFAULT_ORG_PREFERENCES, type TerminologyPreset } from '@stuvin/organization/organization-types'
 import { TERMINOLOGY_PRESETS } from '@stuvin/organization/org-preferences'
 import { compressLogoImage } from '@/lib/image-compress'
+import {
+  getCountryOptions,
+  getCountryDialInfo,
+  normalizeCountryCode,
+  getCurrencyOptions,
+  getTimezoneOptions,
+} from '@/lib/i18n-options'
+import {
+  STUDIO_INDUSTRY_OPTIONS,
+  normalizeIndustryValue,
+  SOCIAL_PLATFORM_OPTIONS,
+  normalizeSocialLinksFromBusiness,
+  extractLegacySocialFields,
+  getSocialPlatformMeta,
+  normalizeCheckoutLanguage,
+  type SocialPlatform,
+  type StudioSocialLink,
+} from '@/lib/studio-profile-options'
 import { AiAgentSettingsSection } from './components/ai-agent-settings-section'
 import { LocationsSettingsSection } from './components/locations-settings-section'
 import { StripeMerchantSettingsSection } from './components/stripe-merchant-settings-section'
@@ -232,33 +252,27 @@ const SETTINGS_CATEGORIES_GRID: SettingCategoryItem[] = [
   },
 ]
 
-const COUNTRY_DIAL_MAP = {
-  VN: { flag: '🇻🇳', dial: '+84', name: 'Viet Nam', nameVi: 'Việt Nam' },
-  US: { flag: '🇺🇸', dial: '+1', name: 'United States', nameVi: 'Hoa Kỳ' },
-  SG: { flag: '🇸🇬', dial: '+65', name: 'Singapore', nameVi: 'Singapore' },
-  JP: { flag: '🇯🇵', dial: '+81', name: 'Japan', nameVi: 'Nhật Bản' },
-  DE: { flag: '🇩🇪', dial: '+49', name: 'Germany', nameVi: 'Đức' },
-  AU: { flag: '🇦🇺', dial: '+61', name: 'Australia', nameVi: 'Úc' },
-  GB: { flag: '🇬🇧', dial: '+44', name: 'United Kingdom', nameVi: 'Vương quốc Anh' },
-  CA: { flag: '🇨🇦', dial: '+1', name: 'Canada', nameVi: 'Canada' },
-} as const
-
-function getCountryDial(c: string): { flag: string; dial: string; name: string; nameVi: string } {
-  const upper = (c || '').toUpperCase()
-  if (upper.includes('VN') || upper.includes('VIET')) return COUNTRY_DIAL_MAP.VN
-  if (upper.includes('US') || upper.includes('UNITED STATES')) return COUNTRY_DIAL_MAP.US
-  if (upper.includes('SG') || upper.includes('SINGAPORE')) return COUNTRY_DIAL_MAP.SG
-  if (upper.includes('JP') || upper.includes('JAPAN')) return COUNTRY_DIAL_MAP.JP
-  if (upper.includes('DE') || upper.includes('GERMANY')) return COUNTRY_DIAL_MAP.DE
-  if (upper.includes('AU') || upper.includes('AUSTRALIA')) return COUNTRY_DIAL_MAP.AU
-  if (upper.includes('GB') || upper.includes('UNITED KINGDOM') || upper.includes('UK')) return COUNTRY_DIAL_MAP.GB
-  if (upper.includes('CA') || upper.includes('CANADA')) return COUNTRY_DIAL_MAP.CA
-  return COUNTRY_DIAL_MAP.VN
-}
-
 function SettingsPageContent() {
   const localeFromIntl = useLocale()
   const isEn = localeFromIntl === 'en'
+  const optionLocale: 'en' | 'vi' = isEn ? 'en' : 'vi'
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  const countryOptions = useMemo(
+    () => (mounted ? getCountryOptions(optionLocale) : { recommended: [], all: [] }),
+    [mounted, optionLocale],
+  )
+  const currencyOptions = useMemo(
+    () => (mounted ? getCurrencyOptions(optionLocale) : { recommended: [], all: [] }),
+    [mounted, optionLocale],
+  )
+  const timezoneOptions = useMemo(
+    () => (mounted ? getTimezoneOptions(optionLocale) : { recommended: [], all: [] }),
+    [mounted, optionLocale],
+  )
 
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -380,17 +394,41 @@ function SettingsPageContent() {
   const [studioBio, setStudioBio] = useState('')
   const [studioPhone, setStudioPhone] = useState('')
   const [studioEmail, setStudioEmail] = useState('')
-  const [country, setCountry] = useState(orgDataAny?.country || DEFAULT_ORG_PREFERENCES.country)
+  const [country, setCountry] = useState(() =>
+    normalizeCountryCode(orgDataAny?.country || DEFAULT_ORG_PREFERENCES.country),
+  )
   const [timezone, setTimezone] = useState(orgData?.timezone || DEFAULT_ORG_PREFERENCES.timezone)
   const [currency, setCurrency] = useState(orgData?.currency || DEFAULT_ORG_PREFERENCES.currency)
   const [dateFormat, setDateFormat] = useState<string>(DEFAULT_ORG_PREFERENCES.dateFormat)
   const [terminologyPreset, setTerminologyPreset] = useState<TerminologyPreset>('fitness_studio')
   const [industry, setIndustry] = useState('')
   const [websiteUrl, setWebsiteUrl] = useState('')
-  const [instagramHandle, setInstagramHandle] = useState('')
+  const [socialLinks, setSocialLinks] = useState<StudioSocialLink[]>([])
+  const [newSocialPlatform, setNewSocialPlatform] = useState<SocialPlatform>('instagram')
+  const [newSocialUrl, setNewSocialUrl] = useState('')
   const [allowTimezoneSwitch, setAllowTimezoneSwitch] = useState(true)
   const [showShopProductsTab, setShowShopProductsTab] = useState(false)
   const [checkoutLanguage, setCheckoutLanguage] = useState('vi-VN')
+
+  const activeCountryDial = useMemo(
+    () => getCountryDialInfo(country, optionLocale),
+    [country, optionLocale],
+  )
+
+  const handleAddSocialLink = () => {
+    const trimmed = newSocialUrl.trim()
+    if (!trimmed) return
+    setSocialLinks((prev) => {
+      const exists = prev.some(
+        (item) =>
+          item.platform === newSocialPlatform &&
+          item.url.trim().toLowerCase() === trimmed.toLowerCase(),
+      )
+      if (exists) return prev
+      return [...prev, { platform: newSocialPlatform, url: trimmed }]
+    })
+    setNewSocialUrl('')
+  }
 
   const [infoSaveSuccess, setInfoSaveSuccess] = useState(false)
   const [generalSaveSuccess, setGeneralSaveSuccess] = useState(false)
@@ -490,7 +528,7 @@ function SettingsPageContent() {
     if (orgDataAny) {
       setStudioName(orgDataAny.name || '')
       setStudioLogo(orgDataAny.logo || '')
-      setCountry(orgDataAny.country || 'VN')
+      setCountry(normalizeCountryCode(orgDataAny.country || DEFAULT_ORG_PREFERENCES.country))
       setTimezone(orgDataAny.timezone || 'Asia/Ho_Chi_Minh')
       setCurrency(orgDataAny.currency || DEFAULT_ORG_PREFERENCES.currency)
       if (orgDataAny.dateFormat) setDateFormat(orgDataAny.dateFormat)
@@ -501,15 +539,15 @@ function SettingsPageContent() {
       setStudioBio((business.bio as string) || (business.description as string) || '')
       setStudioPhone((business.phone as string) || '')
       setStudioEmail((business.email as string) || '')
-      setIndustry((business.industry as string) || '')
+      setIndustry(normalizeIndustryValue(business.industry))
       setWebsiteUrl((business.website as string) || '')
-      setInstagramHandle((business.instagram as string) || '')
+      setSocialLinks(normalizeSocialLinksFromBusiness(business))
       if (business.allowTimezoneSwitch !== undefined) {
         setAllowTimezoneSwitch(Boolean(business.allowTimezoneSwitch))
       }
       const storefront = (typeof orgSettings.storefront === 'object' && orgSettings.storefront !== null ? orgSettings.storefront : {}) as Record<string, unknown>
       setShowShopProductsTab(storefront.showShopProducts === true)
-      setCheckoutLanguage((business.checkoutLanguage as string) || orgDataAny.locale || 'vi-VN')
+      setCheckoutLanguage(normalizeCheckoutLanguage((business.checkoutLanguage as string) || orgDataAny.locale))
 
       const offeringsCfg = (typeof orgSettings.offerings === 'object' && orgSettings.offerings !== null ? orgSettings.offerings : {}) as Record<string, unknown>
       if (typeof offeringsCfg.advanceBookingDays === 'number') setAdvanceBookingDays(offeringsCfg.advanceBookingDays)
@@ -627,6 +665,8 @@ function SettingsPageContent() {
       setOfferingsSaveSuccess(true)
       setTimeout(() => setOfferingsSaveSuccess(false), 3000)
     },
+    onError: (err: Error) =>
+      showNotice('error', err.message || (isEn ? 'Failed to save booking & waitlist rules' : 'Không thể lưu quy tắc đặt lịch & danh sách chờ')),
   })
 
   const saveMessagingTriggersMutation = useMutation({
@@ -644,6 +684,8 @@ function SettingsPageContent() {
       setMessagingSaveSuccess(true)
       setTimeout(() => setMessagingSaveSuccess(false), 3000)
     },
+    onError: (err: Error) =>
+      showNotice('error', err.message || (isEn ? 'Failed to save notification triggers' : 'Không thể lưu kịch bản thông báo tự động')),
   })
 
   // Studio Logo Upload state
@@ -773,30 +815,54 @@ function SettingsPageContent() {
 
   const saveGeneralMutation = useMutation({
     mutationFn: async () => {
-      return apiClient.organization.update({
+      const normalizedCountry = normalizeCountryCode(country)
+      const normalizedCheckoutLang = normalizeCheckoutLanguage(checkoutLanguage)
+      const normalizedIndustry = normalizeIndustryValue(industry)
+      const pendingUrl = newSocialUrl.trim()
+      const mergedSocialLinks: StudioSocialLink[] = [
+        ...socialLinks
+          .map((item) => ({ platform: item.platform, url: item.url.trim() }))
+          .filter((item) => item.url.length > 0),
+        ...(pendingUrl &&
+        !socialLinks.some(
+          (item) =>
+            item.platform === newSocialPlatform &&
+            item.url.trim().toLowerCase() === pendingUrl.toLowerCase(),
+        )
+          ? [{ platform: newSocialPlatform, url: pendingUrl }]
+          : []),
+      ]
+      const legacySocials = extractLegacySocialFields(mergedSocialLinks)
+
+      const result = await apiClient.organization.update({
         ...(studioName.trim() ? { name: studioName.trim() } : {}),
-        country,
+        country: normalizedCountry,
         currency,
         timezone,
-        locale: checkoutLanguage,
+        locale: normalizedCheckoutLang,
         settings: {
           business: {
             bio: studioBio,
             email: studioEmail.trim(),
             phone: studioPhone,
-            industry,
-            website: websiteUrl,
-            instagram: instagramHandle,
+            industry: normalizedIndustry,
+            website: websiteUrl.trim(),
+            instagram: legacySocials.instagram,
+            facebook: legacySocials.facebook,
+            socialLinks: mergedSocialLinks,
             allowTimezoneSwitch,
-            checkoutLanguage,
+            checkoutLanguage: normalizedCheckoutLang,
           },
           storefront: {
             showShopProducts: showShopProductsTab,
           },
         },
       })
+      return { result, mergedSocialLinks }
     },
-    onSuccess: () => {
+    onSuccess: ({ mergedSocialLinks }) => {
+      setSocialLinks(mergedSocialLinks)
+      setNewSocialUrl('')
       queryClient.invalidateQueries({ queryKey: ['organization'] })
       setGeneralSaveSuccess(true)
       setTimeout(() => setGeneralSaveSuccess(false), 3000)
@@ -1045,63 +1111,73 @@ function SettingsPageContent() {
   return (
     <div style={{ maxWidth: '1080px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px', padding: '8px 0 64px' }}>
       {/* Header with Back arrow button matching STUVIN */}
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: '8px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
         <button
           type="button"
           onClick={() => router.push('/settings')}
+          aria-label={isEn ? 'Back to Settings' : 'Quay lại Cài đặt'}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '10px',
+            justifyContent: 'center',
             background: 'none',
             border: 'none',
-            padding: '4px 0',
+            padding: '4px',
+            borderRadius: '8px',
+            cursor: 'pointer',
+            color: 'var(--text-primary, #111827)',
+          }}
+        >
+          <ArrowLeft size={22} weight="bold" />
+        </button>
+        <h1
+          onClick={() => router.push('/settings')}
+          style={{
+            margin: 0,
             cursor: 'pointer',
             color: 'var(--text-primary, #111827)',
             fontSize: '20px',
             fontWeight: 700,
             fontFamily: 'var(--font-manrope, inherit)',
+            lineHeight: 1.25,
           }}
         >
-          <ArrowLeft size={22} weight="bold" />
-          <span>
-            {currentTab === 'info'
-              ? (isEn ? 'Your account - Info' : 'Tài khoản của bạn - Thông tin')
-              : currentTab === 'general' || currentTab === 'account'
-              ? (isEn ? 'General setup' : 'Thiết lập tổng quan')
-              : currentTab === 'wording'
-              ? (isEn ? 'Wording customizations' : 'Tùy chỉnh thuật ngữ')
-              : currentTab === 'locations'
-              ? (isEn ? 'Locations, Rooms & Spot Scheduling' : 'Cơ sở, Phòng tập & Đặt vị trí')
-              : currentTab === 'team'
-              ? (isEn ? 'Team Invitations & Access' : 'Lời mời đội ngũ & Phân quyền')
-              : currentTab === 'customers'
-              ? (isEn ? 'Customer Tags & Custom Fields' : 'Nhãn & Trường thông tin Khách hàng')
-              : currentTab === 'offerings'
-              ? (isEn ? 'Booking, Waitlist & Price Rules' : 'Quy tắc Đặt lịch, Danh sách chờ & Giá')
-              : currentTab === 'payments'
-              ? (isEn ? 'Payments, Gateways & E-Invoice' : 'Thanh toán, Cổng nhận tiền & Hóa đơn điện tử')
-              : currentTab === 'taxes'
-              ? (isEn ? 'Taxes, Tipping & Sale Documents' : 'Thuế, Tiền tip & Mẫu chứng từ')
-              : currentTab === 'policies'
-              ? (isEn ? 'Freeze & Cancellation Policies' : 'Chính sách Bảo lưu & Hủy lịch')
-              : currentTab === 'waivers'
-              ? (isEn ? 'Agreements, Waivers & Privacy Policy' : 'Điều khoản Miễn trừ & Quyền riêng tư')
-              : currentTab === 'embeds'
-              ? (isEn ? 'Website Embeds & Plugin Widgets' : 'Mã nhúng Lịch & Widget Website')
-              : currentTab === 'messaging'
-              ? (isEn ? 'Automated Notification Triggers' : 'Kịch bản Thông báo Tự động')
-              : currentTab === 'ai-agent'
-              ? (isEn ? 'AI Support Agent' : 'Trợ lý AI CSKH (AI Support Agent)')
-              : currentTab === 'attendance'
-              ? (isEn ? 'Attendance & Self Check-in Kiosk' : 'Điểm danh & Kiosk tự check-in')
-              : currentTab === 'media'
-              ? (isEn ? 'On-Demand Video & Certificates' : 'Video theo yêu cầu & Chứng chỉ')
-              : currentTab === 'developer'
-              ? (isEn ? 'STUVIN API, Webhooks & Integrations' : 'STUVIN API, Webhooks & Tích hợp')
-              : (isEn ? 'Back to Settings' : 'Quay lại Cài đặt')}
-          </span>
-        </button>
+          {currentTab === 'info'
+            ? (isEn ? 'Your account - Info' : 'Tài khoản của bạn - Thông tin')
+            : currentTab === 'general' || currentTab === 'account'
+            ? (isEn ? 'General setup' : 'Thiết lập tổng quan')
+            : currentTab === 'wording'
+            ? (isEn ? 'Wording customizations' : 'Tùy chỉnh thuật ngữ')
+            : currentTab === 'locations'
+            ? (isEn ? 'Locations, Rooms & Spot Scheduling' : 'Cơ sở, Phòng tập & Đặt vị trí')
+            : currentTab === 'team'
+            ? (isEn ? 'Team Invitations & Access' : 'Lời mời đội ngũ & Phân quyền')
+            : currentTab === 'customers'
+            ? (isEn ? 'Customer Tags & Custom Fields' : 'Nhãn & Trường thông tin Khách hàng')
+            : currentTab === 'offerings'
+            ? (isEn ? 'Booking, Waitlist & Price Rules' : 'Quy tắc Đặt lịch, Danh sách chờ & Giá')
+            : currentTab === 'payments'
+            ? (isEn ? 'Payments, Gateways & E-Invoice' : 'Thanh toán, Cổng nhận tiền & Hóa đơn điện tử')
+            : currentTab === 'taxes'
+            ? (isEn ? 'Taxes, Tipping & Sale Documents' : 'Thuế, Tiền tip & Mẫu chứng từ')
+            : currentTab === 'policies'
+            ? (isEn ? 'Freeze & Cancellation Policies' : 'Chính sách Bảo lưu & Hủy lịch')
+            : currentTab === 'waivers'
+            ? (isEn ? 'Agreements, Waivers & Privacy Policy' : 'Điều khoản Miễn trừ & Quyền riêng tư')
+            : currentTab === 'embeds'
+            ? (isEn ? 'Website Embeds & Plugin Widgets' : 'Mã nhúng Lịch & Widget Website')
+            : currentTab === 'messaging'
+            ? (isEn ? 'Automated Notification Triggers' : 'Kịch bản Thông báo Tự động')
+            : currentTab === 'ai-agent'
+            ? (isEn ? 'AI Support Agent' : 'Trợ lý AI CSKH (AI Support Agent)')
+            : currentTab === 'attendance'
+            ? (isEn ? 'Attendance & Self Check-in Kiosk' : 'Điểm danh & Kiosk tự check-in')
+            : currentTab === 'media'
+            ? (isEn ? 'On-Demand Video & Certificates' : 'Video theo yêu cầu & Chứng chỉ')
+            : currentTab === 'developer'
+            ? (isEn ? 'STUVIN API, Webhooks & Integrations' : 'STUVIN API, Webhooks & Tích hợp')
+            : (isEn ? 'Back to Settings' : 'Quay lại Cài đặt')}
+        </h1>
       </div>
 
       {settingsNotice && (
@@ -1531,8 +1607,8 @@ function SettingsPageContent() {
                     userSelect: 'none',
                   }}
                 >
-                  <span>{getCountryDial(country).flag}</span>
-                  <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)' }}>{getCountryDial(country).dial}</span>
+                  <span>{activeCountryDial.flag}</span>
+                  <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-secondary)' }}>{activeCountryDial.dial}</span>
                 </div>
                 <input
                   type="tel"
@@ -1575,13 +1651,27 @@ function SettingsPageContent() {
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                <option value="USD">USD ($)</option>
-                <option value="VND">VND (₫)</option>
-                <option value="EUR">EUR (€)</option>
-                <option value="SGD">SGD ($)</option>
-                <option value="JPY">JPY (¥)</option>
-                <option value="GBP">GBP (£)</option>
-                <option value="AUD">AUD ($)</option>
+                {!currencyOptions.recommended.some((opt) => opt.value === currency) &&
+                  !currencyOptions.all.some((opt) => opt.value === currency) &&
+                  currency && <option value={currency}>{currency}</option>}
+                {mounted && (
+                  <>
+                    <optgroup label={isEn ? 'Popular Currencies' : 'Tiền tệ phổ biến'}>
+                      {currencyOptions.recommended.map((opt) => (
+                        <option key={`rec-curr-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={isEn ? 'All World Currencies' : 'Tất cả tiền tệ thế giới'}>
+                      {currencyOptions.all.map((opt) => (
+                        <option key={`all-curr-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                )}
               </select>
             </div>
 
@@ -1639,15 +1729,11 @@ function SettingsPageContent() {
                 }}
               >
                 <option value="">{isEn ? 'Not selected' : 'Chưa chọn'}</option>
-                <option value="Dance">Dance</option>
-                <option value="Pilates">Pilates</option>
-                <option value="Yoga">Yoga</option>
-                <option value="Fitness">Fitness</option>
-                <option value="Martial Arts">Martial arts</option>
-                <option value="Gym / Health club">Gym / Health club</option>
-                <option value="Personal training">Personal training</option>
-                <option value="Wellness / Spa">Wellness / Spa</option>
-                <option value="Other">Other</option>
+                {STUDIO_INDUSTRY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {isEn ? opt.labelEn : opt.labelVi}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -1670,14 +1756,27 @@ function SettingsPageContent() {
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                <option value="VN">{isEn ? 'Viet Nam' : 'Việt Nam'}</option>
-                <option value="US">{isEn ? 'United States' : 'Hoa Kỳ'}</option>
-                <option value="SG">Singapore</option>
-                <option value="JP">{isEn ? 'Japan' : 'Nhật Bản'}</option>
-                <option value="DE">{isEn ? 'Germany' : 'Đức'}</option>
-                <option value="AU">{isEn ? 'Australia' : 'Úc'}</option>
-                <option value="GB">{isEn ? 'United Kingdom' : 'Vương quốc Anh'}</option>
-                <option value="CA">{isEn ? 'Canada' : 'Canada'}</option>
+                {!countryOptions.recommended.some((opt) => opt.code === country) &&
+                  !countryOptions.all.some((opt) => opt.code === country) &&
+                  country && <option value={country}>{country}</option>}
+                {mounted && (
+                  <>
+                    <optgroup label={isEn ? 'Popular Countries' : 'Quốc gia phổ biến'}>
+                      {countryOptions.recommended.map((opt) => (
+                        <option key={`rec-country-${opt.code}`} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={isEn ? 'All Countries & Regions' : 'Tất cả quốc gia & vùng lãnh thổ'}>
+                      {countryOptions.all.map((opt) => (
+                        <option key={`all-country-${opt.code}`} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                )}
               </select>
             </div>
 
@@ -1690,7 +1789,7 @@ function SettingsPageContent() {
                 type="text"
                 value={websiteUrl}
                 onChange={(e) => setWebsiteUrl(e.target.value)}
-                placeholder="stuvin.com"
+                placeholder="https://yourstudio.com"
                 style={{
                   width: '100%',
                   maxWidth: '460px',
@@ -1705,28 +1804,190 @@ function SettingsPageContent() {
               />
             </div>
 
-            {/* Instagram */}
+            {/* Social Media Links */}
             <div>
               <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                Instagram
+                {isEn ? 'Social Media Links' : 'Mạng xã hội (Social Links)'}
               </label>
-              <input
-                type="text"
-                value={instagramHandle}
-                onChange={(e) => setInstagramHandle(e.target.value)}
-                placeholder="yourstudio"
-                style={{
-                  width: '100%',
-                  maxWidth: '460px',
-                  padding: '9px 12px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-strong)',
-                  backgroundColor: 'var(--bg-surface)',
-                  fontSize: '14px',
-                  outline: 'none',
-                  color: 'var(--text-primary)',
-                }}
-              />
+              <p style={{ fontSize: '12.5px', color: 'var(--text-muted)', margin: '0 0 10px' }}>
+                {isEn
+                  ? 'Add your studio social channels. These appear on your public booking page.'
+                  : 'Thêm các kênh mạng xã hội của studio để hiển thị trên trang đặt lịch công khai.'}
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: '620px' }}>
+                {socialLinks.map((item, idx) => {
+                  const meta = getSocialPlatformMeta(item.platform)
+                  return (
+                    <div
+                      key={`${item.platform}-${idx}`}
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: '8px',
+                      }}
+                    >
+                      <select
+                        aria-label={isEn ? 'Social platform' : 'Nền tảng mạng xã hội'}
+                        value={item.platform}
+                        onChange={(e) => {
+                          const nextPlatform = e.target.value as SocialPlatform
+                          setSocialLinks((prev) =>
+                            prev.map((row, rowIdx) =>
+                              rowIdx === idx ? { ...row, platform: nextPlatform } : row,
+                            ),
+                          )
+                        }}
+                        style={{
+                          width: '165px',
+                          flexShrink: 0,
+                          padding: '9px 10px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-strong)',
+                          fontSize: '13.5px',
+                          color: 'var(--text-primary)',
+                          backgroundColor: 'var(--bg-surface)',
+                        }}
+                      >
+                        {SOCIAL_PLATFORM_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={item.url}
+                        onChange={(e) => {
+                          const nextUrl = e.target.value
+                          setSocialLinks((prev) =>
+                            prev.map((row, rowIdx) =>
+                              rowIdx === idx ? { ...row, url: nextUrl } : row,
+                            ),
+                          )
+                        }}
+                        placeholder={isEn ? meta.placeholderEn : meta.placeholderVi}
+                        style={{
+                          flex: '1 1 220px',
+                          minWidth: '180px',
+                          padding: '9px 12px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-strong)',
+                          backgroundColor: 'var(--bg-surface)',
+                          fontSize: '14px',
+                          outline: 'none',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSocialLinks((prev) => prev.filter((_, rowIdx) => rowIdx !== idx))}
+                        aria-label={isEn ? `Remove ${meta.label}` : `Xóa ${meta.label}`}
+                        title={isEn ? 'Remove' : 'Xóa'}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: '36px',
+                          height: '36px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-default)',
+                          backgroundColor: 'var(--bg-surface)',
+                          color: 'var(--text-muted)',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Trash size={16} />
+                      </button>
+                    </div>
+                  )
+                })}
+
+                {/* Add new social link row */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: '8px',
+                    marginTop: socialLinks.length > 0 ? '4px' : '0px',
+                  }}
+                >
+                  <select
+                    aria-label={isEn ? 'Select social platform to add' : 'Chọn mạng xã hội để thêm'}
+                    value={newSocialPlatform}
+                    onChange={(e) => setNewSocialPlatform(e.target.value as SocialPlatform)}
+                    style={{
+                      width: '165px',
+                      flexShrink: 0,
+                      padding: '9px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-strong)',
+                      fontSize: '13.5px',
+                      color: 'var(--text-primary)',
+                      backgroundColor: 'var(--bg-surface)',
+                    }}
+                  >
+                    {SOCIAL_PLATFORM_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={newSocialUrl}
+                    onChange={(e) => setNewSocialUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        handleAddSocialLink()
+                      }
+                    }}
+                    placeholder={
+                      isEn
+                        ? getSocialPlatformMeta(newSocialPlatform).placeholderEn
+                        : getSocialPlatformMeta(newSocialPlatform).placeholderVi
+                    }
+                    style={{
+                      flex: '1 1 220px',
+                      minWidth: '180px',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-strong)',
+                      backgroundColor: 'var(--bg-surface)',
+                      fontSize: '14px',
+                      outline: 'none',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddSocialLink}
+                    disabled={!newSocialUrl.trim()}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '9px 14px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--brand-primary)',
+                      backgroundColor: newSocialUrl.trim() ? 'var(--brand-primary)' : 'var(--bg-surface-muted)',
+                      color: newSocialUrl.trim() ? '#FFFFFF' : 'var(--text-muted)',
+                      fontSize: '13.5px',
+                      fontWeight: 600,
+                      cursor: newSocialUrl.trim() ? 'pointer' : 'not-allowed',
+                      flexShrink: 0,
+                      opacity: newSocialUrl.trim() ? 1 : 0.7,
+                    }}
+                  >
+                    <Plus size={15} weight="bold" />
+                    <span>{isEn ? 'Add' : 'Thêm'}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1771,16 +2032,27 @@ function SettingsPageContent() {
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                <option value="Asia/Ho_Chi_Minh">Indochina Time - Bangkok (GMT+7) — Bangkok, Hanoi, Jakarta</option>
-                <option value="Asia/Singapore">Singapore Time (GMT+8) — Singapore, Kuala Lumpur</option>
-                <option value="Asia/Tokyo">Japan Standard Time (GMT+9) — Tokyo, Seoul</option>
-                <option value="America/New_York">Eastern Time - US & Canada (GMT-5) — New York, Toronto</option>
-                <option value="America/Chicago">Central Time - US & Canada (GMT-6) — Chicago, Mexico City</option>
-                <option value="America/Denver">Mountain Time - US & Canada (GMT-7) — Denver, Edmonton</option>
-                <option value="America/Los_Angeles">Pacific Time - US & Canada (GMT-8) — Los Angeles, Vancouver</option>
-                <option value="Europe/London">Greenwich Mean Time (GMT+0) — London, Dublin</option>
-                <option value="Europe/Paris">Central European Time (GMT+1) — Paris, Berlin, Rome</option>
-                <option value="Australia/Sydney">Australian Eastern Time (GMT+10) — Sydney, Melbourne</option>
+                {!timezoneOptions.recommended.some((opt) => opt.value === timezone) &&
+                  !timezoneOptions.all.some((opt) => opt.value === timezone) &&
+                  timezone && <option value={timezone}>{timezone}</option>}
+                {mounted && (
+                  <>
+                    <optgroup label={isEn ? 'Popular Timezones' : 'Múi giờ phổ biến'}>
+                      {timezoneOptions.recommended.map((opt) => (
+                        <option key={`rec-tz-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={isEn ? 'All Timezones (IANA)' : 'Tất cả múi giờ (IANA)'}>
+                      {timezoneOptions.all.map((opt) => (
+                        <option key={`all-tz-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                )}
               </select>
             </div>
 
@@ -3287,28 +3559,38 @@ function SettingsPageContent() {
               </div>
               <div style={{ fontSize: '12.5px', color: 'var(--color-text-secondary)', marginBottom: '10px' }}>
                 {isEn
-                  ? 'Embeds live weekly class schedule with real-time spot capacity and booking buttons.'
-                  : 'Nhúng lịch tập trực tiếp theo tuần với số lượng chỗ còn trống và nút đặt lịch tức thì.'}
+                  ? 'Embeds live weekly class schedule with real-time spot capacity and booking buttons. Cross-domain iframe ready.'
+                  : 'Nhúng lịch tập trực tiếp theo tuần với số lượng chỗ còn trống và nút đặt lịch tức thì. Hỗ trợ nhúng iframe trên website ngoài.'}
               </div>
               <textarea
                 readOnly
                 rows={3}
-                value={`<iframe src="${landingUrl || clientOrigin}" width="100%" height="800" frameborder="0" style="border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);"></iframe>`}
+                value={`<iframe src="${(landingUrl || clientOrigin).replace(/\/+$/, '')}/embed/schedule" width="100%" height="800" frameborder="0" style="border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);"></iframe>`}
                 style={{ width: '100%', padding: '10px', fontFamily: 'monospace', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}
               />
-              <div style={{ marginTop: '8px' }}>
+              <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <Button
                   variant="secondary"
                   onClick={() => {
                     if (typeof window !== 'undefined') {
-                      const base = landingUrl || window.location.origin
-                      navigator.clipboard.writeText(`<iframe src="${base}" width="100%" height="800" frameborder="0" style="border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);"></iframe>`)
+                      const base = (landingUrl || window.location.origin).replace(/\/+$/, '')
+                      navigator.clipboard.writeText(`<iframe src="${base}/embed/schedule" width="100%" height="800" frameborder="0" style="border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,0.08);"></iframe>`)
                       showNotice('success', isEn ? 'Copied schedule embed code to clipboard!' : 'Đã sao chép mã nhúng lịch học!')
                     }
                   }}
                 >
                   <Copy size={14} style={{ marginRight: '6px' }} /> {isEn ? 'Copy Schedule Embed Code' : 'Sao chép mã nhúng lịch'}
                 </Button>
+                {(landingUrl || clientOrigin) && (
+                  <a
+                    href={`${(landingUrl || clientOrigin).replace(/\/+$/, '')}/embed/schedule`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--brand-primary, #4F46E5)', textDecoration: 'none' }}
+                  >
+                    {isEn ? 'Open Live Preview →' : 'Mở xem trước →'}
+                  </a>
+                )}
               </div>
             </div>
 
@@ -3319,28 +3601,38 @@ function SettingsPageContent() {
               </div>
               <div style={{ fontSize: '12.5px', color: 'var(--color-text-secondary)', marginBottom: '10px' }}>
                 {isEn
-                  ? 'Embeds pricing cards with direct VietQR & online checkout flow.'
-                  : 'Nhúng bảng giá gói tập với luồng thanh toán quét mã VietQR tự động.'}
+                  ? 'Embeds pricing cards with direct VietQR & Stripe checkout flow. Cross-domain iframe ready.'
+                  : 'Nhúng bảng giá gói tập với luồng thanh toán quét mã VietQR & Stripe tự động. Hỗ trợ nhúng iframe trên website ngoài.'}
               </div>
               <textarea
                 readOnly
                 rows={3}
-                value={`<iframe src="${landingUrl || clientOrigin}/customer/memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`}
+                value={`<iframe src="${(landingUrl || clientOrigin).replace(/\/+$/, '')}/embed/memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`}
                 style={{ width: '100%', padding: '10px', fontFamily: 'monospace', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}
               />
-              <div style={{ marginTop: '8px' }}>
+              <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <Button
                   variant="secondary"
                   onClick={() => {
                     if (typeof window !== 'undefined') {
-                      const base = landingUrl || window.location.origin
-                      navigator.clipboard.writeText(`<iframe src="${base}/customer/memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`)
+                      const base = (landingUrl || window.location.origin).replace(/\/+$/, '')
+                      navigator.clipboard.writeText(`<iframe src="${base}/embed/memberships" width="100%" height="650" frameborder="0" style="border-radius:12px;"></iframe>`)
                       showNotice('success', isEn ? 'Copied membership widget embed code to clipboard!' : 'Đã sao chép mã nhúng bảng giá!')
                     }
                   }}
                 >
                   <Copy size={14} style={{ marginRight: '6px' }} /> {isEn ? 'Copy Package Embed Code' : 'Sao chép mã nhúng bảng giá'}
                 </Button>
+                {(landingUrl || clientOrigin) && (
+                  <a
+                    href={`${(landingUrl || clientOrigin).replace(/\/+$/, '')}/embed/memberships`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--brand-primary, #4F46E5)', textDecoration: 'none' }}
+                  >
+                    {isEn ? 'Open Live Preview →' : 'Mở xem trước →'}
+                  </a>
+                )}
               </div>
             </div>
           </div>

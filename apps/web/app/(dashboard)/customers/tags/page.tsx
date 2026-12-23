@@ -82,6 +82,7 @@ export default function TagsPage() {
   const [tagName, setTagName] = useState('')
   const [tagColor, setTagColor] = useState('#5b52d6')
   const [selectedScopes, setSelectedScopes] = useState<string[]>(DEFAULT_SCOPES)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   // Query Tags
   const { data: tagsRes, isLoading } = useQuery<{
@@ -95,7 +96,7 @@ export default function TagsPage() {
     },
   })
 
-  const tags = tagsRes?.data || []
+  const tags = useMemo(() => tagsRes?.data || [], [tagsRes?.data])
 
   // Filter tags
   const filteredTags = useMemo(() => {
@@ -115,9 +116,10 @@ export default function TagsPage() {
       color: string
       description: string
     }) => {
-      const scopesStr = selectedScopes.join(', ')
-      const res = await fetch('/api/crm/tags', {
-        method: 'POST',
+      const scopesStr = payload.description || selectedScopes.join(', ')
+      const isEditing = Boolean(payload.id)
+      const res = await fetch(isEditing ? `/api/crm/tags/${payload.id}` : '/api/crm/tags', {
+        method: isEditing ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: payload.name,
@@ -125,33 +127,36 @@ export default function TagsPage() {
           description: scopesStr,
         }),
       })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to save tag' : 'Không thể lưu thẻ'))
       return json
     },
     onSuccess: () => {
+      setErrorMsg(null)
       queryClient.invalidateQueries({ queryKey: ['customers-tags'] })
       handleCloseModal()
     },
-    onError: (err: Error) => alert(err.message),
+    onError: (err: Error) => setErrorMsg(err.message),
   })
 
   // Delete Mutation
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       const res = await fetch(`/api/crm/tags/${id}`, { method: 'DELETE' })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error || (isEn ? 'Failed to delete tag' : 'Không thể xóa thẻ'))
       return json
     },
     onSuccess: () => {
+      setErrorMsg(null)
       queryClient.invalidateQueries({ queryKey: ['customers-tags'] })
       setActiveMenuId(null)
     },
-    onError: (err: Error) => alert(err.message),
+    onError: (err: Error) => setErrorMsg(err.message),
   })
 
   const handleOpenCreate = () => {
+    setErrorMsg(null)
     setEditingTag(null)
     setTagName('')
     setTagColor('#5b52d6')
@@ -160,6 +165,7 @@ export default function TagsPage() {
   }
 
   const handleOpenEdit = (tag: CustomerTagItem) => {
+    setErrorMsg(null)
     setEditingTag(tag)
     setTagName(tag.name)
     setTagColor(tag.color || '#5b52d6')
@@ -174,6 +180,7 @@ export default function TagsPage() {
   }
 
   const handleCloseModal = () => {
+    setErrorMsg(null)
     setShowModal(false)
     setEditingTag(null)
     setTagName('')
@@ -229,6 +236,23 @@ export default function TagsPage() {
       </div>
 
       {/* ── Info Description Box (STUVIN Image 3 Parity) ── */}
+      {errorMsg && !showModal && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="p-1 rounded hover:bg-red-100 cursor-pointer"
+            aria-label={isEn ? 'Dismiss error' : 'Đóng thông báo lỗi'}
+          >
+            <X size={14} weight="bold" />
+          </button>
+        </div>
+      )}
+
       <div className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-2xl p-5 shadow-xs">
         <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed">
           {isEn
@@ -424,6 +448,7 @@ export default function TagsPage() {
               onSubmit={(e) => {
                 e.preventDefault()
                 if (!tagName.trim()) return
+                setErrorMsg(null)
                 saveMutation.mutate({
                   id: editingTag?.id,
                   name: tagName.trim(),
@@ -433,6 +458,14 @@ export default function TagsPage() {
               }}
               className="space-y-4 text-xs"
             >
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                >
+                  {errorMsg}
+                </div>
+              )}
               <div>
                 <label className="font-semibold block mb-1.5 text-[var(--text-secondary)]">
                   {isEn ? 'Tag name *' : 'Tên thẻ *'}

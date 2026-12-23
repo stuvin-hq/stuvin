@@ -10,9 +10,13 @@ export class OrganizationService {
     const org = await prisma.organization.findUnique({
       where: { id: organizationId, deletedAt: null },
       select: {
+        country: true,
         locale: true,
         timezone: true,
         currency: true,
+        dateFormat: true,
+        timeFormat: true,
+        terminologyPreset: true,
         settings: true,
       },
     })
@@ -23,18 +27,27 @@ export class OrganizationService {
 
     const settingsObj = (org.settings && typeof org.settings === 'object' ? org.settings : {}) as Record<string, unknown>
 
-    // Map to OrganizationPreferences format, using defaults for any un-migrated fields
+    // Read canonical top-level Organization columns first, falling back to legacy settings JSON if needed
     return {
-      country: (settingsObj.country as string) || DEFAULT_ORG_PREFERENCES.country,
+      country: org.country || (settingsObj.country as string) || DEFAULT_ORG_PREFERENCES.country,
       locale: org.locale || DEFAULT_ORG_PREFERENCES.locale,
       timezone: org.timezone || DEFAULT_ORG_PREFERENCES.timezone,
       currency: org.currency || DEFAULT_ORG_PREFERENCES.currency,
-      dateFormat: (settingsObj.dateFormat as OrganizationPreferences['dateFormat']) || DEFAULT_ORG_PREFERENCES.dateFormat,
-      timeFormat: (settingsObj.timeFormat as OrganizationPreferences['timeFormat']) || DEFAULT_ORG_PREFERENCES.timeFormat,
+      dateFormat:
+        (org.dateFormat as OrganizationPreferences['dateFormat']) ||
+        (settingsObj.dateFormat as OrganizationPreferences['dateFormat']) ||
+        DEFAULT_ORG_PREFERENCES.dateFormat,
+      timeFormat:
+        (org.timeFormat as OrganizationPreferences['timeFormat']) ||
+        (settingsObj.timeFormat as OrganizationPreferences['timeFormat']) ||
+        DEFAULT_ORG_PREFERENCES.timeFormat,
       numberLocale: org.locale || DEFAULT_ORG_PREFERENCES.numberLocale,
       terminology: {
         ...DEFAULT_ORG_PREFERENCES.terminology,
-        preset: (settingsObj.terminologyPreset as OrganizationPreferences['terminology']['preset']) || DEFAULT_ORG_PREFERENCES.terminology.preset,
+        preset:
+          (org.terminologyPreset as OrganizationPreferences['terminology']['preset']) ||
+          (settingsObj.terminologyPreset as OrganizationPreferences['terminology']['preset']) ||
+          DEFAULT_ORG_PREFERENCES.terminology.preset,
       },
     }
   }

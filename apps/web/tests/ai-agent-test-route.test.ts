@@ -21,6 +21,14 @@ vi.mock('@stuvin/ai', () => ({
   AiService: class { generateInboxReply = generateReply },
   isAiProviderConfigured: vi.fn(() => true),
 }))
+vi.mock('@/lib/ai-provider-config', () => ({
+  createStudioAiService: vi.fn(async () => ({
+    aiService: { generateInboxReply: generateReply },
+    runtime: null,
+    fallbackRuntime: null,
+    configured: isAiProviderConfigured(),
+  })),
+}))
 vi.mock('@/lib/ai-agent-engine', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/ai-agent-engine')>(),
   getStudioAiAgentSettings: vi.fn(async () => ({
