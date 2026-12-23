@@ -190,7 +190,7 @@ export class PosOrderService {
 
   private generateOrderNumber(): string {
     const today = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-    const rand = crypto.randomInt(1000, 9999)
+    const rand = crypto.randomBytes(4).toString('hex').toUpperCase()
     return `POS-${today}-${rand}`
   }
 
