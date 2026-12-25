@@ -3,8 +3,18 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.vscode/**'
+      - 'LICENSE'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.vscode/**'
+      - 'LICENSE'
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -14,6 +24,7 @@ jobs:
   check-types:
     name: TypeScript Type Check
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       NODE_OPTIONS: --max-old-space-size=5120
     steps:
@@ -24,16 +35,25 @@ jobs:
         with:
           node-version: 22
           cache: "pnpm"
+      - name: Restore Turborepo Cache
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-types-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-turbo-types-
+            ${{ runner.os }}-turbo-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Generate Prisma Client
         run: pnpm --filter @stuvin/db db:generate
       - name: Check types
-        run: pnpm check-types:ci
+        run: pnpm turbo run check-types --concurrency=2
 
   lint:
     name: Lint & Domain Boundaries
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
@@ -54,6 +74,7 @@ jobs:
   test:
     name: Unit & Security Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
