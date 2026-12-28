@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Idempotently provision least-privilege RLS runtime roles for STUVIN Community self-hosting.
-APP_PWD="${APP_DB_PASSWORD:-stuvin_app_community_pwd}"
-PLATFORM_PWD="${PLATFORM_DB_PASSWORD:-stuvin_platform_community_pwd}"
+# Idempotently provision least-privilege RLS runtime roles (fail closed if passwords are unset).
+APP_PWD="${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set}"
+PLATFORM_PWD="${PLATFORM_DB_PASSWORD:?PLATFORM_DB_PASSWORD must be set}"
 
 psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" \
   -v app_pwd="${APP_PWD}" \

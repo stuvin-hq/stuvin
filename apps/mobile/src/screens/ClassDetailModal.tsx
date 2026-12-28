@@ -51,9 +51,15 @@ export function ClassDetailModal({ classScheduleId, classSessionId, onNavigate, 
       setLoadError(null)
       try {
         if (!classScheduleId) throw new Error('Missing class ID')
-        const response = await mobileApiClient.portal.classes()
-        const match = (response.classes as ClassCatalogEntry[]).find((item) =>
-          item.id === classScheduleId && (!classSessionId || item.classSessionId === classSessionId))
+        let cursor: string | undefined
+        let match: ClassCatalogEntry | undefined
+        for (let page = 0; page < 10; page++) {
+          const response = await mobileApiClient.portal.classes(cursor ? { cursor } : undefined)
+          match = (response.classes as ClassCatalogEntry[]).find((item) =>
+            item.id === classScheduleId && (!classSessionId || item.classSessionId === classSessionId))
+          if (match || !response.nextCursor || response.nextCursor === cursor) break
+          cursor = response.nextCursor
+        }
         if (!match) throw new Error('Class not found')
         if (mounted) setClassInfo(match)
       } catch {

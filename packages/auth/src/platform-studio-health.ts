@@ -47,6 +47,7 @@ export class StudioHealthService {
           include: {
             platformSubscription: true,
             memberships: {
+              where: { deletedAt: null },
               include: {
                 user: { select: { id: true, disabledAt: true } },
               },

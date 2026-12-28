@@ -103,7 +103,7 @@ describe('R2 Membership Auto-Unfreeze Worker Suite (R2-12)', () => {
         remainingCredits: 999,
         validFrom: new Date('2026-09-01T00:00:00Z'),
         validUntil: initialValidUntil,
-        status: 'EXPIRED', // FROZEN / paused state
+        status: 'FROZEN',
       },
     })
 
@@ -150,7 +150,7 @@ describe('R2 Membership Auto-Unfreeze Worker Suite (R2-12)', () => {
     const notif = await db.notification.findFirst({
       where: {
         organizationId: TEST_ORG,
-        recipientUserId: customerId,
+        recipientUserId: userId,
         type: 'MEMBERSHIP_UNFROZEN',
       },
     })

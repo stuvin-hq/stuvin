@@ -17,7 +17,7 @@ services:
       POSTGRES_USER: stuvin
       POSTGRES_PASSWORD: localdev
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - stuvin_local_postgres:/var/lib/postgresql/data
       - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -33,7 +33,7 @@ services:
     restart: unless-stopped
     # No password for local dev — simpler DX
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - stuvin_local_redis:/data
     healthcheck:

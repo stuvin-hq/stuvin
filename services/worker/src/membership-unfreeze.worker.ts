@@ -104,27 +104,36 @@ export async function processMembershipUnfreezeJob(
 
       // Execute unfreeze transaction within tenant RLS context
       await withTenantContext(freeze.organizationId, async (tx) => {
-        // 1. Atomic guard: re-verify freeze record inside transaction
-        const currentFreeze = await tx.membershipFreeze.findFirst({
+        // 1. Atomic claim on freeze row prevents concurrent replicas from double-extending validUntil
+        const claimed = await tx.membershipFreeze.updateMany({
           where: {
             id: freeze.id,
             organizationId: freeze.organizationId,
+            status: 'ACTIVE',
+            resumedAt: null,
             deletedAt: null,
+          },
+          data: {
+            status: 'COMPLETED',
+            resumedAt: now,
           },
         })
 
-        // If already completed/cancelled or already resumed, skip immediately
-        if (!currentFreeze || currentFreeze.status !== 'ACTIVE' || currentFreeze.resumedAt !== null) {
+        if (claimed.count !== 1) {
           stats.skipped++
           return
         }
 
-        // 2. Fetch current entitlement status
+        // 2. Lock and fetch current entitlement status + linked customer userId
+        await tx.$queryRaw`SELECT id FROM entitlements WHERE id = ${freeze.membershipId} AND "organizationId" = ${freeze.organizationId} FOR UPDATE`
         const entitlement = await tx.entitlement.findFirst({
           where: {
             id: freeze.membershipId,
             organizationId: freeze.organizationId,
             deletedAt: null,
+          },
+          include: {
+            customer: { select: { userId: true } },
           },
         })
 
@@ -134,12 +143,8 @@ export async function processMembershipUnfreezeJob(
         }
 
         // 3. Manual Early Unfreeze Compatibility:
-        // If entitlement was already set to ACTIVE manually by staff, complete freeze record WITHOUT second extension
-        if (entitlement.status === 'ACTIVE') {
-          await tx.membershipFreeze.update({
-            where: { id: freeze.id },
-            data: { status: 'COMPLETED', resumedAt: now },
-          })
+        // If entitlement was already set to ACTIVE manually by staff, freeze is already marked COMPLETED above WITHOUT second extension
+        if (entitlement.status !== 'FROZEN') {
           stats.skipped++
           return
         }
@@ -154,29 +159,28 @@ export async function processMembershipUnfreezeJob(
         const currentValidUntil = entitlement.validUntil ?? now
         const newValidUntil = new Date(currentValidUntil.getTime() + frozenMs)
 
-        // 5. Atomic mutations:
-        // a) Unfreeze entitlement and extend validity
-        await tx.entitlement.update({
-          where: { id: entitlement.id },
+        // 5. Atomic entitlement transition (only if still FROZEN)
+        const updatedEntitlement = await tx.entitlement.updateMany({
+          where: {
+            id: entitlement.id,
+            organizationId: freeze.organizationId,
+            status: 'FROZEN',
+            deletedAt: null,
+          },
           data: {
             status: 'ACTIVE',
             validUntil: newValidUntil,
             version: { increment: 1 },
           },
         })
+        if (updatedEntitlement.count !== 1) {
+          stats.skipped++
+          return
+        }
 
-        // b) Mark freeze record as COMPLETED with resumedAt timestamp
-        await tx.membershipFreeze.update({
-          where: { id: freeze.id },
-          data: {
-            status: 'COMPLETED',
-            resumedAt: now,
-          },
-        })
-
-        // c) Idempotent customer notification
-        const customerId = entitlement.customerId
-        if (customerId) {
+        // c) Idempotent customer notification addressed to the actual User.id (never CustomerProfile.id)
+        const recipientUserId = entitlement.customer?.userId ?? null
+        if (recipientUserId) {
           const idempotencyKey = `unfreeze:${freeze.id}:completed`
           const existingNotif = await tx.notification.findFirst({
             where: {
@@ -189,7 +193,7 @@ export async function processMembershipUnfreezeJob(
             await tx.notification.create({
               data: {
                 organizationId: freeze.organizationId,
-                recipientUserId: customerId,
+                recipientUserId,
                 type: 'MEMBERSHIP_UNFROZEN',
                 title: 'Gói tập đã kích hoạt trở lại',
                 body: `Gói tập của bạn đã được tự động kích hoạt sau ${frozenDays} ngày bảo lưu. Hạn sử dụng mới: ${newValidUntil.toLocaleDateString('vi-VN')}.`,

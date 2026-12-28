@@ -7,7 +7,8 @@
  * Real DB persistence, zero mock data.
  */
 
-import React, { useState, Suspense } from 'react'
+import React, { useState, useEffect, Suspense } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -64,7 +65,49 @@ function StaffAccountsContent() {
   const roleParam = searchParams.get('role')?.trim().toUpperCase() || ''
   const [search, setSearch] = useState('')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [openMenu, setOpenMenu] = useState<{
+    member: StaffAccountItem
+    top?: number
+    bottom?: number
+    left: number
+  } | null>(null)
+
+  useEffect(() => {
+    if (!openMenu) return
+    const handleClose = () => setOpenMenu(null)
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null)
+    }
+    window.addEventListener('scroll', handleClose, true)
+    window.addEventListener('resize', handleClose)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('scroll', handleClose, true)
+      window.removeEventListener('resize', handleClose)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [openMenu])
+
+  function handleToggleMenu(member: StaffAccountItem, buttonEl: HTMLButtonElement) {
+    if (openMenu?.member.id === member.id) {
+      setOpenMenu(null)
+      return
+    }
+    const rect = buttonEl.getBoundingClientRect()
+    const menuWidth = 224 // w-56
+    const estimatedMenuHeight = 272 // 6 items + divider + padding
+    const spaceBelow = window.innerHeight - rect.bottom
+    const openUpward = spaceBelow < estimatedMenuHeight + 12 && rect.top > spaceBelow
+    const left = Math.max(12, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12))
+
+    setOpenMenu({
+      member,
+      left,
+      ...(openUpward
+        ? { bottom: window.innerHeight - rect.top + 6 }
+        : { top: rect.bottom + 6 }),
+    })
+  }
 
   // Active modal targets
   const [rolesMember, setRolesMember] = useState<StaffAccountItem | null>(null)
@@ -129,14 +172,15 @@ function StaffAccountsContent() {
           ? `Đã gửi hướng dẫn đặt lại mật khẩu tới ${member.email}.`
           : `Password reset instructions sent to ${member.email}.`,
       })
-      setOpenMenuId(null)
+      setOpenMenu(null)
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
+      const message = err instanceof Error ? err.message : ''
       setNotification({
         type: 'error',
-        message: err.message || (isVi ? 'Lỗi khi gửi yêu cầu đặt lại mật khẩu' : 'Error sending password reset request'),
+        message: message || (isVi ? 'Lỗi khi gửi yêu cầu đặt lại mật khẩu' : 'Error sending password reset request'),
       })
-      setOpenMenuId(null)
+      setOpenMenu(null)
     },
   })
 
@@ -375,95 +419,16 @@ function StaffAccountsContent() {
                       </td>
 
                       {/* Action Menu ⋮ */}
-                      <td className="px-3 py-3.5 text-right relative">
-                        <div className="relative inline-block">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenMenuId(openMenuId === member.id ? null : member.id)
-                            }
-                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
-                          >
-                            <DotsThreeVertical size={18} weight="bold" />
-                          </button>
-
-                          {openMenuId === member.id && (
-                            <>
-                              <div
-                                className="fixed inset-0 z-30"
-                                onClick={() => setOpenMenuId(null)}
-                              />
-                              <div className="absolute right-0 top-8 z-40 w-56 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl shadow-lg py-1.5 text-left text-xs font-normal">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRolesMember(member)
-                                    setOpenMenuId(null)
-                                  }}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
-                                >
-                                  <PencilSimple size={15} />
-                                  {isVi ? 'Chỉnh sửa vai trò' : 'Edit staff roles'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRateMember(member)
-                                    setOpenMenuId(null)
-                                  }}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
-                                >
-                                  <Clock size={15} />
-                                  {isVi ? 'Chỉnh sửa lương theo giờ' : 'Edit hourly rate'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setLocMember(member)
-                                    setOpenMenuId(null)
-                                  }}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
-                                >
-                                  <MapPin size={15} />
-                                  {isVi ? 'Chỉnh sửa cơ sở lọc sẵn' : 'Edit prefiltered locations'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEmailMember(member)
-                                    setOpenMenuId(null)
-                                  }}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
-                                >
-                                  <EnvelopeSimple size={15} />
-                                  {isVi ? 'Chỉnh sửa email' : 'Edit e-mail'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    resetPasswordMutation.mutate(member)
-                                  }}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-warning-text)] hover:bg-[var(--state-warning-bg)] transition-colors cursor-pointer font-medium"
-                                >
-                                  <ChatCircleDots size={15} />
-                                  {isVi ? 'Yêu cầu đặt lại mật khẩu' : 'Request password reset'}
-                                </button>
-                                <div className="border-t border-[var(--border-subtle)] my-1" />
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDeleteMember(member)
-                                    setOpenMenuId(null)
-                                  }}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-danger-text)] hover:bg-[var(--state-danger-bg)] transition-colors cursor-pointer font-medium"
-                                >
-                                  <Trash size={15} />
-                                  {isVi ? 'Xóa nhân viên' : 'Delete staff'}
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
+                      <td className="px-3 py-3.5 text-right">
+                        <button
+                          type="button"
+                          aria-label={isVi ? 'Mở menu thao tác' : 'Open actions menu'}
+                          aria-expanded={openMenu?.member.id === member.id}
+                          onClick={(e) => handleToggleMenu(member, e.currentTarget)}
+                          className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                        >
+                          <DotsThreeVertical size={18} weight="bold" />
+                        </button>
                       </td>
                     </tr>
                   )
@@ -473,6 +438,103 @@ function StaffAccountsContent() {
           </table>
         </div>
       </div>
+
+      {/* Portal-rendered Action Menu (prevents clipping by table overflow-hidden/overflow-x-auto) */}
+      {typeof document !== 'undefined' &&
+        openMenu &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setOpenMenu(null)}
+            />
+            <div
+              role="menu"
+              style={{
+                position: 'fixed',
+                left: openMenu.left,
+                ...(openMenu.top !== undefined
+                  ? { top: openMenu.top }
+                  : { bottom: openMenu.bottom }),
+              }}
+              className="z-50 w-56 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl shadow-lg py-1.5 text-left text-xs font-normal"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setRolesMember(openMenu.member)
+                  setOpenMenu(null)
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+              >
+                <PencilSimple size={15} />
+                {isVi ? 'Chỉnh sửa vai trò' : 'Edit staff roles'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setRateMember(openMenu.member)
+                  setOpenMenu(null)
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+              >
+                <Clock size={15} />
+                {isVi ? 'Chỉnh sửa lương theo giờ' : 'Edit hourly rate'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setLocMember(openMenu.member)
+                  setOpenMenu(null)
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+              >
+                <MapPin size={15} />
+                {isVi ? 'Chỉnh sửa cơ sở lọc sẵn' : 'Edit prefiltered locations'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEmailMember(openMenu.member)
+                  setOpenMenu(null)
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+              >
+                <EnvelopeSimple size={15} />
+                {isVi ? 'Chỉnh sửa email' : 'Edit e-mail'}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  resetPasswordMutation.mutate(openMenu.member)
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-warning-text)] hover:bg-[var(--state-warning-bg)] transition-colors cursor-pointer font-medium"
+              >
+                <ChatCircleDots size={15} />
+                {isVi ? 'Yêu cầu đặt lại mật khẩu' : 'Request password reset'}
+              </button>
+              <div className="border-t border-[var(--border-subtle)] my-1" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setDeleteMember(openMenu.member)
+                  setOpenMenu(null)
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-danger-text)] hover:bg-[var(--state-danger-bg)] transition-colors cursor-pointer font-medium"
+              >
+                <Trash size={15} />
+                {isVi ? 'Xóa nhân viên' : 'Delete staff'}
+              </button>
+            </div>
+          </>,
+          document.body,
+        )}
 
       {/* Modals */}
       {rolesMember && (

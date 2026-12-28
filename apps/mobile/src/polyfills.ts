@@ -5,6 +5,10 @@
  * modern static methods such as AbortSignal.timeout().
  */
 
+interface AbortSignalStatic {
+  timeout?: (ms: number) => AbortSignal
+}
+
 const g = (
   typeof globalThis !== 'undefined'
     ? globalThis
@@ -13,13 +17,14 @@ const g = (
     : typeof window !== 'undefined'
     ? window
     : {}
-) as Record<string, any>
+) as Record<string, unknown>
 
-const ResolvedAbortSignal =
+const ResolvedAbortSignal = (
   g.AbortSignal ??
   (typeof AbortController !== 'undefined'
     ? new AbortController().signal?.constructor
     : undefined)
+) as AbortSignalStatic | undefined
 
 if (ResolvedAbortSignal && typeof ResolvedAbortSignal.timeout !== 'function') {
   ResolvedAbortSignal.timeout = function timeout(ms: number): AbortSignal {
@@ -28,9 +33,9 @@ if (ResolvedAbortSignal && typeof ResolvedAbortSignal.timeout !== 'function') {
       const error = new Error('The operation was aborted due to timeout')
       error.name = 'TimeoutError'
       controller.abort(error)
-    }, ms)
-    if (typeof (timer as any)?.unref === 'function') {
-      ;(timer as any).unref()
+    }, ms) as unknown as { unref?: () => void }
+    if (typeof timer?.unref === 'function') {
+      timer.unref()
     }
     return controller.signal
   }
@@ -38,16 +43,6 @@ if (ResolvedAbortSignal && typeof ResolvedAbortSignal.timeout !== 'function') {
 
 if (!g.AbortSignal && ResolvedAbortSignal) {
   g.AbortSignal = ResolvedAbortSignal
-}
-
-try {
-  // Suppress dev LogBox floating banners from covering bottom tabs
-  const { LogBox } = require('react-native')
-  if (LogBox && typeof LogBox.ignoreAllLogs === 'function') {
-    LogBox.ignoreAllLogs(true)
-  }
-} catch {
-  // Ignore in environments without react-native
 }
 
 export {}

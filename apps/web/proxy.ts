@@ -17,6 +17,8 @@
  * Unknown slug: return 404 response
  */
 
+import { timingSafeEqual } from 'node:crypto'
+import { isIP } from 'node:net'
 import { NextRequest, NextResponse } from 'next/server'
 import { platformPrisma, type PrismaClient } from '@stuvin/db'
 import {
@@ -86,6 +88,38 @@ function extractSlug(host: string, appDomain: string): string | null {
   return null
 }
 
+function resolveRateLimitClientIp(request: NextRequest): string {
+  const configuredSecret = process.env.AUTH_TRUSTED_PROXY_SECRET?.trim() || ''
+  const receivedSecret = request.headers.get('x-stuvin-proxy-secret')?.trim() || ''
+  const trustedClientIp = request.headers.get('x-stuvin-client-ip')?.trim() || ''
+
+  if (
+    configuredSecret &&
+    receivedSecret &&
+    configuredSecret.length === receivedSecret.length &&
+    timingSafeEqual(Buffer.from(receivedSecret), Buffer.from(configuredSecret)) &&
+    isIP(trustedClientIp)
+  ) {
+    return trustedClientIp
+  }
+
+  // Fallback for Cloudflare / reverse-proxy headers: prefer cf-connecting-ip, then right-most x-forwarded-for hop
+  const cfIp = request.headers.get('cf-connecting-ip')?.trim() || ''
+  if (cfIp && isIP(cfIp)) return cfIp
+
+  const realIp = request.headers.get('x-real-ip')?.trim() || ''
+  if (realIp && isIP(realIp)) return realIp
+
+  const xff = request.headers.get('x-forwarded-for')
+  if (xff) {
+    const hops = xff.split(',').map((h) => h.trim()).filter((h) => isIP(h))
+    const lastHop = hops[hops.length - 1]
+    if (lastHop) return lastHop
+  }
+
+  return '127.0.0.1'
+}
+
 // ----------------------------------------------------------------
 // Proxy (Next.js 16+)
 // ----------------------------------------------------------------
@@ -108,8 +142,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers: cleanHeaders } })
   }
 
-  // 0. Rate Limiting cho các endpoint nhạy cảm (Auth, POS Checkout, Trial Booking)
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || '127.0.0.1'
+  // 0. Rate Limiting cho các endpoint nhạy cảm (Auth, POS Checkout, Public Checkout, Trial Booking)
+  const ip = resolveRateLimitClientIp(request)
 
   const isSensitiveAuthRoute =
     pathname.startsWith('/api/auth') &&
@@ -120,6 +154,8 @@ export async function proxy(request: NextRequest) {
     isSensitiveAuthRoute ||
     pathname === '/api/setup' ||
     pathname.startsWith('/api/pos/checkout') ||
+    pathname.startsWith('/api/public/checkout') ||
+    pathname.startsWith('/api/public/offering-checkout') ||
     pathname.startsWith('/api/trial/book')
   ) {
     const isAllowed = await checkRateLimit({ ip, endpoint: pathname, limit: 20, windowMs: 60_000 })
@@ -144,11 +180,20 @@ export async function proxy(request: NextRequest) {
   const impersonateToken = request.cookies.get('x-impersonate-token')?.value
   const impersonateModeCookie = request.cookies.get('x-impersonate-mode')?.value
   const impersonateActive = request.cookies.get('x-impersonate-active')?.value
+  const isImpersonateStartHandoff =
+    pathname === '/api/impersonate' &&
+    request.method.toUpperCase() === 'GET' &&
+    request.nextUrl.searchParams.has('token')
+  const isImpersonateEnd = pathname === '/api/impersonate/end'
+  const isAuthLogout = pathname.startsWith('/api/auth/sign-out') || pathname.startsWith('/api/auth/logout')
+  let activeImpersonationTargetOrgId: string | null = null
 
-  if (impersonateToken || impersonateModeCookie || impersonateActive) {
+  if (
+    (impersonateToken || impersonateModeCookie || impersonateActive) &&
+    !isImpersonateStartHandoff &&
+    !isImpersonateEnd
+  ) {
     const isMutationMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method.toUpperCase())
-    const isImpersonateEnd = pathname === '/api/impersonate/end'
-    const isAuthLogout = pathname.startsWith('/api/auth/sign-out') || pathname.startsWith('/api/auth/logout')
 
     // Always validate session token cryptographically (FAIL CLOSED if unsigned, missing, or tampered)
     const validation = validateImpersonationSession({
@@ -169,6 +214,7 @@ export async function proxy(request: NextRequest) {
       )
     }
 
+    activeImpersonationTargetOrgId = validation.claims?.targetOrgId ?? null
     const effectiveMode = validation.mode ?? 'OBSERVE'
 
     if (isMutationMethod && !isImpersonateEnd && !isAuthLogout) {
@@ -216,13 +262,14 @@ export async function proxy(request: NextRequest) {
   }
 
   // 1. QUAN TRỌNG: Clear toàn bộ client-supplied x-org-* headers để chống Header Injection/Spoofing
-  // Kẻ tấn công gửi `x-org-id: fake` từ client sẽ bị xóa sạch tại đây trước khi xuống downstream code
+  // Kẻ tấn công gửi `x-org-id: fake` hoặc `x-org-plan: SCALE` từ client sẽ bị xóa sạch tại đây trước khi xuống downstream code
   const requestHeaders = new Headers(request.headers)
   requestHeaders.delete('x-org-id')
   requestHeaders.delete('x-org-slug')
   requestHeaders.delete('x-org-name')
   requestHeaders.delete('x-org-timezone')
   requestHeaders.delete('x-org-currency')
+  requestHeaders.delete('x-org-plan')
   requestHeaders.delete('x-org-sub-status')
   requestHeaders.delete('x-stuvin-docs-host')
   // 1.5. Automatic Visitor Locale Detection & Cookie Management
@@ -394,7 +441,12 @@ export async function proxy(request: NextRequest) {
       // cross-subdomain Location headers (pilot-studio.localhost → localhost) into relative paths (/login),
       // which triggers net::ERR_TOO_MANY_REDIRECTS in browsers.
       // We return an instant HTML meta-refresh + JS replace to ensure seamless browser redirection.
-      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Redirecting to STUVIN Login...</title><meta http-equiv="refresh" content="0;url=${redirectUrlStr}"><script>window.location.replace(${JSON.stringify(redirectUrlStr)});</script></head><body style="background:#0F172A;color:#94A3B8;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;"><p>Redirecting to STUVIN Central Login...</p></body></html>`
+      const escapedRedirectUrl = redirectUrlStr
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Redirecting to STUVIN Login...</title><meta http-equiv="refresh" content="0;url=${escapedRedirectUrl}"><script>window.location.replace(${JSON.stringify(redirectUrlStr)});</script></head><body style="background:#0F172A;color:#94A3B8;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;"><p>Redirecting to STUVIN Central Login...</p></body></html>`
 
       return new NextResponse(html, {
         status: 200,
@@ -606,6 +658,24 @@ export async function proxy(request: NextRequest) {
 
   if (!orgEntry) {
     return new NextResponse('Service temporarily unavailable', { status: 503 })
+  }
+
+  // Pin active impersonation sessions strictly to their authorized target organization
+  if (
+    activeImpersonationTargetOrgId &&
+    !isAuthLogout &&
+    orgEntry.organizationId !== activeImpersonationTargetOrgId
+  ) {
+    return new NextResponse(
+      JSON.stringify({
+        error: 'TARGET_ORG_MISMATCH',
+        message: 'Phiên Impersonate không khớp với Studio/Workspace hiện tại.',
+      }),
+      {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    )
   }
 
   // Inject tenant context vào headers

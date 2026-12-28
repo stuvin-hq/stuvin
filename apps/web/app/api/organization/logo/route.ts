@@ -37,17 +37,17 @@ export async function POST(req: NextRequest): Promise<Response> {
       )
     }
 
-    // 2. Validate MIME type
-    const allowedMimeTypes = [
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-      'image/svg+xml',
-      'image/gif',
-    ]
-    if (!allowedMimeTypes.includes(file.type)) {
+    // 2. Validate MIME type (SVG disallowed to prevent Stored XSS)
+    const mimeToExtension: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+    }
+    const safeExtension = mimeToExtension[file.type]
+    if (!safeExtension) {
       return Response.json(
-        { error: 'Định dạng file không được hỗ trợ. Chỉ chấp nhận JPG, PNG, WEBP, SVG, GIF.' },
+        { error: 'Định dạng file không được hỗ trợ. Chỉ chấp nhận JPG, PNG, WEBP, GIF.' },
         { status: 400 },
       )
     }
@@ -58,10 +58,9 @@ export async function POST(req: NextRequest): Promise<Response> {
       select: { logo: true },
     })
 
-    // 4. Generate storage key for Cloudflare R2
-    const extension = file.name.split('.').pop()?.toLowerCase() || 'png'
+    // 4. Generate storage key using validated extension
     const randomSuffix = crypto.randomBytes(6).toString('hex')
-    const storageKey = `logos/${webCtx.slug || webCtx.organizationId}/logo-${Date.now()}-${randomSuffix}.${extension}`
+    const storageKey = `logos/${webCtx.slug || webCtx.organizationId}/logo-${Date.now()}-${randomSuffix}.${safeExtension}`
 
     // 5. Upload to Cloudflare R2 (with development fallback)
     const buffer = Buffer.from(await file.arrayBuffer())

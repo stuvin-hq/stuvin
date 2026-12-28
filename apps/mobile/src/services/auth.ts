@@ -11,7 +11,6 @@
 
 import { secureStorage } from './storage'
 import { mobileCache } from './cache'
-import { pushNotificationService } from './push'
 import { env } from '../config/env'
 import { NativeAuthError, nativeAuthRequest, nativeSessionCookie, nativeSessionSchema, type NativeSession } from './native-auth-transport'
 
@@ -44,9 +43,18 @@ export class AuthService {
   private activeGeneration = 1
   private activeAbortController: AbortController | null = null
   private refreshPromise: Promise<string | null> | null = null
+  private logoutPromise: Promise<void> | null = null
   private listeners: Set<AuthListener> = new Set()
+  private beforeLogoutHooks: Set<() => Promise<void>> = new Set()
   private pendingChallenge = ''
   private mutation: Promise<void> = Promise.resolve()
+
+  registerBeforeLogoutHook(hook: () => Promise<void>): () => void {
+    this.beforeLogoutHooks.add(hook)
+    return () => {
+      this.beforeLogoutHooks.delete(hook)
+    }
+  }
 
   static getInstance(): AuthService {
     if (!this.instance) {
@@ -411,9 +419,14 @@ export class AuthService {
       if (boundGeneration !== this.activeGeneration) return null
       const refreshed = await this.adoptServerSession(nativeSessionSchema.parse(snapshot.body), snapshot.cookies, boundGeneration)
       return boundGeneration === this.activeGeneration ? refreshed : null
-    } catch {
-      // If we are still in the same generation, perform deterministic logout
-      if (this.activeGeneration === boundGeneration) {
+    } catch (error) {
+      // Only wipe local secrets and force logout when the server explicitly rejects the session
+      // (401/403) or returns a malformed payload. Transient network/offline/5xx errors must NOT
+      // destroy a valid stored session.
+      const isInvalidSession =
+        (error instanceof NativeAuthError && (error.status === 401 || error.status === 403)) ||
+        (error instanceof Error && error.name === 'ZodError')
+      if (isInvalidSession && this.activeGeneration === boundGeneration) {
         await this.logout()
       }
       return null
@@ -421,6 +434,18 @@ export class AuthService {
   }
 
   async logout(): Promise<void> {
+    if (this.logoutPromise) {
+      return this.logoutPromise
+    }
+
+    const run = this.executeLogout().finally(() => {
+      if (this.logoutPromise === run) this.logoutPromise = null
+    })
+    this.logoutPromise = run
+    return run
+  }
+
+  private async executeLogout(): Promise<void> {
     const generation = this.incrementGeneration()
     this.pendingChallenge = ''
 
@@ -429,10 +454,12 @@ export class AuthService {
       mobileCache.purgeUser(userId)
     }
 
-    try {
-      await pushNotificationService.revokeCurrentInstallation().catch(() => {})
-    } catch {
-      // Best effort teardown
+    for (const hook of this.beforeLogoutHooks) {
+      try {
+        await hook().catch(() => {})
+      } catch {
+        // Best effort teardown
+      }
     }
 
     await this.serializeMutation(async () => {

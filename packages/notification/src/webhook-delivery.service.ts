@@ -4,8 +4,126 @@
  * Developer Webhook Delivery Pipeline (HMAC-SHA256 Signed, Exponential Backoff, Durable DB Persistence & Crash Recovery).
  */
 
-import crypto from 'crypto'
+import crypto from 'node:crypto'
+import dns from 'node:dns/promises'
+import net from 'node:net'
 import { prisma } from '@stuvin/db'
+
+const MAX_RESPONSE_SNIPPET_BYTES = 8 * 1024
+
+function parseHexMappedIpv4(hexTail: string): string | null {
+  const parts = hexTail.split(':')
+  if (parts.length !== 2) return null
+  if (!/^[0-9a-f]{1,4}$/i.test(parts[0]!) || !/^[0-9a-f]{1,4}$/i.test(parts[1]!)) return null
+  const hi = Number.parseInt(parts[0]!, 16)
+  const lo = Number.parseInt(parts[1]!, 16)
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
+}
+
+function isPrivateOrMetadataIp(rawIp: string): boolean {
+  let clean = rawIp.trim().toLowerCase()
+  if (clean.startsWith('[') && clean.endsWith(']')) clean = clean.slice(1, -1)
+  const zoneIdx = clean.indexOf('%')
+  if (zoneIdx !== -1) clean = clean.slice(0, zoneIdx)
+
+  if (clean.startsWith('::ffff:')) {
+    const tail = clean.slice(7)
+    clean = net.isIPv4(tail) ? tail : (parseHexMappedIpv4(tail) ?? '')
+    if (!clean) return true
+  } else if (clean.startsWith('64:ff9b::') || clean.startsWith('64:ff9b:1::')) {
+    const tail = clean.slice(clean.indexOf('::') + 2)
+    const embedded = net.isIPv4(tail) ? tail : parseHexMappedIpv4(tail)
+    return !embedded || isPrivateOrMetadataIp(embedded)
+  }
+
+  if (net.isIPv4(clean)) {
+    const [a = 0, b = 0] = clean.split('.').map(Number)
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224
+    )
+  }
+  if (net.isIPv6(clean)) {
+    return (
+      clean === '::' ||
+      clean === '::1' ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe8') ||
+      clean.startsWith('fe9') ||
+      clean.startsWith('fea') ||
+      clean.startsWith('feb') ||
+      clean.startsWith('ff')
+    )
+  }
+  return true
+}
+
+async function assertSafeWebhookTargetUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl)
+  if (parsed.protocol !== 'https:' && !(process.env.NODE_ENV !== 'production' && parsed.protocol === 'http:')) {
+    throw new Error('Webhook target URL must use HTTPS')
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Webhook target URL must not contain credentials')
+  }
+  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+  const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.svc') ||
+    host.endsWith('.cluster.local') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata.goog' ||
+    host === 'host.docker.internal'
+  ) {
+    throw new Error('Webhook target hostname is blocked (SSRF)')
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrMetadataIp(host)) throw new Error('Webhook target IP is blocked (SSRF)')
+    return parsed
+  }
+  const records = await dns.lookup(host, { all: true, verbatim: true })
+  if (records.length === 0 || records.some((r) => isPrivateOrMetadataIp(r.address))) {
+    throw new Error('Webhook target resolved to a blocked IP (SSRF)')
+  }
+  return parsed
+}
+
+async function readBoundedResponseSnippet(response: Response, maxBytes = MAX_RESPONSE_SNIPPET_BYTES): Promise<string> {
+  if (!response.body) {
+    const text = await response.text().catch(() => '')
+    return text.slice(0, 500)
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done || !value) break
+      const remaining = maxBytes - total
+      chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value)
+      total += value.byteLength
+    }
+    if (total >= maxBytes) {
+      await reader.cancel().catch(() => {})
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks).toString('utf8').slice(0, 500)
+}
 
 export interface WebhookDeliveryPayload {
   id: string
@@ -66,7 +184,7 @@ export class WebhookDeliveryService {
             data: {
               targetUrl: delivery.targetUrl,
               endpointId: delivery.endpointId,
-              secret: delivery.secret,
+              // Security invariant (NOTIF-C09): never persist plaintext webhook signing secrets in JSON columns
               payload: delivery.payload as unknown as Record<string, string>,
             },
           },
@@ -109,8 +227,14 @@ export class WebhookDeliveryService {
     const startTime = Date.now()
 
     try {
+      // Enforce SSRF protection for live HTTP dispatches (skipped only when a test injects customFetch)
+      if (!customFetch) {
+        await assertSafeWebhookTargetUrl(delivery.targetUrl)
+      }
+
       const response = await fetchImpl(delivery.targetUrl, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: payloadString,
         signal: AbortSignal.timeout(10000), // 10s timeout
@@ -119,8 +243,7 @@ export class WebhookDeliveryService {
       const durationMs = Date.now() - startTime
       let responseBodySnippet = ''
       try {
-        const text = await response.text()
-        responseBodySnippet = text.slice(0, 500)
+        responseBodySnippet = await readBoundedResponseSnippet(response)
       } catch {
         // Snippet extraction error ignored
       }

@@ -9,7 +9,7 @@
  * - Sticky bottom 'Continue →' button
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -58,11 +58,14 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
   const [joining, setJoining] = useState<boolean>(false)
+  const requestSeqRef = useRef(0)
 
   async function loadStudios(query = '') {
+    const seq = ++requestSeqRef.current
     setLoading(true)
     try {
       const res = await mobileApiClient.portal.discoverStudios(query)
+      if (seq !== requestSeqRef.current) return
       if (res.success && Array.isArray(res.studios)) {
         const transformed: DiscoveredStudio[] = res.studios.map((s) => {
           const loc = s.locations?.[0]
@@ -85,13 +88,19 @@ export function DiscoverStudiosScreen({ onNavigate, onBack }: DiscoverStudiosScr
     } catch {
       // Keep existing list if network interrupted
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (seq === requestSeqRef.current) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   }
 
   useEffect(() => {
-    void loadStudios(searchQuery)
+    const delay = searchQuery.trim().length > 0 ? 300 : 0
+    const timer = setTimeout(() => {
+      void loadStudios(searchQuery)
+    }, delay)
+    return () => clearTimeout(timer)
   }, [searchQuery])
 
   async function onRefresh() {

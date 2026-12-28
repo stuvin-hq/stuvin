@@ -23,7 +23,11 @@ export function getRedisClient(config?: StuvinRedisConfig): Redis {
     return redisInstance
   }
 
-  const redisUrl = config?.url ?? process.env.REDIS_URL ?? 'redis://localhost:6379'
+  const configuredUrl = (config?.url ?? process.env.REDIS_URL ?? '').trim()
+  if (!configuredUrl && process.env.NODE_ENV === 'production') {
+    throw new Error('[Redis] REDIS_URL is required in production')
+  }
+  const redisUrl = configuredUrl || 'redis://localhost:6379'
   const options: RedisOptions = {
     lazyConnect: true,
     maxRetriesPerRequest: 1,
@@ -32,10 +36,9 @@ export function getRedisClient(config?: StuvinRedisConfig): Redis {
     enableReadyCheck: true,
     autoResubscribe: false,
     retryStrategy(times) {
-      if (times > 3) {
-        return null // Stop retrying after 3 rapid attempts to avoid storm
-      }
-      return Math.min(times * 100, 1000)
+      // Capped exponential backoff so brief Redis restarts automatically recover
+      // instead of permanently disconnecting until process restart.
+      return Math.min(times * 500, 30_000)
     },
   }
 

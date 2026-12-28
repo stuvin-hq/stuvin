@@ -51,6 +51,9 @@ interface ClassScheduleItem {
 
 interface MembershipItem {
   id: string
+  organizationId?: string | undefined
+  offeringPriceId?: string | undefined
+  version?: number | undefined
   name: string
   description?: string | null
   priceAmount?: number | null
@@ -58,6 +61,44 @@ interface MembershipItem {
   creditCount?: number | null
   validityDays?: number | null
   type?: string
+}
+
+interface RawClassCatalogRow {
+  id: string
+  classSessionId?: string | null
+  name?: string | null
+  title?: string | null
+  teacher?: { fullName?: string | null } | null
+  teacherName?: string | null
+  instructorName?: string | null
+  room?: { name?: string | null } | null
+  location?: { name?: string | null } | null
+  roomName?: string | null
+  startAt?: string | null
+  endAt?: string | null
+  timezone?: string | null
+  availableSpots?: number | null
+  spotsRemaining?: number | null
+  price?: number | string | null
+  priceAmount?: number | string | null
+  currency?: string | null
+}
+
+interface RawMembershipCatalogRow {
+  id: string
+  organizationId?: string | null
+  offeringPriceId?: string | null
+  version?: number | null
+  name?: string | null
+  description?: string | null
+  price?: number | string | null
+  priceAmount?: number | string | null
+  currency?: string | null
+  creditsPerPeriod?: number | null
+  creditCount?: number | null
+  credits?: number | null
+  validityDays?: number | null
+  type?: string | null
 }
 
 interface ProductItem {
@@ -102,6 +143,11 @@ export function StudioDetailScreen({
   const [selectedDateIso, setSelectedDateIso] = useState<string>('ALL')
   const [classesList, setClassesList] = useState<ClassScheduleItem[]>([])
   const [membershipsList, setMembershipsList] = useState<MembershipItem[]>([])
+  const [purchaseScope, setPurchaseScope] = useState<{
+    organizationId: string
+    viewerUserId: string
+    customerProfileId: string
+  } | null>(null)
   const [productsList, setProductsList] = useState<ProductItem[]>([])
   const [membershipFilter, setMembershipFilter] = useState<'ALL' | 'SUBSCRIPTIONS' | 'PACKAGES'>('ALL')
 
@@ -136,6 +182,12 @@ export function StudioDetailScreen({
 
   async function loadStudioData() {
     try {
+      // Ensure active tenant matches the studio being inspected so classes/memberships/products
+      // never show stale data from a previously selected studio.
+      if (targetOrgId && targetOrgId !== tenantService.getActiveTenant()?.id) {
+        await tenantService.switchTenant(targetOrgId)
+      }
+
       // 1. Studio discovery info
       const discRes = await mobileApiClient.portal.discoverStudios()
       const found = discRes.studios?.find((s) => s.id === targetOrgId)
@@ -151,54 +203,62 @@ export function StudioDetailScreen({
 
       // 2. Classes (real API shape: CustomerClassCatalogItem)
       const clsRes = await mobileApiClient.portal.classes()
-      const rawClasses = (clsRes.classes || []) as any[]
+      const rawClasses = (clsRes.classes || []) as RawClassCatalogRow[]
       setClassesList(
-        rawClasses.map((c) => ({
-          id: c.id,
-          classSessionId: c.classSessionId || c.id,
-          title: c.name || c.title || l('Lớp học', 'Class'),
-          teacherName: c.teacher?.fullName || c.teacherName || c.instructorName || null,
-          roomName: c.room?.name || c.location?.name || c.roomName || null,
-          startAt: c.startAt || new Date().toISOString(),
-          endAt: c.endAt || new Date().toISOString(),
-          timezone: c.timezone || 'Asia/Ho_Chi_Minh',
-          spotsRemaining:
-            typeof c.availableSpots === 'number'
-              ? c.availableSpots
-              : typeof c.spotsRemaining === 'number'
-                ? c.spotsRemaining
-                : null,
-          priceAmount:
-            typeof c.price === 'number'
-              ? c.price
-              : typeof c.priceAmount === 'number'
-                ? c.priceAmount
-                : null,
-          currency: c.currency || 'VND',
-        }))
+        rawClasses.map((c) => {
+          const parsedPrice = Number(c.price ?? c.priceAmount)
+          return {
+            id: c.id,
+            classSessionId: c.classSessionId || c.id,
+            title: c.name || c.title || l('Lớp học', 'Class'),
+            teacherName: c.teacher?.fullName || c.teacherName || c.instructorName || null,
+            roomName: c.room?.name || c.location?.name || c.roomName || null,
+            startAt: c.startAt || new Date().toISOString(),
+            endAt: c.endAt || new Date().toISOString(),
+            timezone: c.timezone || 'Asia/Ho_Chi_Minh',
+            spotsRemaining:
+              typeof c.availableSpots === 'number'
+                ? c.availableSpots
+                : typeof c.spotsRemaining === 'number'
+                  ? c.spotsRemaining
+                  : null,
+            priceAmount: c.price != null || c.priceAmount != null ? (Number.isFinite(parsedPrice) ? parsedPrice : null) : null,
+            currency: c.currency || 'VND',
+          }
+        })
       )
 
-      // 3. Memberships (real API shape: { activeMemberships, catalog })
-      const memRes = await mobileApiClient.portal.memberships()
-      const rawMems = ((memRes as any).catalog || (memRes as any).availableMemberships || (memRes as any).memberships || []) as any[]
+      // 3. Memberships (real API shape: { activeMemberships, catalog, purchaseScope })
+      const memRes = await mobileApiClient.portal.memberships(
+        targetOrgId ? { organizationId: targetOrgId } : undefined,
+      )
+      setPurchaseScope(memRes.purchaseScope ?? null)
+      const rawMems = (memRes.catalog || []) as RawMembershipCatalogRow[]
       setMembershipsList(
-        rawMems.map((m) => ({
-          id: m.id,
-          name: m.name || l('Gói hội viên', 'Studio Membership'),
-          description: m.description || null,
-          priceAmount: typeof m.price === 'number' ? m.price : typeof m.priceAmount === 'number' ? m.priceAmount : null,
-          currency: m.currency || 'VND',
-          creditCount:
-            typeof m.creditsPerPeriod === 'number'
-              ? m.creditsPerPeriod
-              : typeof m.creditCount === 'number'
-                ? m.creditCount
-                : typeof m.credits === 'number'
-                  ? m.credits
-                  : null,
-          validityDays: typeof m.validityDays === 'number' ? m.validityDays : null,
-          type: String(m.type || 'PACKAGE').toUpperCase(),
-        }))
+        rawMems.map((m) => {
+          const rawPrice = m.price ?? m.priceAmount
+          const parsedPrice = rawPrice != null ? Number(rawPrice) : NaN
+          return {
+            id: m.id,
+            organizationId: m.organizationId ?? targetOrgId,
+            offeringPriceId: m.offeringPriceId ?? undefined,
+            version: typeof m.version === 'number' ? m.version : undefined,
+            name: m.name || l('Gói hội viên', 'Studio Membership'),
+            description: m.description || null,
+            priceAmount: Number.isFinite(parsedPrice) ? parsedPrice : null,
+            currency: m.currency || 'VND',
+            creditCount:
+              typeof m.creditsPerPeriod === 'number'
+                ? m.creditsPerPeriod
+                : typeof m.creditCount === 'number'
+                  ? m.creditCount
+                  : typeof m.credits === 'number'
+                    ? m.credits
+                    : null,
+            validityDays: typeof m.validityDays === 'number' ? m.validityDays : null,
+            type: String(m.type || 'PACKAGE').toUpperCase(),
+          }
+        })
       )
 
       // 4. Products
@@ -614,6 +674,12 @@ export function StudioDetailScreen({
                     onPress={() =>
                       onNavigate('PaymentCheckout', {
                         offeringId: mem.id,
+                        offeringPriceId: mem.offeringPriceId,
+                        expectedOfferingVersion: mem.version,
+                        offeringType: mem.type,
+                        customerProfileId: purchaseScope?.customerProfileId,
+                        organizationId: mem.organizationId ?? purchaseScope?.organizationId ?? targetOrgId,
+                        currency: mem.currency || 'VND',
                         amount: mem.priceAmount ?? undefined,
                         purpose: `${l('Mua', 'Purchase')} ${mem.name}`,
                         serviceName: mem.name,

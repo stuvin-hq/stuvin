@@ -30,6 +30,15 @@ export const deletionStatusLabels: Record<AccountDeletionReceipt['status'], stri
   PROCESSING: 'Đang xử lý', COMPLETED: 'Đã hoàn tất', REJECTED: 'Bị từ chối', FAILED: 'Xử lý thất bại',
 }
 
+export const deletionStatusLabelsEn: Record<AccountDeletionReceipt['status'], string> = {
+  REQUESTED: 'Received', IDENTITY_VERIFICATION: 'Verifying identity', APPROVED: 'Approved',
+  PROCESSING: 'Processing', COMPLETED: 'Completed', REJECTED: 'Rejected', FAILED: 'Failed',
+}
+
+export function getDeletionStatusLabel(status: AccountDeletionReceipt['status'], language: 'vi' | 'en' = 'vi'): string {
+  return language === 'en' ? deletionStatusLabelsEn[status] : deletionStatusLabels[status]
+}
+
 export function hasActiveDeletionRequest(receipt: AccountDeletionReceipt | null | undefined): boolean {
   return Boolean(receipt && ['REQUESTED', 'IDENTITY_VERIFICATION', 'APPROVED', 'PROCESSING'].includes(receipt.status))
 }

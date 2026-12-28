@@ -16,6 +16,12 @@ const { dbMock, sessionMock, resetIssuerRequest } = vi.hoisted(() => {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
+    session: {
+      deleteMany: vi.fn(),
+    },
+    adminSession: {
+      deleteMany: vi.fn(),
+    },
     verification: {
       findFirst: vi.fn(),
       create: vi.fn(),
@@ -56,6 +62,7 @@ vi.mock('@stuvin/db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@stuvin/db')>()),
   platformPrisma: {
     ...dbMock,
+    $transaction: vi.fn(async (callback: (tx: typeof dbMock) => unknown) => callback(dbMock)),
     customerProfile: {
       ...dbMock.customerProfile,
       findMany: vi.fn(async (args: { select?: { organizationId?: boolean } }) => args.select?.organizationId ? [{ organizationId: 'org_pusq' }] : dbMock.customerProfile.findMany(args)),

@@ -91,6 +91,7 @@ export function verifySignedImpersonationToken(
   secret = DEFAULT_IMPERSONATE_SECRET,
 ): ImpersonationSessionClaims | null {
   try {
+    if (!secret || typeof secret !== 'string' || !secret.trim()) return null
     if (!token || typeof token !== 'string') return null
     const parts = token.split('.')
     if (parts.length !== 2) return null

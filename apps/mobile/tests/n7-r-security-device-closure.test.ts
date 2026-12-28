@@ -5,7 +5,7 @@
  * validation before Founder physical-device acceptance.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   signMemberCheckInQrToken,
   verifyMemberCheckInQrToken,
@@ -332,7 +332,17 @@ describe('STUVIN N7-R — P0-6: Tenant-Safe Mobile Cache & Cross-Studio Isolatio
 })
 
 describe('STUVIN N7-R — P0-7: Push Token Security & Logout Detach', () => {
-  it('1. Revokes push installation and purges auth secrets & caches on logout', async () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('1. Revokes push installation and purges auth secrets & caches on logout without deadlocking on 401', async () => {
+    // Even if server returns 401 during logout revocation, logout must complete cleanly and purge secrets.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: { 'content-type': 'application/json' } })),
+    )
+
     const userA: UserSession = {
       id: 'usr_user_a',
       email: 'user.a@stuvin.com',

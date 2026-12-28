@@ -33,13 +33,9 @@ export function canAccessScreen(
     return true
   }
 
-  const isStaffUser = user.role === 'OWNER' || user.role === 'ADMIN' || user.role === 'TEACHER'
-
-  // Staff screens require staff credentials
+  // Mobile app is customer-only; Staff routes have no native screens and must never render blank.
   if (screen.startsWith('Staff')) {
-    if (!isStaffUser) return false
-    if (screen === 'StaffInbox' && featureFlags['feature_inbox_enabled'] === false) return false
-    return true
+    return false
   }
 
   // Customer Portal Feature flag check

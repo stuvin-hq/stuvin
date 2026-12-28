@@ -116,18 +116,37 @@ export class PushNotificationService {
   async flushPendingRevocations(): Promise<void> {
     const userId = authService.getCurrentUser()?.id
     if (!userId) return
+    let candidates: Binding[] = []
     await this.updateState(async () => {
       await this.readRegistry()
-      for (const binding of this.pending.values()) {
-        if (binding.userId !== userId) continue
-        try {
-          const response = await getApiClient().mobile.revokeInstallation(binding.installationId, { timeoutMs: 1500 })
-          if (response.success) this.pending.delete(binding.installationId)
-        } catch { /* Keep the owning user's revocation until the server confirms it. */ }
-      }
-      await this.persistRegistry()
+      candidates = [...this.pending.values()].filter((binding) => binding.userId === userId)
     })
+    if (candidates.length === 0) return
+
+    // Perform network revocation outside stateMutation so logout/auth callbacks can never deadlock.
+    const confirmed: string[] = []
+    for (const binding of candidates) {
+      try {
+        const response = await getApiClient().mobile.revokeInstallation(binding.installationId, {
+          timeoutMs: 1500,
+          skipAuthRefresh: true,
+        })
+        if (response.success) confirmed.push(binding.installationId)
+      } catch {
+        /* Keep the owning user's revocation until the server confirms it. */
+      }
+    }
+
+    if (confirmed.length > 0) {
+      await this.updateState(async () => {
+        for (const id of confirmed) {
+          this.pending.delete(id)
+        }
+        await this.persistRegistry()
+      })
+    }
   }
 }
 
 export const pushNotificationService = PushNotificationService.getInstance()
+authService.registerBeforeLogoutHook(() => pushNotificationService.revokeCurrentInstallation())

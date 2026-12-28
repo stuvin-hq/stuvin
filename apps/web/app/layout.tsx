@@ -27,7 +27,7 @@ function resolveMetadataBase(): URL {
       // Fallback below
     }
   }
-  return new URL('http://localhost:4000')
+  return new URL(process.env.NODE_ENV === 'production' ? 'https://stuvin.com' : 'http://localhost:4000')
 }
 
 export async function generateMetadata(): Promise<Metadata> {

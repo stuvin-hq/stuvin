@@ -57,6 +57,11 @@ export interface RouteParams {
   conversationId?: string | undefined
   organizationId?: string | undefined
   offeringId?: string | undefined
+  offeringPriceId?: string | undefined
+  expectedOfferingVersion?: number | undefined
+  offeringType?: string | undefined
+  customerProfileId?: string | undefined
+  currency?: string | undefined
   entitlementId?: string | undefined
   amount?: number | undefined
   purpose?: string | undefined

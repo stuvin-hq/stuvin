@@ -63,7 +63,7 @@ export function PaymentHistoryScreen({ onNavigate, onBack }: PaymentHistoryScree
           throw new Error('Invalid payments response')
         }
         setInvoices(
-          res.invoices.map((inv: any) => ({
+          (res.invoices as Array<Record<string, unknown>>).map((inv) => ({
             id: String(inv.id),
             amount: Number(inv.amount ?? 0),
             currency: String(inv.currency || 'VND'),

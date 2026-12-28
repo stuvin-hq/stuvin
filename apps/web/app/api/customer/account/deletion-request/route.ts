@@ -4,6 +4,7 @@ import { auth } from '@stuvin/auth'
 import { withUserContext } from '@stuvin/db'
 import { checkRateLimit, RateLimitUnavailableError } from '@stuvin/redis'
 import { handleApiError } from '@/lib/api-response'
+import { hasSameRequestOrigin } from '@/lib/request-origin'
 import { latestDeletionRequest, privacyReceiptSelect } from '@/lib/native-profile'
 
 export const dynamic = 'force-dynamic'
@@ -12,7 +13,8 @@ const input = z.object({ password: z.string().min(1).max(256), reason: z.string(
 export async function POST(request: NextRequest) {
   try {
     const origin = request.headers.get('origin')
-    if (origin !== 'stuvin://' && origin !== new URL(request.url).origin) return Response.json({ error: 'Origin not allowed' }, { status: 403 })
+    const isSameOrigin = origin ? (origin === new URL(request.url).origin || hasSameRequestOrigin(request)) : false
+    if (origin !== 'stuvin://' && !isSameOrigin) return Response.json({ error: 'Origin not allowed' }, { status: 403 })
     const session = await auth.api.getSession({ headers: request.headers })
     if (!session?.user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
     let payload: unknown

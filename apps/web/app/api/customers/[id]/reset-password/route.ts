@@ -1,8 +1,7 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { randomBytes, scryptSync } from 'node:crypto'
 import { auth, checkPermission } from '@stuvin/auth'
-import { platformPrisma, withTenantContext } from '@stuvin/db'
+import { withTenantContext } from '@stuvin/db'
 import { requireTenant } from '@/lib/tenant'
 import { createPasswordResetIssuer } from '@/lib/password-reset-issuer'
 import {
@@ -13,12 +12,6 @@ import {
 } from '@/lib/password-reset-request'
 
 export const dynamic = 'force-dynamic'
-
-function hashUnusableInitialPassword(): string {
-  const salt = randomBytes(16).toString('hex')
-  const key = scryptSync(randomBytes(32).toString('hex'), salt, 64).toString('hex')
-  return `${salt}:${key}`
-}
 
 export async function POST(
   request: NextRequest,
@@ -45,14 +38,14 @@ export async function POST(
 
     const { id: customerId } = await context.params
 
-    // Verify customer exists & inspect email/portal link
+    // Verify customer exists & has an explicit linked STUVIN portal account.
+    // Security invariant (WEB-C04): Studio staff must NEVER silently bind an arbitrary
+    // global User account by email across tenants without the user's verified consent.
     const customer = await withTenantContext(tenant.organizationId, (tx) =>
       tx.customerProfile.findFirst({
         where: { id: customerId, organizationId: tenant.organizationId, deletedAt: null },
         select: {
           id: true,
-          fullName: true,
-          email: true,
           userId: true,
           portalAccesses: {
             where: { deletedAt: null, status: 'ACTIVE' },
@@ -70,83 +63,15 @@ export async function POST(
       )
     }
 
-    // If customer was created by studio staff without a STUVIN portal login yet,
-    // automatically link or provision their portal User + CustomerPortalAccess so
-    // the password setup/reset link works immediately.
     if (!customer.userId && customer.portalAccesses.length === 0) {
-      const normalizedEmail = (customer.email || '').trim().toLowerCase()
-      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-        return NextResponse.json(
-          {
-            error:
-              'Khách hàng này chưa có địa chỉ email hợp lệ. Vui lòng cập nhật email trước khi gửi yêu cầu đặt lại mật khẩu.',
-            code: 'CUSTOMER_NO_EMAIL',
-          },
-          { status: 400 },
-        )
-      }
-
-      let targetUser = await platformPrisma.user.findUnique({
-        where: { email: normalizedEmail },
-        select: { id: true, disabledAt: true },
-      })
-
-      if (targetUser?.disabledAt) {
-        return NextResponse.json(
-          {
-            error: 'Tài khoản đăng nhập của khách hàng đang bị vô hiệu hóa.',
-            code: 'ACCOUNT_UNAVAILABLE',
-          },
-          { status: 404 },
-        )
-      }
-
-      if (!targetUser) {
-        const created = await platformPrisma.user.create({
-          data: {
-            email: normalizedEmail,
-            name: customer.fullName || normalizedEmail.split('@')[0] || 'Member',
-            emailVerified: false,
-            accounts: {
-              create: {
-                accountId: normalizedEmail,
-                providerId: 'credential',
-                password: hashUnusableInitialPassword(),
-              },
-            },
-          },
-          select: { id: true, disabledAt: true },
-        })
-        targetUser = created
-      }
-
-      const linkedUserId = targetUser.id
-      await withTenantContext(tenant.organizationId, async (tx) => {
-        await tx.customerProfile.update({
-          where: { id: customer.id },
-          data: { userId: linkedUserId },
-        })
-        await tx.customerPortalAccess.upsert({
-          where: {
-            organizationId_userId_customerProfileId: {
-              organizationId: tenant.organizationId,
-              userId: linkedUserId,
-              customerProfileId: customer.id,
-            },
-          },
-          update: {
-            status: 'ACTIVE',
-            deletedAt: null,
-          },
-          create: {
-            organizationId: tenant.organizationId,
-            userId: linkedUserId,
-            customerProfileId: customer.id,
-            accessRole: 'SELF',
-            status: 'ACTIVE',
-          },
-        })
-      })
+      return NextResponse.json(
+        {
+          error:
+            'Khách hàng này chưa liên kết tài khoản cổng hội viên STUVIN. Vui lòng mời khách hàng đăng ký hoặc xác thực tài khoản trước.',
+          code: 'CUSTOMER_ACCOUNT_NOT_LINKED',
+        },
+        { status: 409 },
+      )
     }
 
     const result = await createPasswordResetIssuer(canonicalPasswordResetOrigin()).request(

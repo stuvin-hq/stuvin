@@ -1,18 +1,13 @@
 /**
  * GET /api/impersonate?token=...
  * Receiver endpoint in apps/web for Platform Admin impersonation.
- * Verifies JWT token, ensures membership, creates session, sets cookies, redirects to dashboard.
+ * Verifies JWT + DB impersonation session, resolves an existing active studio member
+ * WITHOUT mutating studio memberships, creates a scoped session, sets cookies, and redirects.
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { platformPrisma as prisma } from '@stuvin/db'
-import { createHmac, randomBytes } from 'crypto'
-import { createSignedImpersonationToken, resolvePlatformPermissions } from '@stuvin/auth'
-
-function signSessionToken(token: string): string {
-  const secret = process.env.BETTER_AUTH_SECRET || 'dev_secret_replace_in_production'
-  const sig = createHmac('sha256', secret).update(token).digest('base64')
-  return `${token}.${sig}`
-}
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
+import { createSignedImpersonationToken, resolvePlatformPermissions, signSessionToken } from '@stuvin/auth'
 
 
 interface ImpersonateTokenPayload {
@@ -22,6 +17,7 @@ interface ImpersonateTokenPayload {
   adminEmail: string
   targetOrgId: string
   targetOrgSlug: string
+  targetUserId?: string
   mode?: 'OBSERVE' | 'ACT'
   exp?: number
 }
@@ -39,7 +35,11 @@ function verifyJwt(token: string, secret: string): ImpersonateTokenPayload | nul
       .update(data)
       .digest('base64url')
 
-    if (sigB64 !== expectedSig) return null
+    const actualBuf = Buffer.from(sigB64)
+    const expectedBuf = Buffer.from(expectedSig)
+    if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
+      return null
+    }
 
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as ImpersonateTokenPayload
     if (payload.exp && payload.exp < Date.now() / 1000) return null
@@ -73,14 +73,18 @@ export async function GET(request: NextRequest) {
 
   const { adminId, targetOrgId } = payload
 
-  // 1. Verify user is super admin or authorized platform admin
+  // 1. Verify user is active super admin or authorized platform admin
   const user = await prisma.user.findUnique({
     where: { id: adminId },
-    select: { id: true, isSuperAdmin: true, email: true },
+    select: { id: true, isSuperAdmin: true, email: true, disabledAt: true },
   })
 
   if (!user) {
     return NextResponse.json({ error: 'User not found' }, { status: 404 })
+  }
+
+  if (user.disabledAt) {
+    return NextResponse.json({ error: 'Admin account is disabled' }, { status: 403 })
   }
 
   if (!user.isSuperAdmin) {
@@ -95,41 +99,105 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // 2. Verify target org exists
+  // 2. Verify target org exists and is not deleted
   const org = await prisma.organization.findUnique({
     where: { id: targetOrgId },
   })
 
-  if (!org) {
+  if (!org || org.deletedAt) {
     return NextResponse.json({ error: 'Target studio not found' }, { status: 404 })
   }
 
-  // 3. Ensure membership exists for admin in this org (grant ADMIN if not present)
-  let membership = await prisma.membership.findFirst({
-    where: {
-      userId: adminId,
-      organizationId: targetOrgId,
-      deletedAt: null,
-    },
-  })
-
-  if (!membership) {
-    membership = await prisma.membership.create({
-      data: {
-        userId: adminId,
-        organizationId: targetOrgId,
-        role: 'ADMIN',
+  // 2.5. Verify authoritative PlatformImpersonationSession in DB when sessionId is present
+  let resolvedMode: 'OBSERVE' | 'ACT' = payload.mode ?? 'OBSERVE'
+  if (payload.sessionId) {
+    const dbSession = await prisma.platformImpersonationSession.findUnique({
+      where: { id: payload.sessionId },
+      select: {
+        id: true,
+        actorId: true,
+        targetOrgId: true,
+        mode: true,
+        endedAt: true,
+        expiresAt: true,
       },
     })
+    if (
+      !dbSession ||
+      dbSession.endedAt ||
+      dbSession.expiresAt <= new Date() ||
+      dbSession.actorId !== adminId ||
+      dbSession.targetOrgId !== targetOrgId
+    ) {
+      return NextResponse.json(
+        { error: 'Impersonation session is invalid, expired, or revoked' },
+        { status: 401 },
+      )
+    }
+    resolvedMode = dbSession.mode === 'ACT' ? 'ACT' : 'OBSERVE'
   }
 
-  // 4. Create Better Auth session
+  // 3. Resolve an existing active studio member to impersonate WITHOUT creating
+  //    or mutating any Membership row for the platform admin.
+  const activeMemberships = await prisma.membership.findMany({
+    where: {
+      organizationId: targetOrgId,
+      deletedAt: null,
+      user: { disabledAt: null },
+      ...(payload.targetUserId ? { userId: payload.targetUserId } : {}),
+    },
+    select: {
+      userId: true,
+      role: true,
+      customRoleId: true,
+      createdAt: true,
+      user: {
+        select: {
+          id: true,
+          email: true,
+          isSuperAdmin: true,
+        },
+      },
+    },
+    orderBy: { createdAt: 'asc' },
+  })
+
+  const targetMembership = payload.targetUserId
+    ? activeMemberships[0]
+    : activeMemberships.find((m) => m.role === 'ADMIN' && !m.customRoleId && !m.user.isSuperAdmin) ??
+      activeMemberships.find((m) => m.role === 'ADMIN' && !m.user.isSuperAdmin) ??
+      activeMemberships.find((m) => !m.user.isSuperAdmin) ??
+      activeMemberships.find((m) => m.role === 'ADMIN') ??
+      activeMemberships[0]
+
+  if (!targetMembership) {
+    return NextResponse.json(
+      {
+        error: payload.targetUserId
+          ? 'Target user is not an active member of this studio'
+          : 'Studio has no active staff member to impersonate',
+        code: 'NO_ACTIVE_STUDIO_MEMBER',
+      },
+      { status: payload.targetUserId ? 404 : 409 },
+    )
+  }
+
+  if (payload.sessionId) {
+    await prisma.platformImpersonationSession
+      .updateMany({
+        where: { id: payload.sessionId, targetUserId: null },
+        data: { targetUserId: targetMembership.userId },
+      })
+      .catch(() => {})
+  }
+
+  // 4. Create Better Auth session for the resolved studio member (never mutating studio staff)
   const sessionToken = randomBytes(32).toString('hex')
   const expiresAt = new Date(Date.now() + 4 * 60 * 60 * 1000) // 4 hours
 
   await prisma.session.create({
     data: {
-      userId: adminId,
+      userId: targetMembership.userId,
       token: sessionToken,
       expiresAt,
       ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
@@ -142,21 +210,28 @@ export async function GET(request: NextRequest) {
   const port = request.nextUrl.port ? `:${request.nextUrl.port}` : ':4000'
   const proto = request.headers.get('x-forwarded-proto') || (request.nextUrl.protocol ? request.nextUrl.protocol.replace(':', '') : 'http')
   const hostHeader = request.headers.get('host') || request.nextUrl.host || ''
+  const hostWithoutPort = hostHeader.split(':')[0] ?? ''
+  const currentSlug = org.slug
+  const baseOrigin = hostWithoutPort.includes(currentSlug)
+    ? `${proto}://${hostHeader}`
+    : (process.env.NODE_ENV === 'production'
+        ? `https://${currentSlug}.${process.env.APP_DOMAIN || 'stuvin.com'}`
+        : `http://${currentSlug}.localhost${port}`)
 
-  let redirectUrl: URL
-  if (returnUrlParam.startsWith('http://') || returnUrlParam.startsWith('https://')) {
-    redirectUrl = new URL(returnUrlParam)
-  } else {
-    const hostWithoutPort = hostHeader.split(':')[0] ?? ''
-    const currentSlug = org.slug
-    const baseOrigin = hostWithoutPort.includes(currentSlug)
-      ? `${proto}://${hostHeader}`
-      : (process.env.NODE_ENV === 'production'
-          ? `https://${currentSlug}.${process.env.APP_DOMAIN || 'stuvin.com'}`
-          : `http://${currentSlug}.localhost${port}`)
-
-    const cleanPath = returnUrlParam.startsWith('/') ? returnUrlParam : `/${returnUrlParam}`
-    redirectUrl = new URL(cleanPath, baseOrigin)
+  // Prevent open redirects: only allow strict relative paths or absolute URLs matching the target studio origin
+  let redirectUrl = new URL('/dashboard', baseOrigin)
+  if (returnUrlParam.startsWith('/') && !returnUrlParam.startsWith('//') && !returnUrlParam.includes('\\')) {
+    redirectUrl = new URL(returnUrlParam, baseOrigin)
+  } else if (returnUrlParam.startsWith('http://') || returnUrlParam.startsWith('https://')) {
+    try {
+      const candidate = new URL(returnUrlParam)
+      const expectedOrigin = new URL(baseOrigin).origin
+      if (candidate.origin === expectedOrigin) {
+        redirectUrl = candidate
+      }
+    } catch {
+      // Fall back to /dashboard on target studio origin
+    }
   }
 
   const response = NextResponse.redirect(redirectUrl)
@@ -181,7 +256,7 @@ export async function GET(request: NextRequest) {
   })
 
   // Cryptographically signed impersonation token (P0-1 Session Integrity)
-  const impersonateMode = payload.mode ?? 'OBSERVE'
+  const impersonateMode = resolvedMode
   const signedToken = createSignedImpersonationToken(
     {
       sessionId: payload.sessionId ?? `imp_${Date.now()}`,
@@ -233,8 +308,7 @@ export async function GET(request: NextRequest) {
     console.error('[Impersonate Route Error]', error)
     return NextResponse.json(
       {
-        error: error.message || 'Internal Server Error',
-        stack: error.stack,
+        error: 'Internal Server Error',
       },
       { status: 500 },
     )

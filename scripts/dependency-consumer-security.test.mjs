@@ -22,7 +22,8 @@ const rnCli = createRequire(rn.resolve('@react-native/community-cli-plugin/packa
 const metro = createRequire(rnCli.resolve('metro/package.json'))
 const config = createRequire(rnCli.resolve('metro-config/package.json'))
 const pretty = createRequire(cli.resolve('@expo/xcpretty/package.json'))
-const cosmic = createRequire(config.resolve('cosmiconfig/package.json'))
+let cosmic = null
+try { cosmic = createRequire(config.resolve('cosmiconfig/package.json')) } catch { cosmic = null }
 const web = createRequire(join(root, 'apps/web/package.json'))
 const admin = createRequire(join(root, 'apps/admin/package.json'))
 const plugins = createRequire(expo.resolve('@expo/config-plugins/package.json'))
@@ -31,7 +32,8 @@ const simplePlist = createRequire(xcode.resolve('simple-plist/package.json'))
 const plist = createRequire(simplePlist.resolve('plist/package.json'))
 const expoPlist = createRequire(cli.resolve('@expo/plist/package.json'))
 
-for (const [name, consumer] of [['Expo xcpretty', pretty], ['Metro cosmiconfig', cosmic]]) {
+const yamlConsumers = [['Expo xcpretty', pretty], ...(cosmic ? [['Metro cosmiconfig', cosmic]] : [])]
+for (const [name, consumer] of yamlConsumers) {
   test(`${name}: YAML config still parses and empty merge sources consume the security budget`, () => {
     const yaml = consumer('js-yaml')
     const source = 'defaults: &defaults\n  capacity: 4\nclass:\n  <<: *defaults\n  name: Private Class\n'
@@ -42,7 +44,11 @@ for (const [name, consumer] of [['Expo xcpretty', pretty], ['Metro cosmiconfig',
   })
 }
 
-test('Metro cosmiconfig loads real YAML files with the maintained safe parser', async () => {
+test('Metro config drops legacy cosmiconfig or loads YAML safely', async () => {
+  if (!cosmic) {
+    assert.throws(() => config.resolve('cosmiconfig/package.json'), { code: 'MODULE_NOT_FOUND' })
+    return
+  }
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'stuvin-metro-config-')))
   try {
     const file = join(dir, 'metro.config.yaml')
@@ -79,7 +85,14 @@ test('React Native coverage config loads YAML extensions and rejects executable 
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('Expo Bunyan writes valid unique UUIDs in actual log records', async () => {
+let hasRudderSdk = false
+try { cli.resolve('@expo/rudder-sdk-node/package.json'); hasRudderSdk = true } catch { hasRudderSdk = false }
+
+test('Expo CLI drops legacy Bunyan/Rudder analytics SDK or writes valid unique UUIDs', async () => {
+  if (!hasRudderSdk) {
+    assert.throws(() => cli.resolve('@expo/rudder-sdk-node/package.json'), { code: 'MODULE_NOT_FOUND' })
+    return
+  }
   const rudder = createRequire(cli.resolve('@expo/rudder-sdk-node/package.json'))
   const bunyanRequire = createRequire(rudder.resolve('@expo/bunyan/package.json'))
   const dir = mkdtempSync(join(tmpdir(), 'stuvin-bunyan-records-'))
@@ -118,14 +131,22 @@ test('Xcode still generates and serializes valid project IDs', () => {
     const parsed = api.project(file)
     parsed.parseSync()
     assert.equal(parsed.hash.project.objects.PBXGroup[id].name, 'STUVIN')
-    for (const consumer of [xcode, createRequire(cli.resolve('@expo/rudder-sdk-node/package.json'))]) {
-      const uuid = consumer('uuid')
-      assert.throws(() => uuid.v5('STUVIN', uuid.v5.DNS, new Uint8Array(8), 4), RangeError)
+    const consumers = hasRudderSdk ? [xcode, createRequire(cli.resolve('@expo/rudder-sdk-node/package.json'))] : [xcode]
+    for (const consumer of consumers) {
+      let uuid = null
+      try { uuid = consumer('uuid') } catch (err) { assert.equal(err?.code, 'MODULE_NOT_FOUND') }
+      if (uuid) {
+        assert.throws(() => uuid.v5('STUVIN', uuid.v5.DNS, new Uint8Array(8), 4), RangeError)
+      }
     }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('Expo analytics SDK generates message IDs over actual loopback HTTP', { timeout: 10_000 }, async () => {
+test('Expo analytics SDK is removed in SDK 54 or generates message IDs over loopback HTTP', { timeout: 10_000 }, async () => {
+  if (!hasRudderSdk) {
+    assert.throws(() => cli.resolve('@expo/rudder-sdk-node/package.json'), { code: 'MODULE_NOT_FOUND' })
+    return
+  }
   let received
   const server = createServer(async (req, res) => {
     const chunks = []
@@ -164,8 +185,11 @@ test('Expo and Vite glob consumers discover the same real files after matcher up
     assert.deepEqual((await cli('fast-glob')('**/*.{ts,tsx}', options)).sort(), expected)
     const vite = createRequire(web.resolve('vite/package.json'))
     assert.deepEqual((await vite('tinyglobby').glob('**/*.{ts,tsx}', options)).sort(), expected)
-    assert.equal(cli('minimatch')('src/class.ts', '**/*.{ts,tsx}'), true)
-    assert.equal(cli('minimatch')('src/readme.md', '**/*.{ts,tsx}'), false)
+    const globMod = createRequire(cli.resolve('glob/package.json'))
+    const mm = globMod('minimatch')
+    const matchFn = typeof mm === 'function' ? mm : mm.minimatch
+    assert.equal(matchFn('src/class.ts', '**/*.{ts,tsx}'), true)
+    assert.equal(matchFn('src/readme.md', '**/*.{ts,tsx}'), false)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -248,7 +272,13 @@ for (const [name, consumer, api] of [
       Nested: { enabled: true }, Payload: Buffer.from('STUVIN'),
       BuildDate: new Date('2026-10-17T00:00:00.000Z'),
     }
-    assert.deepEqual(api.parse(api.build(value)), value)
+    const parsed = api.parse(api.build(value))
+    // Normalize null-prototype hardening objects returned by newer @expo/plist before comparing values
+    const normalize = (v) => {
+      if (v === null || typeof v !== 'object' || Buffer.isBuffer(v) || v instanceof Date || Array.isArray(v)) return v
+      return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, normalize(val)]))
+    }
+    assert.deepEqual(normalize(parsed), value)
     assert.equal(api.parse('<plist><string>STUVIN\r\nPrivate Class</string></plist>'), 'STUVIN\nPrivate Class')
   })
 

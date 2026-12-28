@@ -2,11 +2,13 @@
  * seed.ts — Seed Super Admin, Sample Studios, and Initial Quotas
  */
 import { PrismaClient } from '../src/index.js'
+import { assertDemoSeedSafe } from '../src/demo-seed-guard.js'
 import bcrypt from 'bcryptjs'
 
 const prisma = new PrismaClient()
 
 async function main() {
+  assertDemoSeedSafe()
   console.log('🌱 Seeding database...')
 
   // 1. Create Super Admin User

@@ -266,6 +266,7 @@ export class WorkerRuntime {
       this.state.registeredWorkers = Array.from(this.workers.keys())
     } catch (err) {
       console.error('❌ FATAL: Worker registration failed:', err)
+      await this.shutdown().catch(() => {})
       throw err
     }
 
@@ -370,6 +371,16 @@ export class WorkerRuntime {
     })
     await Promise.all(queuePromises)
     this.queues.clear()
+
+    // 3. Disconnect Prisma pool cleanly with timeout guard
+    try {
+      await Promise.race([
+        this.prisma.$disconnect(),
+        new Promise((resolve) => setTimeout(resolve, 5_000)),
+      ])
+    } catch (err) {
+      console.error('[worker] Error disconnecting Prisma:', err)
+    }
 
     this.state.status = 'stopped'
     console.log('🏁 Worker runtime shutdown complete')

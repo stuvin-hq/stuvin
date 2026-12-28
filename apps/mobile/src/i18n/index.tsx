@@ -307,10 +307,10 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const t = useCallback(
     (key: TranslationKey, params?: Record<string, string | number>): string => {
       const dict = translations[language] || translations.vi
-      let value = dict[key] || translations.vi[key] || key
+      let value: string = dict[key] || translations.vi[key] || key
       if (params) {
         for (const [k, v] of Object.entries(params)) {
-          value = value.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v)) as any
+          value = value.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v))
         }
       }
       return value

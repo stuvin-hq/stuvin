@@ -33,8 +33,13 @@ async function resolveTenantVNPaySecret(organizationId: string, fallbackSecret: 
       } catch {
         if (raw.trim()) return raw.trim()
       }
-    } catch {
-      // fall back to platform secret if decryption fails
+    } catch (err) {
+      // Fail closed: never fall back to platform VNPay secret when a tenant's encrypted secret fails decryption
+      console.error('[VNPay IPN] Failed to decrypt tenant VNPay secret:', {
+        organizationId,
+        type: err instanceof Error ? err.name : 'UnknownError',
+      })
+      return ''
     }
   }
   return fallbackSecret
@@ -98,7 +103,20 @@ async function handleVNPayIpn(params: Record<string, string>): Promise<Response>
     }
 
     try {
-      await withTenantContext(posInvoice.organizationId, async (tx) => {
+      const claimed = await withTenantContext(posInvoice.organizationId, async (tx) => {
+        // Atomic state transition prevents duplicate settlement on concurrent VNPay IPN callbacks
+        const updated = await tx.invoice.updateMany({
+          where: {
+            id: posInvoice.id,
+            organizationId: posInvoice.organizationId,
+            status: { not: 'PAID' },
+          },
+          data: { status: 'PAID', paidAt: new Date() },
+        })
+        if (updated.count !== 1) {
+          return false
+        }
+
         const existingPay = await tx.payment.findFirst({
           where: {
             organizationId: posInvoice.organizationId,
@@ -122,11 +140,12 @@ async function handleVNPayIpn(params: Record<string, string>): Promise<Response>
             },
           })
         }
-        await tx.invoice.update({
-          where: { id: posInvoice.id },
-          data: { status: 'PAID', paidAt: new Date() },
-        })
+        return true
       })
+
+      if (!claimed) {
+        return NextResponse.json({ RspCode: '02', Message: 'Order already confirmed' }, { status: 200 })
+      }
 
       if (posInvoice.sourceId) {
         const posService = createPosOrderService(posInvoice.organizationId)

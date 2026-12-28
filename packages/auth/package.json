@@ -21,7 +21,7 @@
     "@stuvin/db": "workspace:*",
     "@stuvin/events": "workspace:*",
     "bcryptjs": "^3.0.3",
-    "better-auth": "1.7.7"
+    "better-auth": "1.7.32"
   },
   "devDependencies": {
     "@stuvin/eslint-config": "workspace:*",

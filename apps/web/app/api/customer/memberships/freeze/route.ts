@@ -17,7 +17,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
 
     const body = await req.json().catch(() => ({}))
-    const { entitlementId, action = 'FREEZE', startDate, endDate, reason } = body
+    const { entitlementId, action: rawAction, durationDays, startDate, endDate, reason } = body
+    const action = rawAction ?? (durationDays === 0 ? 'UNFREEZE' : 'FREEZE')
 
     if (!entitlementId || typeof entitlementId !== 'string') {
       return Response.json({ error: 'Missing entitlementId' }, { status: 400 })
@@ -37,6 +38,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
 
     const outcome = await withTenantContext(organizationId, async (tx) => {
+      // Acquire row-level lock on entitlement to prevent concurrent freeze/unfreeze double extensions
+      await tx.$queryRaw`SELECT id FROM entitlements WHERE id = ${entitlementId} AND "organizationId" = ${organizationId} FOR UPDATE`
+
       const entitlement = await tx.entitlement.findFirst({
         where: { id: entitlementId, organizationId, deletedAt: null },
         include: {
@@ -80,13 +84,73 @@ export async function POST(req: NextRequest): Promise<Response> {
         }
       }
 
+      const now = new Date()
+
       if (action === 'FREEZE') {
         if (entitlement.status === 'FROZEN') {
           return { status: 400 as const, body: { error: 'Thẻ tập hiện đang trong trạng thái bảo lưu' } }
         }
+        if (entitlement.status !== 'ACTIVE') {
+          return {
+            status: 400 as const,
+            body: { error: 'Chỉ có thể bảo lưu thẻ tập đang ở trạng thái hoạt động (ACTIVE)' },
+          }
+        }
+        if (entitlement.validUntil && entitlement.validUntil.getTime() <= now.getTime()) {
+          return {
+            status: 400 as const,
+            body: { error: 'Thẻ tập đã hết hạn, không thể bảo lưu' },
+          }
+        }
 
-        const freezeStart = startDate ? new Date(startDate) : new Date()
-        const freezeEnd = endDate ? new Date(endDate) : new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
+        // Reject backdated or invalid startDate (allow up to 5 min clock skew in past, max 90 days in future)
+        let freezeStart = now
+        if (startDate !== undefined && startDate !== null && startDate !== '') {
+          const parsedStart = new Date(startDate)
+          if (Number.isNaN(parsedStart.getTime())) {
+            return { status: 400 as const, body: { error: 'Ngày bắt đầu bảo lưu không hợp lệ' } }
+          }
+          const minAllowedStart = now.getTime() - 5 * 60 * 1000
+          const maxAllowedStart = now.getTime() + 90 * 24 * 60 * 60 * 1000
+          if (parsedStart.getTime() < minAllowedStart || parsedStart.getTime() > maxAllowedStart) {
+            return {
+              status: 400 as const,
+              body: { error: 'Ngày bắt đầu bảo lưu không được ở quá khứ hoặc quá 90 ngày tới' },
+            }
+          }
+          freezeStart = parsedStart.getTime() < now.getTime() ? now : parsedStart
+        }
+
+        const MAX_FREEZE_DAYS = 90
+        const validDays = typeof durationDays === 'number' && Number.isFinite(durationDays) && durationDays > 0
+          ? Math.min(MAX_FREEZE_DAYS, Math.round(durationDays))
+          : 14
+
+        let freezeEnd: Date
+        if (endDate !== undefined && endDate !== null && endDate !== '') {
+          const parsedEnd = new Date(endDate)
+          if (Number.isNaN(parsedEnd.getTime())) {
+            return { status: 400 as const, body: { error: 'Ngày kết thúc bảo lưu không hợp lệ' } }
+          }
+          const diffMs = parsedEnd.getTime() - freezeStart.getTime()
+          if (diffMs < 24 * 60 * 60 * 1000 || diffMs > MAX_FREEZE_DAYS * 24 * 60 * 60 * 1000) {
+            return {
+              status: 400 as const,
+              body: { error: `Thời gian bảo lưu phải từ 1 đến ${MAX_FREEZE_DAYS} ngày` },
+            }
+          }
+          freezeEnd = parsedEnd
+        } else {
+          freezeEnd = new Date(freezeStart.getTime() + validDays * 24 * 60 * 60 * 1000)
+        }
+
+        const updatedEntitlement = await tx.entitlement.updateMany({
+          where: { id: entitlement.id, organizationId, status: 'ACTIVE', deletedAt: null },
+          data: { status: 'FROZEN', version: { increment: 1 } },
+        })
+        if (updatedEntitlement.count !== 1) {
+          return { status: 409 as const, body: { error: 'Trạng thái thẻ tập đã thay đổi, vui lòng thử lại' } }
+        }
 
         const freeze = await tx.membershipFreeze.create({
           data: {
@@ -94,14 +158,9 @@ export async function POST(req: NextRequest): Promise<Response> {
             membershipId: entitlement.id,
             startDate: freezeStart,
             endDate: freezeEnd,
-            reason: reason || 'Bảo lưu theo yêu cầu của hội viên',
+            reason: typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : 'Bảo lưu theo yêu cầu của hội viên',
             status: 'ACTIVE',
           },
-        })
-
-        await tx.entitlement.update({
-          where: { id: entitlement.id },
-          data: { status: 'FROZEN' },
         })
 
         await tx.notification.create({
@@ -113,7 +172,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             body: `Gói "${entitlement.offering.name}" đã được bảo lưu từ ngày ${freezeStart.toLocaleDateString('vi-VN')}. Thời hạn gói sẽ tự động gia hạn tương ứng khi mở lại.`,
             sourceEventId: freeze.id,
             sourceEventType: 'freeze.created',
-            idempotencyKey: `notif:${organizationId}:${freeze.id}:frozen:${Date.now()}`,
+            idempotencyKey: `notif:${organizationId}:${freeze.id}:frozen`,
           },
         })
 
@@ -134,27 +193,42 @@ export async function POST(req: NextRequest): Promise<Response> {
         }
 
         const activeFreeze = entitlement.freezes[0]
-        let daysFrozen = 14
+        let actualFrozenMs = 0
         if (activeFreeze) {
-          const start = new Date(activeFreeze.startDate).getTime()
-          const now = Date.now()
-          daysFrozen = Math.max(1, Math.round((now - start) / (1000 * 60 * 60 * 24)))
-
-          await tx.membershipFreeze.update({
-            where: { id: activeFreeze.id },
-            data: { status: 'COMPLETED', resumedAt: new Date() },
+          const freezeUpdate = await tx.membershipFreeze.updateMany({
+            where: { id: activeFreeze.id, organizationId, status: 'ACTIVE', resumedAt: null },
+            data: { status: 'COMPLETED', resumedAt: now },
           })
+          if (freezeUpdate.count !== 1) {
+            return { status: 409 as const, body: { error: 'Phiên bảo lưu đã được xử lý trước đó' } }
+          }
+
+          const startMs = new Date(activeFreeze.startDate).getTime()
+          const plannedEndMs = activeFreeze.endDate ? new Date(activeFreeze.endDate).getTime() : now.getTime()
+          const effectiveEndMs = Math.min(now.getTime(), plannedEndMs)
+          // Only extend by actual elapsed frozen time (strictly >= 0, capped at planned window, never inflating seconds to 1 day)
+          actualFrozenMs = Math.max(0, effectiveEndMs - startMs)
         }
 
+        const daysFrozen = Math.floor(actualFrozenMs / (1000 * 60 * 60 * 24))
         const currentValidUntil = entitlement.validUntil
           ? new Date(entitlement.validUntil)
-          : new Date(Date.now() + 30 * 86400000)
-        const extendedValidUntil = new Date(currentValidUntil.getTime() + daysFrozen * 24 * 60 * 60 * 1000)
+          : null
+        const extendedValidUntil = currentValidUntil
+          ? new Date(currentValidUntil.getTime() + actualFrozenMs)
+          : null
 
-        await tx.entitlement.update({
-          where: { id: entitlement.id },
-          data: { status: 'ACTIVE', validUntil: extendedValidUntil },
+        const entitlementUpdate = await tx.entitlement.updateMany({
+          where: { id: entitlement.id, organizationId, status: 'FROZEN', deletedAt: null },
+          data: {
+            status: 'ACTIVE',
+            ...(extendedValidUntil ? { validUntil: extendedValidUntil } : {}),
+            version: { increment: 1 },
+          },
         })
+        if (entitlementUpdate.count !== 1) {
+          return { status: 409 as const, body: { error: 'Trạng thái thẻ tập đã thay đổi, vui lòng thử lại' } }
+        }
 
         await tx.notification.create({
           data: {
@@ -162,10 +236,12 @@ export async function POST(req: NextRequest): Promise<Response> {
             recipientUserId: session.user.id,
             type: 'MEMBERSHIP_UNFROZEN',
             title: 'Mở lại thẻ tập thành công',
-            body: `Gói "${entitlement.offering.name}" đã được kích hoạt lại. Hạn sử dụng mới là ngày ${extendedValidUntil.toLocaleDateString('vi-VN')}.`,
-            sourceEventId: entitlement.id,
+            body: extendedValidUntil
+              ? `Gói "${entitlement.offering.name}" đã được kích hoạt lại. Hạn sử dụng mới là ngày ${extendedValidUntil.toLocaleDateString('vi-VN')}.`
+              : `Gói "${entitlement.offering.name}" đã được kích hoạt lại.`,
+            sourceEventId: activeFreeze?.id ?? entitlement.id,
             sourceEventType: 'freeze.completed',
-            idempotencyKey: `notif:${organizationId}:${entitlement.id}:unfrozen:${Date.now()}`,
+            idempotencyKey: `notif:${organizationId}:${activeFreeze?.id ?? entitlement.id}:unfrozen`,
           },
         })
 

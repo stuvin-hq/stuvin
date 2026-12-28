@@ -7,7 +7,8 @@
  * Real DB persistence, zero mock data.
  */
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocale } from 'next-intl'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
@@ -48,9 +49,51 @@ export default function StaffRolesPage() {
   const isVi = locale !== 'en'
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [openMenu, setOpenMenu] = useState<{
+    role: RoleData
+    top?: number
+    bottom?: number
+    left: number
+  } | null>(null)
   const [roleToDelete, setRoleToDelete] = useState<RoleData | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!openMenu) return
+    const handleClose = () => setOpenMenu(null)
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null)
+    }
+    window.addEventListener('scroll', handleClose, true)
+    window.addEventListener('resize', handleClose)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('scroll', handleClose, true)
+      window.removeEventListener('resize', handleClose)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [openMenu])
+
+  function handleToggleMenu(role: RoleData, buttonEl: HTMLButtonElement) {
+    if (openMenu?.role.key === role.key) {
+      setOpenMenu(null)
+      return
+    }
+    const rect = buttonEl.getBoundingClientRect()
+    const menuWidth = 192 // w-48
+    const estimatedMenuHeight = role.isDefault ? 96 : 148
+    const spaceBelow = window.innerHeight - rect.bottom
+    const openUpward = spaceBelow < estimatedMenuHeight + 12 && rect.top > spaceBelow
+    const left = Math.max(12, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12))
+
+    setOpenMenu({
+      role,
+      left,
+      ...(openUpward
+        ? { bottom: window.innerHeight - rect.top + 6 }
+        : { top: rect.bottom + 6 }),
+    })
+  }
 
   const { data, isLoading, isError, refetch } = useQuery<StaffRolesData>({
     queryKey: ['staff-roles'],
@@ -76,8 +119,9 @@ export default function StaffRolesPage() {
       setActionError(null)
       queryClient.invalidateQueries({ queryKey: ['staff-roles'] })
     },
-    onError: (err: any) => {
-      setActionError(err.message || 'Error deleting role')
+    onError: (err: unknown) => {
+      const message = err instanceof Error ? err.message : ''
+      setActionError(message || 'Error deleting role')
     },
   })
 
@@ -252,61 +296,16 @@ export default function StaffRolesPage() {
                       </td>
 
                       {/* Actions ⋮ */}
-                      <td className="px-3 py-3.5 text-right relative">
-                        <div className="relative inline-block">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenMenuId(openMenuId === role.key ? null : role.key)
-                            }
-                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
-                          >
-                            <DotsThreeVertical size={18} weight="bold" />
-                          </button>
-
-                          {openMenuId === role.key && (
-                            <>
-                              <div
-                                className="fixed inset-0 z-30"
-                                onClick={() => setOpenMenuId(null)}
-                              />
-                              <div className="absolute right-0 top-8 z-40 w-48 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl shadow-lg py-1.5 text-left text-xs font-normal">
-                                <Link
-                                  href={`/team/roles/${role.slug || role.key.toLowerCase()}`}
-                                  onClick={() => setOpenMenuId(null)}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
-                                >
-                                  <PencilSimple size={15} />
-                                  {isVi ? 'Chỉnh sửa vai trò' : 'Edit role'}
-                                </Link>
-                                <Link
-                                  href={`/team/staff-accounts/new?role=${role.key}`}
-                                  onClick={() => setOpenMenuId(null)}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
-                                >
-                                  <UserPlus size={15} />
-                                  {isVi ? 'Gán cho nhân sự' : 'Assign staff'}
-                                </Link>
-                                {!role.isDefault && (
-                                  <>
-                                    <div className="border-t border-[var(--border-subtle)] my-1" />
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setRoleToDelete(role)
-                                        setOpenMenuId(null)
-                                      }}
-                                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-danger-text)] hover:bg-[var(--state-danger-bg)] transition-colors cursor-pointer font-medium"
-                                    >
-                                      <Trash size={15} />
-                                      {isVi ? 'Xóa vai trò' : 'Delete role'}
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </>
-                          )}
-                        </div>
+                      <td className="px-3 py-3.5 text-right">
+                        <button
+                          type="button"
+                          aria-label={isVi ? 'Mở menu thao tác' : 'Open actions menu'}
+                          aria-expanded={openMenu?.role.key === role.key}
+                          onClick={(e) => handleToggleMenu(role, e.currentTarget)}
+                          className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                        >
+                          <DotsThreeVertical size={18} weight="bold" />
+                        </button>
                       </td>
                     </tr>
                   )
@@ -316,6 +315,66 @@ export default function StaffRolesPage() {
           </table>
         </div>
       </div>
+
+      {/* Portal-rendered Action Menu (prevents clipping by table overflow-hidden/overflow-x-auto) */}
+      {typeof document !== 'undefined' &&
+        openMenu &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setOpenMenu(null)}
+            />
+            <div
+              role="menu"
+              style={{
+                position: 'fixed',
+                left: openMenu.left,
+                ...(openMenu.top !== undefined
+                  ? { top: openMenu.top }
+                  : { bottom: openMenu.bottom }),
+              }}
+              className="z-50 w-48 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl shadow-lg py-1.5 text-left text-xs font-normal"
+            >
+              <Link
+                role="menuitem"
+                href={`/team/roles/${openMenu.role.slug || openMenu.role.key.toLowerCase()}`}
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+              >
+                <PencilSimple size={15} />
+                {isVi ? 'Chỉnh sửa vai trò' : 'Edit role'}
+              </Link>
+              <Link
+                role="menuitem"
+                href={`/team/staff-accounts/new?role=${openMenu.role.key}`}
+                onClick={() => setOpenMenu(null)}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+              >
+                <UserPlus size={15} />
+                {isVi ? 'Gán cho nhân sự' : 'Assign staff'}
+              </Link>
+              {!openMenu.role.isDefault && (
+                <>
+                  <div className="border-t border-[var(--border-subtle)] my-1" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setRoleToDelete(openMenu.role)
+                      setOpenMenu(null)
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[var(--state-danger-text)] hover:bg-[var(--state-danger-bg)] transition-colors cursor-pointer font-medium"
+                  >
+                    <Trash size={15} />
+                    {isVi ? 'Xóa vai trò' : 'Delete role'}
+                  </button>
+                </>
+              )}
+            </div>
+          </>,
+          document.body,
+        )}
 
       {/* Delete Custom Role Confirmation Modal */}
       {roleToDelete && (

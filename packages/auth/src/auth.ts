@@ -46,17 +46,15 @@ function hasDirectEmailTransportInEnv(env: Record<string, string | undefined> = 
 type StudioAuthOptions = BetterAuthOptions & { plugins: [BetterAuthPlugin, ReturnType<typeof twoFactor>, BetterAuthPlugin] }
 
 function buildTrustedOrigins(): string[] {
-  const origins = new Set<string>([
-    'stuvin://',
-    'http://localhost:4000',
-    'http://pilot-studio.localhost:4000',
-    'http://studio1.localhost:4000',
-    'http://studio2.localhost:4000',
-    'http://*.localhost:4000',
-    'http://*.localhost',
-  ])
+  const origins = new Set<string>(['stuvin://'])
 
   if (process.env.NODE_ENV !== 'production') {
+    origins.add('http://localhost:4000')
+    origins.add('http://pilot-studio.localhost:4000')
+    origins.add('http://studio1.localhost:4000')
+    origins.add('http://studio2.localhost:4000')
+    origins.add('http://*.localhost:4000')
+    origins.add('http://*.localhost')
     origins.add('http://localhost:*')
     origins.add('http://*.localhost:*')
   }
@@ -87,11 +85,17 @@ function buildTrustedOrigins(): string[] {
     }
   }
 
-  if (process.env.APP_DOMAIN) {
-    origins.add(`https://${process.env.APP_DOMAIN}`)
-    origins.add(`https://*.${process.env.APP_DOMAIN}`)
-    origins.add(`http://${process.env.APP_DOMAIN}`)
-    origins.add(`http://*.${process.env.APP_DOMAIN}`)
+  const effectiveDomain =
+    process.env.APP_DOMAIN?.trim() ||
+    (process.env.NODE_ENV === 'production' && !isCommunityEdition() ? 'stuvin.com' : '')
+
+  if (effectiveDomain) {
+    origins.add(`https://${effectiveDomain}`)
+    origins.add(`https://*.${effectiveDomain}`)
+    if (process.env.NODE_ENV !== 'production') {
+      origins.add(`http://${effectiveDomain}`)
+      origins.add(`http://*.${effectiveDomain}`)
+    }
   }
 
   return Array.from(origins)
@@ -230,7 +234,11 @@ export async function hashPassword(password: string): Promise<string> {
 import { createHmac } from 'crypto'
 
 export function signSessionToken(token: string): string {
-  const secret = process.env.BETTER_AUTH_SECRET || 'dev_secret_replace_in_production'
+  const rawSecret = process.env.BETTER_AUTH_SECRET?.trim()
+  if (!rawSecret && process.env.NODE_ENV === 'production') {
+    throw new Error('BETTER_AUTH_SECRET is required in production')
+  }
+  const secret = rawSecret || 'dev_secret_replace_in_production'
   const sig = createHmac('sha256', secret).update(token).digest('base64')
   return `${token}.${sig}`
 }

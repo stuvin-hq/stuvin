@@ -19,7 +19,7 @@ export default [
     settings: { next: { rootDir: ['apps/web/'] } },
   },
   {
-    files: ['scripts/**/*.{js,mjs,cjs}', 'apps/web/next.config.js'],
+    files: ['scripts/**/*.{js,mjs,cjs}', 'apps/web/scripts/**/*.{js,mjs,cjs}', 'apps/web/next.config.js'],
     languageOptions: {
       globals: {
         process: 'readonly',

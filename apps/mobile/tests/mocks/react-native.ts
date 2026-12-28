@@ -16,12 +16,14 @@ export const PixelRatio = { get: () => 3 }
 export const useWindowDimensions = () => ({ width: 390, height: 844, scale: PixelRatio.get(), fontScale: 1 })
 
 export const View = 'View'
+export const KeyboardAvoidingView = 'KeyboardAvoidingView'
 export const Text = 'Text'
 export const Pressable = 'Pressable'
 export const ScrollView = 'ScrollView'
 export const FlatList = 'FlatList'
 export const TextInput = 'TextInput'
 export const ActivityIndicator = 'ActivityIndicator'
+export const Linking = { openURL: async (_url: string) => true, canOpenURL: async (_url: string) => true }
 // Declared presentation adapter only; native dialogs and button interactions require a device gate.
 export const alertCallsForTest: unknown[][] = []
 export const Alert = { alert: (...args: unknown[]) => { alertCallsForTest.push(args) } }

@@ -15,6 +15,7 @@
  * 9. Mock upload production access forbidden (404 in production)
  */
 
+import dns from 'node:dns/promises'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import {
@@ -173,6 +174,9 @@ describe('STUVIN R0 Forensic Remediation — Containment & Security Invariants',
       })
 
       expect(adapter.getCapabilityStatus()).toBe('PRODUCTION')
+      const dnsSpy = vi
+        .spyOn(dns, 'lookup')
+        .mockResolvedValueOnce([{ address: '203.113.131.1', family: 4 }] as never)
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         new Response(
           '<ImportAndPublishInvResponse><ImportAndPublishInvResult>OK:1/001;C26TVA-inv_test_0000123</ImportAndPublishInvResult></ImportAndPublishInvResponse>',
@@ -204,6 +208,7 @@ describe('STUVIN R0 Forensic Remediation — Containment & Security Invariants',
         expect(res.status).toBe('ISSUED')
         expect(res.invoiceNumber).toBe('0000123')
       } finally {
+        dnsSpy.mockRestore()
         fetchSpy.mockRestore()
       }
     })

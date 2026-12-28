@@ -44,6 +44,10 @@ interface CatalogTier {
   id: string
   name: string
   category: 'PACK' | 'SUBSCRIPTION'
+  rawType: string
+  offeringPriceId?: string | undefined
+  version?: number | undefined
+  organizationId?: string | undefined
   price: number
   currency: string
   credits: number | null
@@ -65,9 +69,12 @@ interface MembershipResponseItem {
 
 interface CatalogResponseItem {
   id: string
+  organizationId?: string
+  version?: number
+  offeringPriceId?: string
   name: string
   type: string
-  price: number
+  price: number | string
   currency: string
   creditsPerPeriod: number | null
   intervalUnit: string | null
@@ -85,6 +92,11 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
 
   const [myMemberships, setMyMemberships] = useState<ActiveEntitlement[]>([])
   const [catalog, setCatalog] = useState<CatalogTier[]>([])
+  const [purchaseScope, setPurchaseScope] = useState<{
+    organizationId: string
+    viewerUserId: string
+    customerProfileId: string
+  } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
 
   async function loadData() {
@@ -95,6 +107,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
       if (!Array.isArray(res.activeMemberships) || !Array.isArray(res.catalog)) {
         throw new Error('Invalid membership response')
       }
+      setPurchaseScope(res.purchaseScope ?? null)
       setMyMemberships((res.activeMemberships as MembershipResponseItem[]).map((m) => ({
           id: m.id,
           name: m.name,
@@ -105,17 +118,24 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
           autoRenew: m.autoRenew,
           frozenUntil: m.frozenUntil ?? null,
       })))
-      setCatalog((res.catalog as CatalogResponseItem[]).map((item) => ({
-        id: item.id,
-        name: item.name,
-        category: item.type === 'CREDIT_PACK' ? 'PACK' : 'SUBSCRIPTION',
-        price: item.price,
-        currency: item.currency,
-        credits: item.creditsPerPeriod,
-        intervalUnit: item.intervalUnit,
-        intervalCount: item.intervalCount,
-        description: item.description,
-      })))
+      setCatalog((res.catalog as CatalogResponseItem[]).map((item) => {
+        const numericPrice = typeof item.price === 'number' ? item.price : Number(item.price)
+        return {
+          id: item.id,
+          name: item.name,
+          category: item.type === 'CREDIT_PACK' ? 'PACK' : 'SUBSCRIPTION',
+          rawType: item.type,
+          offeringPriceId: item.offeringPriceId,
+          version: item.version,
+          organizationId: item.organizationId,
+          price: Number.isFinite(numericPrice) ? numericPrice : 0,
+          currency: item.currency || 'VND',
+          credits: item.creditsPerPeriod,
+          intervalUnit: item.intervalUnit,
+          intervalCount: item.intervalCount,
+          description: item.description,
+        }
+      }))
     } catch {
       setMyMemberships([])
       setCatalog([])
@@ -136,7 +156,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
       try {
         await mobileApiClient.portal.freezeMembership({
           entitlementId: item.id,
-          durationDays: 0,
+          action: 'UNFREEZE',
         })
         setMyMemberships((prev) =>
           prev.map((m) => (m.id === item.id ? { ...m, status: 'ACTIVE', frozenUntil: null } : m)),
@@ -170,6 +190,7 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
               try {
                 await mobileApiClient.portal.freezeMembership({
                   entitlementId: item.id,
+                  action: 'FREEZE',
                   durationDays: 14,
                   reason: 'Customer travel/break',
                 })
@@ -222,6 +243,12 @@ export function MembershipsScreen({ onNavigate, onBack }: MembershipsScreenProps
   function handleBuyOffering(offering: CatalogTier) {
     onNavigate('PaymentCheckout', {
       offeringId: offering.id,
+      offeringPriceId: offering.offeringPriceId,
+      expectedOfferingVersion: offering.version,
+      offeringType: offering.rawType,
+      customerProfileId: purchaseScope?.customerProfileId,
+      organizationId: offering.organizationId ?? purchaseScope?.organizationId ?? activeTenant?.id,
+      currency: offering.currency,
       amount: offering.price,
       purpose: `${l('Mua', 'Purchase')} ${offering.name}`,
       serviceName: offering.name,

@@ -9,7 +9,8 @@ describe('Cross-domain /embed/* security headers & Nginx config', () => {
     const configPath = path.join(REPO_ROOT, 'apps/web/next.config.js')
     const src = fs.readFileSync(configPath, 'utf8')
     expect(src).toContain("source: '/embed/:path*'")
-    expect(src).toContain("value: 'frame-ancestors *'")
+    expect(src).toContain("'frame-ancestors *'")
+    expect(src).toContain('value: embedCsp')
     expect(src).toContain("value: 'noindex, nofollow'")
   })
 

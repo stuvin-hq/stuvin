@@ -9,7 +9,7 @@ import { POST as postReferralQualify } from '../app/api/loyalty/referral/qualify
 import { POST as postAiMarketingCopy } from '../app/api/ai/marketing-copy/route'
 import { POST as postAiReportInsights } from '../app/api/ai/report-insights/route'
 import { GET as getGlobalSearch } from '../app/api/search/route'
-import { auth, requirePermission, getUserPermissions, ForbiddenError } from '@stuvin/auth'
+import { auth, checkPermission, requirePermission, getUserPermissions, ForbiddenError } from '@stuvin/auth'
 import { requireTenant } from '../lib/tenant'
 import { createLoyaltyService, createReferralService, createAiService, createSearchService } from '../lib/service-factory'
 
@@ -25,6 +25,7 @@ vi.mock('@stuvin/auth', () => ({
     },
   },
   isCommunityEdition: vi.fn(() => false),
+  checkPermission: vi.fn(),
   requirePermission: vi.fn(),
   getUserPermissions: vi.fn(),
   ForbiddenError: class ForbiddenError extends Error {
@@ -258,16 +259,29 @@ describe('Wave 2B Security & Authorization Suite', () => {
       expect(mockService.getOrCreateReferralCode).toHaveBeenCalledWith('org_pilot_studio', 'cust_123', 'VANITYVIP')
     })
 
-    it('REF-03: POST /api/loyalty/referral/qualify remains intentionally PUBLIC (Justified Exception)', async () => {
-      // No session is established
+    it('REF-03: POST /api/loyalty/referral/qualify enforces authentication and studio staff permission', async () => {
       const mockService = { qualifyReferral: vi.fn().mockResolvedValue({ qualified: true, pointsAwarded: 100 }) }
       vi.mocked(createReferralService).mockReturnValue(mockService as any)
 
-      const req = new NextRequest('http://pilot.localhost:4000/api/loyalty/referral/qualify', {
-        method: 'POST',
-        body: JSON.stringify({ referralCode: 'FRIEND50', newCustomerId: 'cust_new_1', idempotencyKey: 'idem_q1' }),
-      })
-      const res = await postReferralQualify(req)
+      const makeReq = () =>
+        new NextRequest('http://pilot.localhost:4000/api/loyalty/referral/qualify', {
+          method: 'POST',
+          body: JSON.stringify({ referralCode: 'FRIEND50', newCustomerId: 'cust_new_1', idempotencyKey: 'idem_q1' }),
+        })
+
+      // Unauthenticated request rejected with 401
+      vi.mocked(auth.api.getSession).mockResolvedValueOnce(null)
+      expect((await postReferralQualify(makeReq())).status).toBe(401)
+
+      // Authenticated user lacking loyalty/marketing/customer write rejected with 403
+      vi.mocked(auth.api.getSession).mockResolvedValueOnce({ user: { id: 'usr_viewer' } } as any)
+      vi.mocked(checkPermission).mockResolvedValue(false)
+      expect((await postReferralQualify(makeReq())).status).toBe(403)
+
+      // Authorized staff succeeds with 200
+      vi.mocked(auth.api.getSession).mockResolvedValueOnce({ user: { id: 'usr_staff' } } as any)
+      vi.mocked(checkPermission).mockResolvedValue(true)
+      const res = await postReferralQualify(makeReq())
       expect(res.status).toBe(200)
       expect(mockService.qualifyReferral).toHaveBeenCalledWith({
         organizationId: 'org_pilot_studio',

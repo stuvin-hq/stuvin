@@ -13,11 +13,13 @@
  */
 
 import { PrismaClient } from '../src/index.js'
+import { assertDemoSeedSafe } from '../src/demo-seed-guard.js'
 import bcrypt from 'bcryptjs'
 
 const prisma = new PrismaClient()
 
 export async function seedMultiStudioCustomer() {
+  assertDemoSeedSafe()
   console.log('🌱 [Seed] Provisioning Multi-Studio Customer Acceptance Dataset...')
 
   const passwordHash = await bcrypt.hash('Password123!', 10)

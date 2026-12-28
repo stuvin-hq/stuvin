@@ -74,6 +74,37 @@ function zonedLocalDateTimeToUtc(dateStr: string, timeStr: string, timeZone: str
   }
 }
 
+function resolveTrustedStudioOrigin(request: NextRequest, orgSlug: string): string {
+  const appDomain = (process.env.APP_DOMAIN || process.env.NEXT_PUBLIC_APP_DOMAIN || '').trim().toLowerCase()
+  const host = (request.headers.get('host') || '').trim().toLowerCase()
+  const hostWithoutPort = host.split(':')[0] ?? ''
+  const isProd = process.env.NODE_ENV === 'production'
+  const proto = isProd ? 'https' : (request.nextUrl.protocol ? request.nextUrl.protocol.replace(':', '') : 'http')
+
+  if (
+    host &&
+    !/[\s,/@\\?#]/.test(host) &&
+    (hostWithoutPort === 'localhost' ||
+      hostWithoutPort.endsWith('.localhost') ||
+      (appDomain && (hostWithoutPort === appDomain || hostWithoutPort.endsWith(`.${appDomain}`))))
+  ) {
+    return `${proto}://${host}`
+  }
+
+  if (appDomain && appDomain !== 'localhost') {
+    return `https://${orgSlug}.${appDomain}`
+  }
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim()
+  if (configured) {
+    try {
+      return new URL(configured).origin
+    } catch {
+      // fall through
+    }
+  }
+  return isProd ? `https://${orgSlug}.stuvin.com` : `http://${orgSlug}.localhost:4000`
+}
+
 export async function POST(request: NextRequest) {
   const isVi = request.cookies.get('stuvin_locale')?.value !== 'en'
   try {
@@ -362,9 +393,11 @@ export async function POST(request: NextRequest) {
       const qty = parsedQuantity
       const subtotalAmount = unitPrice * qty
 
-      // Validate and apply explicit discountCode server-side (if supplied)
+      // Validate and apply explicit discountCode server-side (with full eligibility + atomic optimistic lock)
       let appliedDiscountId: string | null = null
       let appliedDiscountCode: string | null = null
+      let appliedDiscountVersion: number | null = null
+      let appliedDiscountMaxUses: number | null = null
       let discountAmount = 0
       const cleanDiscountCode = typeof discountCode === 'string' && discountCode.trim() ? discountCode.trim() : null
       if (cleanDiscountCode) {
@@ -396,6 +429,17 @@ export async function POST(request: NextRequest) {
           )
         }
         if (
+          Array.isArray(discount.eligibleCustomerIds) &&
+          discount.eligibleCustomerIds.length > 0 &&
+          !discount.eligibleCustomerIds.includes(customer.id)
+        ) {
+          throw new Error(
+            `DISCOUNT_INVALID: ${
+              isVi ? 'Mã giảm giá không áp dụng cho khách hàng này.' : 'Promo code is not eligible for this customer.'
+            }`,
+          )
+        }
+        if (
           Array.isArray(discount.eligibleOfferingIds) &&
           discount.eligibleOfferingIds.length > 0 &&
           !discount.eligibleOfferingIds.includes(offering.id)
@@ -406,11 +450,41 @@ export async function POST(request: NextRequest) {
             }`,
           )
         }
+        if (
+          Array.isArray(discount.eligibleLocationIds) &&
+          discount.eligibleLocationIds.length > 0 &&
+          (!locationId || !discount.eligibleLocationIds.includes(String(locationId)))
+        ) {
+          throw new Error(
+            `DISCOUNT_INVALID: ${
+              isVi ? 'Mã giảm giá không áp dụng cho chi nhánh này.' : 'Promo code is not eligible for this location.'
+            }`,
+          )
+        }
+        if (discount.maxUsesPerCustomer !== null) {
+          const customerUses = await tx.invoice.count({
+            where: {
+              organizationId: org.id,
+              customerProfileId: customer.id,
+              discountId: discount.id,
+              status: { in: ['PENDING', 'PAID'] },
+            },
+          })
+          if (customerUses >= discount.maxUsesPerCustomer) {
+            throw new Error(
+              `DISCOUNT_INVALID: ${
+                isVi ? 'Bạn đã dùng hết lượt của mã giảm giá này.' : 'You have reached the usage limit for this promo code.'
+              }`,
+            )
+          }
+        }
         discountAmount = discount.type === 'PERCENTAGE'
           ? Math.round((subtotalAmount * Number(discount.value)) / 100)
           : Math.min(subtotalAmount, Number(discount.value))
         appliedDiscountId = discount.id
         appliedDiscountCode = discount.code
+        appliedDiscountVersion = discount.version
+        appliedDiscountMaxUses = discount.maxUses
       }
 
       const taxableSubtotal = Math.max(0, subtotalAmount - discountAmount)
@@ -436,7 +510,9 @@ export async function POST(request: NextRequest) {
             }`,
           )
         }
-        const dur = Number(durationMinutes) > 0 ? Number(durationMinutes) : 60
+        // Cap appointment duration strictly (15..480 min) to prevent unauthenticated multi-year calendar lockouts
+        const rawDur = Number(durationMinutes)
+        const dur = Number.isFinite(rawDur) && rawDur >= 15 ? Math.min(480, Math.round(rawDur)) : 60
         const endDateTime = new Date(startDateTime.getTime() + dur * 60 * 1000)
 
         // Prevent double-booking when an instructor is explicitly chosen
@@ -463,8 +539,22 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        let targetLocationId = locationId
-        if (!targetLocationId) {
+        // Verify client-supplied locationId belongs to this organization before attaching
+        let targetLocationId: string | null = null
+        if (locationId && typeof locationId === 'string') {
+          const verifiedLoc = await tx.location.findFirst({
+            where: { id: locationId, organizationId: org.id, status: 'ACTIVE', deletedAt: null },
+            select: { id: true },
+          })
+          if (!verifiedLoc) {
+            throw new Error(
+              `DISCOUNT_INVALID: ${
+                isVi ? 'Chi nhánh không hợp lệ hoặc không thuộc studio này.' : 'Invalid location for this studio.'
+              }`,
+            )
+          }
+          targetLocationId = verifiedLoc.id
+        } else {
           const loc = await tx.location.findFirst({
             where: { organizationId: org.id, status: 'ACTIVE', deletedAt: null },
             select: { id: true },
@@ -528,6 +618,25 @@ export async function POST(request: NextRequest) {
         const giftSuffix = recipientName ? ` - Tặng: ${recipientName}` : ''
         const discountSuffix = appliedDiscountCode ? ` [${appliedDiscountCode}]` : ''
 
+        if (appliedDiscountId) {
+          const reserved = await tx.discount.updateMany({
+            where: {
+              id: appliedDiscountId,
+              organizationId: org.id,
+              ...(appliedDiscountVersion !== null ? { version: appliedDiscountVersion } : {}),
+              ...(appliedDiscountMaxUses !== null ? { uses: { lt: appliedDiscountMaxUses } } : {}),
+            },
+            data: { uses: { increment: 1 }, version: { increment: 1 } },
+          })
+          if (reserved.count !== 1) {
+            throw new Error(
+              `DISCOUNT_INVALID: ${
+                isVi ? 'Mã giảm giá đã hết lượt sử dụng, vui lòng thử lại.' : 'Promo code usage limit reached, please try again.'
+              }`,
+            )
+          }
+        }
+
         invoice = await tx.invoice.create({
           data: {
             organizationId: org.id,
@@ -536,6 +645,8 @@ export async function POST(request: NextRequest) {
             sourceId: offering.id,
             sourceKey,
             amount: totalAmount,
+            discountId: appliedDiscountId,
+            discountAmount,
             currency: offering.prices[0]!.currency,
             status: totalAmount === 0 ? 'PAID' : 'PENDING',
             paidAt: totalAmount === 0 ? new Date() : null,
@@ -546,13 +657,6 @@ export async function POST(request: NextRequest) {
             paymentCode,
           },
         })
-
-        if (appliedDiscountId) {
-          await tx.discount.update({
-            where: { id: appliedDiscountId },
-            data: { uses: { increment: 1 } },
-          })
-        }
 
         // Emit OutboxEvent in the same transaction
         await tx.outboxEvent.create({
@@ -654,7 +758,7 @@ export async function POST(request: NextRequest) {
     let stripeCheckoutUrl: string | null = null
     let stripeSessionId: string | null = null
     if (paymentMethod === 'STRIPE' && effectiveAmount > 0 && invoice.status === 'PENDING') {
-      const origin = request.headers.get('origin') || new URL(request.url).origin
+      const origin = resolveTrustedStudioOrigin(request, org.slug)
       try {
         const stripeCheckout = await createPublicStripeCheckoutSession({
           organizationId: org.id,

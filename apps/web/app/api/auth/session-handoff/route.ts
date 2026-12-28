@@ -1,58 +1,70 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@stuvin/db'
-import crypto from 'crypto'
+import { signSessionToken } from '@stuvin/auth'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * GET /api/auth/session-handoff?token=...&redirect=...
  *
- * Secure cross-subdomain session handoff for local development & multi-tenant environments.
- * When a user authenticates on root localhost:4000 and is redirected to a studio subdomain
- * (e.g. pilot-studio.localhost:4000), this endpoint sets the host-specific better-auth cookie
- * on the destination origin and redirects cleanly to the desired dashboard without session loss.
+ * Local development helper ONLY for transferring Better Auth cookies across
+ * `localhost` ↔ `<studio>.localhost` subdomains (where browsers do not share
+ * domain cookies). Strictly disabled in production where Better Auth uses
+ * `crossSubDomainCookies` over HTTPS.
  */
 export async function GET(request: NextRequest) {
+  if (process.env.NODE_ENV === 'production') {
+    return NextResponse.json(
+      { error: 'Session handoff endpoint is disabled in production', code: 'NOT_FOUND' },
+      { status: 404, headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
+
   const { searchParams } = new URL(request.url)
   const token = searchParams.get('token')
   const redirectPath = searchParams.get('redirect') || '/dashboard'
 
-  // Validate redirect is a relative path to prevent open redirect vulnerabilities
-  const safeRedirect = redirectPath.startsWith('/') && !redirectPath.startsWith('//')
-    ? redirectPath
-    : '/dashboard'
+  // Validate redirect is a strict relative path (no protocol-relative // or backslashes)
+  const safeRedirect =
+    redirectPath.startsWith('/') && !redirectPath.startsWith('//') && !redirectPath.includes('\\')
+      ? redirectPath
+      : '/dashboard'
 
   if (!token) {
     return NextResponse.redirect(new URL('/login', request.url))
   }
 
+  // Strictly allow only local loopback / *.localhost hostnames to prevent Host header injection / open redirect
+  const rawHost = (request.headers.get('host') || request.nextUrl.host || '').trim()
+  const hostWithoutPort = rawHost.split(':')[0]?.toLowerCase() ?? ''
+  const isAllowedLocalHost =
+    hostWithoutPort === 'localhost' ||
+    hostWithoutPort === '127.0.0.1' ||
+    /^[a-z0-9-]+\.localhost$/.test(hostWithoutPort)
+
+  if (!isAllowedLocalHost) {
+    return NextResponse.json({ error: 'Invalid host for local session handoff' }, { status: 400 })
+  }
+
   try {
     const session = await prisma.session.findUnique({
       where: { token },
-      include: { user: true },
+      include: { user: { select: { id: true, disabledAt: true } } },
     })
 
-    if (!session || session.expiresAt < new Date()) {
-      return NextResponse.redirect(new URL('/login?error=session_expired', request.url))
+    if (!session || session.expiresAt < new Date() || !session.user || session.user.disabledAt) {
+      return NextResponse.redirect(new URL('/login?error=session_expired', `http://${rawHost}`))
     }
 
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || request.nextUrl.host
-    const proto = request.headers.get('x-forwarded-proto') || (request.nextUrl.protocol ? request.nextUrl.protocol.replace(':', '') : 'http')
-    const redirectUrl = new URL(safeRedirect, `${proto}://${host}`)
-
+    const redirectUrl = new URL(safeRedirect, `http://${rawHost}`)
     const response = NextResponse.redirect(redirectUrl)
+    response.headers.set('Cache-Control', 'private, no-store')
+    response.headers.set('Referrer-Policy', 'no-referrer')
 
-    const secret = process.env.BETTER_AUTH_SECRET
-    if (!secret && process.env.NODE_ENV === 'production') {
-      throw new Error('BETTER_AUTH_SECRET is required in production')
-    }
-    const resolvedSecret = secret || 'dev_secret_replace_in_production'
-    const signature = crypto.createHmac('sha256', resolvedSecret).update(session.token).digest('base64')
-    const signedCookieValue = `${session.token}.${signature}`
-
+    const signedCookieValue = signSessionToken(session.token)
     response.cookies.set('better-auth.session_token', signedCookieValue, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: false,
       sameSite: 'lax',
       path: '/',
       expires: session.expiresAt,
@@ -61,6 +73,6 @@ export async function GET(request: NextRequest) {
     return response
   } catch (error) {
     console.error('[Session Handoff API] Error transferring session:', error)
-    return NextResponse.redirect(new URL('/login', request.url))
+    return NextResponse.redirect(new URL('/login', `http://${rawHost}`))
   }
 }

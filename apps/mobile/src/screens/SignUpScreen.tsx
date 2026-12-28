@@ -20,6 +20,7 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -132,9 +133,20 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
   // Common UI State
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Load hosts from live PostgreSQL backend
   useEffect(() => {
+    return () => {
+      if (finishTimerRef.current) {
+        clearTimeout(finishTimerRef.current)
+        finishTimerRef.current = null
+      }
+    }
+  }, [])
+
+  // Load hosts from live PostgreSQL backend only when reaching Step 6 (authenticated)
+  useEffect(() => {
+    if (step !== 6) return
     let mounted = true
     async function fetchHosts() {
       setLoadingHosts(true)
@@ -167,7 +179,7 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
     return () => {
       mounted = false
     }
-  }, [])
+  }, [step])
 
   // Top Progress Bar: 5 segments
   function renderProgressBar() {
@@ -352,8 +364,8 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
       // Best-effort follow
     }
 
-    // Auto-advance to app after brief transition
-    setTimeout(() => {
+    // Auto-advance to app after brief transition (cleaned up on unmount)
+    finishTimerRef.current = setTimeout(() => {
       onSignUpSuccess()
     }, 1200)
   }
@@ -427,9 +439,17 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
             />
 
             <View style={styles.privacyRow}>
-              <Text style={styles.privacyText}>
-                {t('privacyPolicyAgree')}
-              </Text>
+              <Pressable
+                style={{ flex: 1, paddingRight: 12 }}
+                accessibilityRole="link"
+                onPress={() => {
+                  void Linking.openURL('https://stuvin.com/privacy').catch(() => {})
+                }}
+              >
+                <Text style={[styles.privacyText, { textDecorationLine: 'underline', color: '#4f46e5' }]}>
+                  {t('privacyPolicyAgree')}
+                </Text>
+              </Pressable>
               <Switch
                 value={agreedPrivacy}
                 onValueChange={setAgreedPrivacy}
@@ -464,7 +484,9 @@ export function SignUpScreen({ onSignUpSuccess, onBack, initialStep = 1 }: SignU
             {[0, 1, 2, 3, 4].map((i) => (
               <TextInput
                 key={i}
-                ref={(ref) => (otpInputRefs.current[i] = ref)}
+                ref={(ref) => {
+                  otpInputRefs.current[i] = ref
+                }}
                 value={otp[i] || ''}
                 onChangeText={(val) => {
                   const cleaned = val.replace(/\D/g, '')

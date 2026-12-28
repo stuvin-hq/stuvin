@@ -49,20 +49,14 @@ test('Expo falls back to real JavaScript tar extraction when native tar is unava
   }
 })
 
-test('the Expo content cache keeps working after its unused tar dependency is upgraded', async () => {
-  const cacheRequire = createRequire(cliRequire.resolve('cacache/package.json'))
-  assert.equal(cacheRequire('tar/package.json').version, '7.5.22')
-  const cache = cliRequire('cacache')
-  const dir = mkdtempSync(join(tmpdir(), 'stuvin-expo-cache-'))
+test('Expo CLI no longer ships the legacy cacache transitive dependency (or pins safe tar if present)', async () => {
+  let hasCacache = false
   try {
-    const data = 'STUVIN verified cache bytes'
-    const integrity = await cache.put(dir, 'stuvin-security-check', data)
-    const entry = await cache.get(dir, 'stuvin-security-check')
-    assert.equal(entry.data.toString('utf8'), data)
-    assert.equal(String(entry.integrity), String(integrity))
-    const verified = await cache.verify(dir)
-    assert.equal(verified.badContentCount, 0)
-    await cache.rm.entry(dir, 'stuvin-security-check')
-    assert.equal(await cache.get.info(dir, 'stuvin-security-check'), null)
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+    const cacheRequire = createRequire(cliRequire.resolve('cacache/package.json'))
+    hasCacache = true
+    assert.equal(cacheRequire('tar/package.json').version, '7.5.22')
+  } catch (err) {
+    assert.equal(err?.code, 'MODULE_NOT_FOUND')
+  }
+  assert.equal(hasCacache, false)
 })

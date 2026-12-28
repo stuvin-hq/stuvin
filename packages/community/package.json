@@ -15,10 +15,12 @@
     "@stuvin/customer": "workspace:*",
     "@stuvin/db": "workspace:*",
     "@stuvin/events": "workspace:*",
+    "sanitize-html": "^2.19.0",
     "zod": "^3.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.9",
+    "@types/sanitize-html": "^2.16.1",
     "@stuvin/eslint-config": "workspace:*",
     "@stuvin/typescript-config": "workspace:*",
     "typescript": "5.9.2",

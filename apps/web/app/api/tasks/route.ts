@@ -247,7 +247,15 @@ export async function POST(req: NextRequest): Promise<Response> {
         if (staff?.email) {
           const { sendStuvinEmail, emailCommandKey } = await import('@/lib/email-delivery-service')
           const orgName = org?.name || 'STUVIN Studio'
-          const dashboardUrl = `http://${org?.slug || 'studio'}.localhost:4000/dashboard/tasks`
+          const appDomain = (process.env.APP_DOMAIN || process.env.NEXT_PUBLIC_APP_DOMAIN || '').trim()
+          const studioOrigin = appDomain && appDomain !== 'localhost'
+            ? `https://${org?.slug || 'studio'}.${appDomain}`
+            : (process.env.NEXT_PUBLIC_APP_URL?.trim()
+                ? process.env.NEXT_PUBLIC_APP_URL.trim().replace(/\/+$/, '')
+                : (process.env.NODE_ENV === 'production'
+                    ? `https://${org?.slug || 'studio'}.stuvin.com`
+                    : `http://${org?.slug || 'studio'}.localhost:4000`))
+          const dashboardUrl = `${studioOrigin}/tasks`
 
           if (dueDate) {
             const formattedDueDate = new Date(dueDate).toLocaleString('vi-VN', {
@@ -267,7 +275,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 taskDescription: description ? description.trim() : title.trim(),
                 dashboardUrl,
                 studioName: orgName,
-                unsubscribeUrl: `http://${org?.slug || 'studio'}.localhost:4000/settings`,
+                unsubscribeUrl: `${studioOrigin}/settings`,
               },
             })
           } else {
@@ -440,7 +448,15 @@ export async function PATCH(req: NextRequest): Promise<Response> {
           prisma,
         )
         const orgName = org?.name || 'STUVIN Studio'
-        const dashboardUrl = `http://${org?.slug || 'studio'}.localhost:4000/dashboard/tasks`
+        const appDomain = (process.env.APP_DOMAIN || process.env.NEXT_PUBLIC_APP_DOMAIN || '').trim()
+        const studioOrigin = appDomain && appDomain !== 'localhost'
+          ? `https://${org?.slug || 'studio'}.${appDomain}`
+          : (process.env.NEXT_PUBLIC_APP_URL?.trim()
+              ? process.env.NEXT_PUBLIC_APP_URL.trim().replace(/\/+$/, '')
+              : (process.env.NODE_ENV === 'production'
+                  ? `https://${org?.slug || 'studio'}.stuvin.com`
+                  : `http://${org?.slug || 'studio'}.localhost:4000`))
+        const dashboardUrl = `${studioOrigin}/tasks`
 
         if (updated.dueDate) {
           const formattedDueDate = new Date(updated.dueDate).toLocaleString('vi-VN', {
@@ -460,7 +476,7 @@ export async function PATCH(req: NextRequest): Promise<Response> {
               taskDescription: updated.description || updated.title,
               dashboardUrl,
               studioName: orgName,
-              unsubscribeUrl: `http://${org?.slug || 'studio'}.localhost:4000/settings`,
+              unsubscribeUrl: `${studioOrigin}/settings`,
             },
           })
         } else {

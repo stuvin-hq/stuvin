@@ -20,11 +20,14 @@ import {
 } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import * as Network from 'expo-network'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { SafeAreaView } from './components/SafeAreaView'
 import { OfflineNotice } from './components/OfflineNotice'
 import { TabIcon } from './components/TabIcons'
 import { mobileApiClient } from './services/api'
 import { authService } from './services/auth'
+import { deepLinkService } from './services/deep-link'
+import { pushNotificationService } from './services/push'
 import { BrandingProvider, useStudioBranding } from './services/branding'
 import { useSessionNavigation } from './navigation/session-navigation'
 import {
@@ -34,7 +37,7 @@ import {
 } from './navigation/routes'
 import { LanguageProvider, useLanguage } from './i18n'
 
-// Screens (Hero Background Standardized with localhost:4000/)
+// Screens
 import { StartAppScreen } from './screens/StartAppScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { SignUpScreen } from './screens/SignUpScreen'
@@ -100,6 +103,78 @@ function AppContent() {
       // Keep last known value without surfacing noisy background errors
     }
   }, [])
+
+  // Configure foreground push display & notification tap deep-link routing
+  useEffect(() => {
+    let active = true
+    let responseSub: { remove: () => void } | null = null
+
+    void import('expo-notifications')
+      .then((Notifications) => {
+        if (!active) return
+        if (typeof Notifications.setNotificationHandler === 'function') {
+          Notifications.setNotificationHandler({
+            handleNotification: async () => ({
+              shouldShowBanner: true,
+              shouldShowList: true,
+              shouldPlaySound: true,
+              shouldSetBadge: true,
+            }),
+          })
+        }
+        if (typeof Notifications.addNotificationResponseReceivedListener === 'function') {
+          responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+            if (!active || !authService.isAuthenticated()) return
+            const data = response.notification?.request?.content?.data as Record<string, unknown> | undefined
+            const rawUrl = typeof data?.url === 'string' ? data.url : typeof data?.deepLink === 'string' ? data.deepLink : null
+            if (rawUrl) {
+              const target = deepLinkService.parseDeepLink(rawUrl)
+              if (target.screen !== 'NotFound') {
+                setCurrentTarget(target)
+                return
+              }
+            }
+            if (typeof data?.conversationId === 'string' && data.conversationId.trim()) {
+              setCurrentTarget({
+                screen: 'ConversationDetail',
+                params: {
+                  conversationId: data.conversationId.trim(),
+                  ...(typeof data.organizationId === 'string' ? { organizationId: data.organizationId } : {}),
+                },
+              })
+              return
+            }
+            setCurrentTarget({ screen: 'NotificationsCenter' })
+          })
+        }
+      })
+      .catch(() => {
+        // Non-native / test runtime without expo-notifications native bridge
+      })
+
+    return () => {
+      active = false
+      responseSub?.remove()
+    }
+  }, [setCurrentTarget])
+
+  // Auto-sync push token on authenticated sessions if permission is already granted
+  useEffect(() => {
+    if (!isAuthenticated) return
+    let active = true
+    void import('expo-notifications')
+      .then(async (Notifications) => {
+        if (!active || typeof Notifications.getPermissionsAsync !== 'function') return
+        const perm = await Notifications.getPermissionsAsync()
+        if (active && perm.granted && authService.isAuthenticated() && authService.getActiveTenantId()) {
+          await pushNotificationService.requestPermissionAndRegister().catch(() => {})
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [isAuthenticated])
 
   // Monitor network connectivity for OfflineNotice
   useEffect(() => {
@@ -452,6 +527,12 @@ function AppContent() {
         {currentTarget.screen === 'PaymentCheckout' && (
           <PaymentCheckoutModal
             offeringId={currentTarget.params?.offeringId}
+            offeringPriceId={currentTarget.params?.offeringPriceId}
+            expectedOfferingVersion={currentTarget.params?.expectedOfferingVersion}
+            offeringType={currentTarget.params?.offeringType}
+            customerProfileId={currentTarget.params?.customerProfileId}
+            organizationId={currentTarget.params?.organizationId}
+            currency={currentTarget.params?.currency}
             amount={currentTarget.params?.amount}
             purpose={currentTarget.params?.purpose}
             serviceName={currentTarget.params?.serviceName}
@@ -570,11 +651,13 @@ function AppContent() {
 
 export default function App() {
   return (
-    <LanguageProvider>
-      <BrandingProvider>
-        <AppContent />
-      </BrandingProvider>
-    </LanguageProvider>
+    <SafeAreaProvider>
+      <LanguageProvider>
+        <BrandingProvider>
+          <AppContent />
+        </BrandingProvider>
+      </LanguageProvider>
+    </SafeAreaProvider>
   )
 }
 

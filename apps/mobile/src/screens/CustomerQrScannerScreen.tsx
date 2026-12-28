@@ -7,7 +7,6 @@ import {
   TextInput,
   ActivityIndicator,
 } from 'react-native'
-import { SafeAreaView } from '../components/SafeAreaView'
 import { AppHeader } from '../components/AppHeader'
 import { getApiClient } from '../services/api'
 import { useLanguage } from '../i18n'
@@ -80,7 +79,7 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
       <AppHeader title={l('Quét mã điểm danh', 'Scan Check-In QR')} showBack onBack={onBack} />
 
       <View style={styles.content}>
@@ -142,7 +141,7 @@ export const CustomerQrScannerScreen: React.FC<CustomerQrScannerScreenProps> = (
           </View>
         )}
       </View>
-    </SafeAreaView>
+    </View>
   )
 }
 

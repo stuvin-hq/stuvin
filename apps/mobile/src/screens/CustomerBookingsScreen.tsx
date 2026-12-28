@@ -321,10 +321,10 @@ export function CustomerBookingsScreen({
             >
               {item.title}
             </Text>
-            <Text style={styles.metaText}>
+            <Text style={[styles.metaText, { color: dark ? "#cbd5e1" : "#475569" }]}>
               {item.studioName} · {item.teacherName ?? l("Chưa phân công", "Unassigned")}
             </Text>
-            <Text style={styles.timeText}>
+            <Text style={[styles.timeText, { color: dark ? "#a5b4fc" : "#4f46e5" }]}>
               {new Date(item.startAt).toLocaleString(dateLocale, {
                 timeZone: item.timezone,
                 dateStyle: "medium",
@@ -332,14 +332,14 @@ export function CustomerBookingsScreen({
               })}{" "}
               · {item.timezone}
             </Text>
-            <Text style={styles.metaText}>
+            <Text style={[styles.metaText, { color: dark ? "#94a3b8" : "#64748b" }]}>
               {item.locationProvidedAfterBooking
                 ? l("Studio sẽ gửi riêng địa điểm", "Location shared after booking")
                 : [item.locationName, item.roomName]
                     .filter(Boolean)
                     .join(" · ") || l("Chưa có thông tin địa điểm", "Location TBD")}
             </Text>
-            <Text style={styles.statusText}>
+            <Text style={[styles.statusText, { color: dark ? "#e2e8f0" : "#334155", marginTop: 4 }]}>
               {customerBookingStatusLabel(statusOf(item))}
               {item.status === "WAITLISTED" && item.waitlistPosition
                 ? ` (#${item.waitlistPosition})`
@@ -347,21 +347,24 @@ export function CustomerBookingsScreen({
             </Text>
             {item.type === 'APPOINTMENT' && onNavigate ? <Pressable
               accessibilityRole="button"
-              style={[styles.actionBtnSec, { minHeight: 48, justifyContent: 'center' }]}
+              style={[
+                styles.actionBtnSec,
+                { minHeight: 48, justifyContent: 'center', marginTop: 10, borderColor: dark ? "#475569" : "#cbd5e1" },
+              ]}
               onPress={() => {
                 const user = authService.getCurrentUser(), sessionId = authService.getCurrentSessionId()
                 if (!user || !sessionId || authService.getActiveTenantId() !== item.organizationId || scope !== liveScope.current || scope !== currentNativeScope() + ':') return
                 onNavigate('AppointmentPayment', { appointmentId: item.id, organizationId: item.organizationId,
                   viewerUserId: user.id, viewerSessionId: sessionId, viewerGeneration: authService.getActiveGeneration() })
               }}
-            ><Text style={styles.actionBtnSecText}>{l("Thanh toán / xem đơn", "Pay / view invoice")}</Text></Pressable> : null}
+            ><Text style={[styles.actionBtnSecText, { color: dark ? "#f8fafc" : "#0f172a" }]}>{l("Thanh toán / xem đơn", "Pay / view invoice")}</Text></Pressable> : null}
             {item.isUpcoming && (
-              <View style={styles.cardActions}>
+              <View style={[styles.cardActions, { borderTopColor: dark ? "#334155" : "#f1f5f9" }]}>
                 <Pressable
                   onPress={() => addToCalendar(item)}
-                  style={styles.actionBtnSec}
+                  style={[styles.actionBtnSec, { borderColor: dark ? "#475569" : "#cbd5e1" }]}
                 >
-                  <Text style={styles.actionBtnSecText}>{l("Thêm vào lịch", "Add to calendar")}</Text>
+                  <Text style={[styles.actionBtnSecText, { color: dark ? "#e2e8f0" : "#334155" }]}>{l("Thêm vào lịch", "Add to calendar")}</Text>
                 </Pressable>
                 {item.canCancel && (
                   <Pressable

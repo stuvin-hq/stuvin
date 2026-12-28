@@ -44,6 +44,7 @@
  *     - Failed DLQ Job, Degraded Gateway, Incident, SLO NO DATA, DR Target + Drill Evidence
  */
 import { PrismaClient } from './index'
+import { assertDemoSeedSafe } from './demo-seed-guard'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import { encrypt, parseEncryptionKey } from '@stuvin/crypto'
@@ -52,6 +53,7 @@ import { seedPlatformRbac } from './seed-platform-rbac'
 const prisma = new PrismaClient()
 
 async function main() {
+  assertDemoSeedSafe()
   console.log('🚀 Starting STUVIN Platform Admin RC1 Deterministic Acceptance Seeding...')
 
   // Ensure Platform RBAC roles & permissions exist

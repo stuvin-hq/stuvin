@@ -52,12 +52,15 @@ export function LoginScreen({
 
   const busy = useRef(false)
   const mounted = useRef(true)
+  const succeeded = useRef(false)
 
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
-      authService.cancelSignIn()
+      if (!succeeded.current && !authService.isAuthenticated()) {
+        authService.cancelSignIn()
+      }
     }
   }, [])
 
@@ -82,6 +85,7 @@ export function LoginScreen({
           return
         }
       }
+      succeeded.current = true
       if (mounted.current) onLoginSuccess?.()
     } catch (failure) {
       if (mounted.current) {

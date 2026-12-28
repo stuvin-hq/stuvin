@@ -15,6 +15,7 @@ import {
   StyleSheet,
   useColorScheme,
 } from 'react-native'
+import { ApiError } from '@stuvin/api-client'
 import { mobileApiClient } from '../services/api'
 import { tenantService } from '../services/tenant'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
@@ -86,8 +87,12 @@ export function GiftCardsScreen({ onNavigate, onBack }: GiftCardsScreenProps) {
       } else {
         setCheckError(l('Mã thẻ quà tặng không tồn tại hoặc đã hết hạn sử dụng.', 'Gift card code not found or expired.'))
       }
-    } catch {
-      setCheckError(l('Không thể kiểm tra số dư lúc này. Vui lòng thử lại.', 'Unable to check balance right now. Please try again.'))
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 404) {
+        setCheckError(l('Mã thẻ quà tặng không tồn tại hoặc đã hết hạn sử dụng.', 'Gift card code not found or expired.'))
+      } else {
+        setCheckError(l('Không thể kiểm tra số dư lúc này. Vui lòng thử lại.', 'Unable to check balance right now. Please try again.'))
+      }
     } finally {
       setChecking(false)
     }

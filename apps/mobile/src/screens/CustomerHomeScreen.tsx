@@ -27,6 +27,8 @@ import { mobileApiClient } from '../services/api'
 import { authService, type OrganizationMembership } from '../services/auth'
 import { tenantService } from '../services/tenant'
 import { calendarService } from '../services/calendar'
+import { currentMemberQrScope } from '../services/qr-checkin'
+import { canAccessScreen } from '../navigation/guard'
 import { colors } from '../theme/tokens'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
@@ -75,6 +77,11 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
   const { l, dateLocale } = useLanguage()
   const user = authService.getCurrentUser()
   const activeTenant = tenantService.getActiveTenant()
+  const canOpenQrPass = Boolean(
+    user &&
+      canAccessScreen(user, 'QrCheckInModal', activeTenant?.featureFlags ?? user.featureFlags) &&
+      currentMemberQrScope()
+  )
 
   const [loading, setLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
@@ -430,21 +437,23 @@ export function CustomerHomeScreen({ onNavigate }: CustomerHomeScreenProps) {
               : l('Không tự động gia hạn', 'Auto-renew off')}
           </Text>
 
-          {/* 1-Touch QR Check-in Pass Button */}
-          <Pressable
-            onPress={() => onNavigate('QrCheckInModal')}
-            style={({ pressed }) => [
-              styles.qrPassBtn,
-              { opacity: pressed ? 0.9 : 1 },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={l('Mở thẻ check-in QR', 'Open QR check-in pass')}
-          >
-            <StuvinIcon name="QrCode" size={18} color="#0f172a" />
-            <Text style={styles.qrPassText}>
-              {l('Mở Thẻ Check-in QR Tức Thì', 'Open Instant QR Check-in Pass')}
-            </Text>
-          </Pressable>
+          {/* 1-Touch QR Check-in Pass Button (only shown when studio enables mobile QR check-in) */}
+          {canOpenQrPass && (
+            <Pressable
+              onPress={() => onNavigate('QrCheckInModal')}
+              style={({ pressed }) => [
+                styles.qrPassBtn,
+                { opacity: pressed ? 0.9 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={l('Mở thẻ check-in QR', 'Open QR check-in pass')}
+            >
+              <StuvinIcon name="QrCode" size={18} color="#0f172a" />
+              <Text style={styles.qrPassText}>
+                {l('Mở Thẻ Check-in QR Tức Thì', 'Open Instant QR Check-in Pass')}
+              </Text>
+            </Pressable>
+          )}
         </View>
       ) : !loading && !loadError ? (
         <Pressable

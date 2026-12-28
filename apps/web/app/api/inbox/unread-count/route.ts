@@ -2,7 +2,7 @@ import { type NextRequest } from 'next/server'
 import { headers } from 'next/headers'
 import { requireTenant } from '@/lib/tenant'
 import { handleApiError } from '@/lib/api-response'
-import { auth } from '@stuvin/auth'
+import { auth, requirePermission } from '@stuvin/auth'
 import { withTenantContext } from '@stuvin/db'
 
 export const dynamic = 'force-dynamic'
@@ -13,6 +13,8 @@ export async function GET(_req: NextRequest): Promise<Response> {
     const session = await auth.api.getSession({ headers: await headers() })
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
+    await requirePermission(session.user.id, webCtx.organizationId, 'inbox.read')
+
     const conversations = await withTenantContext(webCtx.organizationId, async (tx) => {
       return tx.inboxConversation.findMany({
         where: {
@@ -20,6 +22,8 @@ export async function GET(_req: NextRequest): Promise<Response> {
           status: 'OPEN',
           deletedAt: null,
         },
+        orderBy: { latestMessageAt: 'desc' },
+        take: 500,
         select: {
           id: true,
           latestMessageAt: true,

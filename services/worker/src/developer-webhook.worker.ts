@@ -27,6 +27,32 @@ export const DEVELOPER_WEBHOOK_QUEUE_NAME = QUEUE_NAMES.DEVELOPER_WEBHOOK
 
 const MAX_ATTEMPTS = 5
 const AUTO_DISABLE_FAILURE_THRESHOLD = 15
+const MAX_WEBHOOK_RESPONSE_BYTES = 8 * 1024
+const DELIVERY_CLAIM_LEASE_MS = 60_000
+
+async function readBoundedResponseText(res: Response, maxBytes = MAX_WEBHOOK_RESPONSE_BYTES): Promise<string> {
+  if (!res.body) {
+    return (await res.text().catch(() => '')).slice(0, 1000)
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done || !value) break
+      const remaining = maxBytes - total
+      chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value)
+      total += value.byteLength
+    }
+    if (total >= maxBytes) {
+      await reader.cancel().catch(() => {})
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks).toString('utf8').slice(0, 1000)
+}
 
 function resolveMasterKey(): Buffer {
   const raw =
@@ -161,14 +187,35 @@ export async function processDueDeveloperWebhooks(
   let delivered = 0
   let failed = 0
 
+  // Atomically claim a batch with FOR UPDATE SKIP LOCKED and bump a short lease on nextRetryAt
+  // so concurrent worker replicas never dispatch the same delivery twice.
+  const leaseUntil = new Date(now.getTime() + DELIVERY_CLAIM_LEASE_MS)
+  const claimedIds = await platformDb.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM webhook_deliveries
+      WHERE status IN ('PENDING', 'FAILED')
+        AND ("nextRetryAt" IS NULL OR "nextRetryAt" <= ${now})
+      ORDER BY "createdAt" ASC
+      LIMIT ${batchSize}
+      FOR UPDATE SKIP LOCKED
+    `
+    if (rows.length === 0) return []
+    const ids = rows.map((r) => r.id)
+    await tx.webhookDelivery.updateMany({
+      where: { id: { in: ids } },
+      data: { nextRetryAt: leaseUntil },
+    })
+    return ids
+  })
+
+  if (claimedIds.length === 0) {
+    return { delivered: 0, failed: 0 }
+  }
+
   const dueDeliveries = await platformDb.webhookDelivery.findMany({
-    where: {
-      status: { in: ['PENDING', 'FAILED'] },
-      OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: now } }],
-    },
+    where: { id: { in: claimedIds } },
     include: { endpoint: true },
     orderBy: { createdAt: 'asc' },
-    take: batchSize,
   })
 
   const masterKey = resolveMasterKey()
@@ -227,7 +274,7 @@ export async function processDueDeveloperWebhooks(
       })
 
       httpStatus = res.status
-      responseBody = (await res.text().catch(() => '')).slice(0, 1000)
+      responseBody = await readBoundedResponseText(res)
       ok = res.ok
     } catch (err: unknown) {
       responseBody = (err instanceof Error ? err.message : String(err)).slice(0, 1000)

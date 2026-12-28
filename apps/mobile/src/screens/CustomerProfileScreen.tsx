@@ -18,6 +18,7 @@ import {
   useColorScheme,
   Pressable,
   Alert,
+  Linking,
   Modal,
   TextInput,
   ActivityIndicator,
@@ -27,7 +28,7 @@ import { ApiError, type NativeProfileSummary } from '@stuvin/api-client'
 import { authService } from '../services/auth'
 import { tenantService } from '../services/tenant'
 import {
-  deletionStatusLabels,
+  getDeletionStatusLabel,
   hasActiveDeletionRequest,
   loadCustomerProfile,
   requestCustomerAccountDeletion,
@@ -121,7 +122,7 @@ export function CustomerProfileScreen({
       setPassword('')
       Alert.alert(
         l('Đã tiếp nhận yêu cầu', 'Request received'),
-        `${l('Mã yêu cầu', 'Request ID')}: ${receipt.id}\n${l('Trạng thái', 'Status')}: ${deletionStatusLabels[receipt.status]}`
+        `${l('Mã yêu cầu', 'Request ID')}: ${receipt.id}\n${l('Trạng thái', 'Status')}: ${getDeletionStatusLabel(receipt.status, language)}`
       )
     } catch (failure) {
       if (mounted.current && bound === context()) {
@@ -454,6 +455,44 @@ export function CustomerProfileScreen({
           </Pressable>
 
           <Pressable
+            onPress={() => {
+              void Linking.openURL('https://stuvin.com/privacy').catch(() => {})
+            }}
+            style={[styles.menuItem, { borderBottomColor: theme.borderSubtle }]}
+            accessibilityRole="link"
+            accessibilityLabel={l('Chính sách bảo mật', 'Privacy Policy')}
+          >
+            <View style={styles.menuLeft}>
+              <View style={styles.iconBox}>
+                <StuvinIcon name="Lock" size={20} color={theme.primary} />
+              </View>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {l('Chính sách bảo mật', 'Privacy Policy')}
+              </Text>
+            </View>
+            <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              void Linking.openURL('https://stuvin.com/terms').catch(() => {})
+            }}
+            style={[styles.menuItem, { borderBottomColor: theme.borderSubtle }]}
+            accessibilityRole="link"
+            accessibilityLabel={l('Điều khoản sử dụng', 'Terms of Service')}
+          >
+            <View style={styles.menuLeft}>
+              <View style={styles.iconBox}>
+                <StuvinIcon name="Newspaper" size={20} color={theme.primary} />
+              </View>
+              <Text style={[styles.menuLabel, { color: theme.textPrimary }]}>
+                {l('Điều khoản sử dụng', 'Terms of Service')}
+              </Text>
+            </View>
+            <Text style={[styles.menuArrow, { color: theme.textMuted }]}>›</Text>
+          </Pressable>
+
+          <Pressable
             accessibilityRole="button"
             disabled={!profile || submitting || hasActiveDeletionRequest(profile.deletionRequest)}
             onPress={() => {
@@ -480,7 +519,7 @@ export function CustomerProfileScreen({
       {profile?.deletionRequest ? (
         <View style={[styles.receiptCard, { backgroundColor: theme.bgSurfaceElevated, borderColor: theme.borderDefault }]}>
           <Text style={[styles.receiptTitle, { color: theme.textPrimary }]}>
-            {t('profileRequestDelete')}: {deletionStatusLabels[profile.deletionRequest.status]}
+            {t('profileRequestDelete')}: {getDeletionStatusLabel(profile.deletionRequest.status, language)}
           </Text>
           <Text selectable style={[styles.receiptMeta, { color: theme.textSecondary }]}>
             {l('Mã yêu cầu', 'Request ID')}: {profile.deletionRequest.id}

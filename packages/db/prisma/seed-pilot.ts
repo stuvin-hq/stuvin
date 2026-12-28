@@ -2,11 +2,13 @@
  * seed-pilot.ts — Provisions pilot-studio tenant with complete operational data
  */
 import { PrismaClient } from '../src/index.js'
+import { assertDemoSeedSafe } from '../src/demo-seed-guard.js'
 import bcrypt from 'bcryptjs'
 
 const prisma = new PrismaClient()
 
 async function main() {
+  assertDemoSeedSafe()
   console.log('🌱 Seeding pilot-studio tenant...')
 
   const passwordHash = await bcrypt.hash('Password123!', 10)

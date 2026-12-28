@@ -627,6 +627,8 @@ export function ClassesScheduleScreen({
                 {/* Time Column */}
                 <View style={styles.timeCol}>
                   <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
                     style={[
                       styles.startTime,
                       { color: isDarkMode ? "#f8fafc" : "#0f172a" },
@@ -1029,15 +1031,17 @@ const styles = StyleSheet.create({
   },
   timeCol: {
     alignItems: "center",
-    width: 50,
+    width: 78,
   },
   startTime: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "800",
+    textAlign: "center",
   },
   durationText: {
     fontSize: 11,
     marginTop: 2,
+    textAlign: "center",
   },
   className: {
     fontSize: 15,

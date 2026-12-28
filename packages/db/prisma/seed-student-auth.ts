@@ -2,11 +2,13 @@
  * seed-student-auth.ts — Provisions User & Account credentials for student acceptance testing
  */
 import { PrismaClient } from '../src/index.js'
+import { assertDemoSeedSafe } from '../src/demo-seed-guard.js'
 import bcrypt from 'bcryptjs'
 
 const prisma = new PrismaClient()
 
 async function main() {
+  assertDemoSeedSafe()
   console.log('🌱 Creating student credentials for pilot-studio...')
 
   const passwordHash = await bcrypt.hash('Password123!', 10)

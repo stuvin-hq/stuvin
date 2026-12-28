@@ -119,7 +119,12 @@ export function CustomerOnDemandScreen({ onSelectCollection }: CustomerOnDemandS
                   { color: isDarkMode ? '#818cf8' : '#4f46e5' },
                 ]}
               >
-                {item.itemsCount ?? 0} {l('video trong bộ sưu tập', 'videos in collection')}
+                {typeof item.itemsCount === 'number'
+                  ? item.itemsCount
+                  : Array.isArray((item as { items?: unknown[] }).items)
+                    ? (item as { items?: unknown[] }).items!.length
+                    : 0}{' '}
+                {l('video trong bộ sưu tập', 'videos in collection')}
               </Text>
             </View>
           </Pressable>

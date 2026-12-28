@@ -761,6 +761,7 @@ export interface RequestOptions {
   idempotencyKey?: string | undefined
   signal?: AbortSignal | undefined
   timeoutMs?: number | undefined
+  skipAuthRefresh?: boolean | undefined
   expectedScope?: {organizationId:string;viewerUserId:string;viewerSessionId?:string} | undefined
 }
 
@@ -875,7 +876,7 @@ export function createApiClient(options: ApiClientOptions) {
       assertLive()
 
       // Share a refresh only within the same account and studio; replay at most once.
-      if (res.status === 401) {
+      if (res.status === 401 && !opts?.skipAuthRefresh) {
         if (options.refreshToken && !isRetry) {
           let refreshResult: string | boolean | null = null
           try {
@@ -958,17 +959,72 @@ export function createApiClient(options: ApiClientOptions) {
         { body: opts?.type === 'APPOINTMENT' ? { appointmentId: bookingId } : { enrollmentId: bookingId }, idempotencyKey: opts?.idempotencyKey, signal: opts?.signal },
       ),
 
-    memberships: (opts?: { signal?: AbortSignal }) =>
-      request<{ activeMemberships: any[]; catalog: any[] }>('GET', '/api/customer/memberships', opts),
+    memberships: (opts?: { signal?: AbortSignal; organizationId?: string }) =>
+      request<{
+        activeMemberships: any[]
+        catalog: any[]
+        purchaseEnabled?: boolean
+        purchaseScope?: { organizationId: string; viewerUserId: string; customerProfileId: string } | null
+      }>('GET', '/api/customer/memberships', {
+        signal: opts?.signal,
+        params: opts?.organizationId ? { organizationId: opts.organizationId } : undefined,
+      }),
 
-    buyMembership: (offeringId: string, opts?: { idempotencyKey?: string; signal?: AbortSignal }) =>
-      request<{ success: boolean; status: 'PENDING' | 'PAID'; message: string; invoiceId: string; paymentCode: string; qrUrl: string | null; totalAmount: number; currency: string; bankInfo: { bankCode: string; bankAccount: string; accountName?: string | null } | null; entitlement?: { id: string; status?: string } }>(
+    buyMembership: (
+      offeringId: string,
+      opts?: {
+        idempotencyKey?: string
+        signal?: AbortSignal
+        organizationId?: string
+        customerProfileId?: string
+        offeringPriceId?: string
+        expectedOfferingVersion?: number
+        expectedScope?: { organizationId: string; viewerUserId: string; viewerSessionId?: string }
+      },
+    ) =>
+      request<{
+        success?: boolean
+        status: 'PENDING' | 'PAID' | 'COMPLETED' | string
+        message?: string
+        invoiceId: string
+        paymentCode: string
+        qrUrl: string | null
+        totalAmount: number | string
+        currency: string
+        bankInfo: { bankCode: string; bankAccount: string; accountName?: string | null } | null
+        entitlement?: { id: string; status?: string }
+        entitlementStatus?: string | null
+      }>(
         'POST',
         '/api/customer/memberships/buy',
-        { body: { offeringId }, idempotencyKey: opts?.idempotencyKey, signal: opts?.signal },
+        {
+          body: {
+            offeringId,
+            ...(opts?.organizationId ? { organizationId: opts.organizationId } : {}),
+            ...(opts?.customerProfileId ? { customerProfileId: opts.customerProfileId } : {}),
+            ...(opts?.offeringPriceId ? { offeringPriceId: opts.offeringPriceId } : {}),
+            ...(typeof opts?.expectedOfferingVersion === 'number'
+              ? { expectedOfferingVersion: opts.expectedOfferingVersion }
+              : {}),
+            ...(opts?.customerProfileId && opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+          },
+          idempotencyKey: opts?.idempotencyKey,
+          signal: opts?.signal,
+          expectedScope: opts?.expectedScope,
+        },
       ),
 
-    freezeMembership: (input: { entitlementId: string; durationDays?: number; reason?: string }, opts?: { idempotencyKey?: string; signal?: AbortSignal }) =>
+    freezeMembership: (
+      input: {
+        entitlementId: string
+        action?: 'FREEZE' | 'UNFREEZE'
+        durationDays?: number
+        startDate?: string
+        endDate?: string
+        reason?: string
+      },
+      opts?: { idempotencyKey?: string; signal?: AbortSignal },
+    ) =>
       request<{ success: boolean; message: string }>(
         'POST',
         '/api/customer/memberships/freeze',
@@ -1588,8 +1644,11 @@ export function createApiClient(options: ApiClientOptions) {
         { body: input, idempotencyKey: opts?.idempotencyKey },
       ),
 
-    revokeInstallation: (installationId: string, opts?: { timeoutMs?: number }) =>
-      request<{ success: boolean }>('DELETE', `/api/mobile/installations/${installationId}`, opts),
+    revokeInstallation: (installationId: string, opts?: { timeoutMs?: number; skipAuthRefresh?: boolean }) =>
+      request<{ success: boolean }>('DELETE', `/api/mobile/installations/${installationId}`, {
+        ...opts,
+        skipAuthRefresh: opts?.skipAuthRefresh ?? true,
+      }),
 
     registerPushSubscription: (
       input: {

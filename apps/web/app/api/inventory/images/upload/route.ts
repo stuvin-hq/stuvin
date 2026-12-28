@@ -13,14 +13,10 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!session) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
     const permissions = await getUserPermissions(session.user.id, webCtx.organizationId)
-    const role = (session.user as { role?: string }).role ?? ''
     const canUpload =
       permissions.includes('pos.write') ||
       permissions.includes('inventory.write') ||
-      permissions.includes('org.settings.write') ||
-      role === 'OWNER' ||
-      role === 'ADMIN' ||
-      role === 'STUDIO_ADMIN'
+      permissions.includes('org.settings.write')
     if (!canUpload) {
       return Response.json(
         { error: 'Forbidden: insufficient permission to upload inventory images' },

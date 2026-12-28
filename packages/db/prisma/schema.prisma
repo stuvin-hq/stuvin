@@ -377,6 +377,7 @@ model Membership {
   deletedBy String?
 
   @@unique([userId, organizationId])
+  @@index([organizationId, deletedAt])
   @@index([customRoleId])
   @@map("memberships")
 }
@@ -6437,6 +6438,7 @@ model PlatformPrivacyRequest {
   updatedAt DateTime @updatedAt
 
   @@index([subjectUserId])
+  @@index([organizationId])
   @@index([status])
   @@index([requestType])
   @@map("platform_privacy_requests")

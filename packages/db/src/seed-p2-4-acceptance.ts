@@ -3,11 +3,13 @@
  * Can be run repeatedly (idempotent upserts / clean resets).
  */
 import { PrismaClient } from './index'
+import { assertDemoSeedSafe } from './demo-seed-guard'
 import crypto from 'crypto'
 
 const prisma = new PrismaClient()
 
 async function main() {
+  assertDemoSeedSafe()
   console.log('🚀 Seeding P2.4 Production Control Plane Acceptance Scenarios...')
 
   // 1. Get or pick an active super admin user and organization

@@ -18,7 +18,9 @@ import {
   ScrollView,
   RefreshControl,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   StyleSheet,
   useColorScheme,
 } from 'react-native'
@@ -119,7 +121,10 @@ export function ConversationDetailScreen({
     .toUpperCase()
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.bgApp }]}>
+    <KeyboardAvoidingView
+      style={[styles.container, { backgroundColor: theme.bgApp }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
       {/* STUVIN Header */}
       <View
         style={[
@@ -355,7 +360,7 @@ export function ConversationDetailScreen({
           </View>
         </Pressable>
       </Modal>
-    </View>
+    </KeyboardAvoidingView>
   )
 }
 

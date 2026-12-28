@@ -122,7 +122,6 @@ export default function WorkspaceSelectorClient() {
 
   // Group host workspaces: exactly 1 card per studio with the highest role (Admin > Operator > Front Desk > Instructor)
   const hostWorkspaces = groupStudioWorkspaces(workspaces)
-  const hasCustomer = workspaces.some((w) => w.role === 'CUSTOMER')
 
   function getLocalizedDashboardTitle(item: GroupedStudioWorkspace): string {
     if (!isVi) return item.dashboardTitle
@@ -191,46 +190,14 @@ export default function WorkspaceSelectorClient() {
               {isVi ? 'Đang tải danh sách không gian của bạn...' : 'Loading your workspaces...'}
             </p>
           </div>
-        ) : workspaces.length === 0 ? (
-          <div className="w-full max-w-md p-8 rounded-2xl border border-slate-200 bg-white text-center shadow-sm">
-            <Buildings size={40} className="mx-auto text-slate-400 mb-3" />
-            <h3 className="text-lg font-bold text-slate-800">
-              {isVi ? 'Chưa có Workspace nào' : 'No Workspaces Yet'}
-            </h3>
-            <p className="text-sm text-slate-500 mt-1 mb-6">
-              {isVi
-                ? 'Bạn chưa tham gia Studio nào với tư cách nhân viên hoặc học viên.'
-                : 'You have not joined any studio as staff or customer yet.'}
-            </p>
-            {isCommunity ? (
-              <div className="space-y-3">
-                <p className="text-xs text-slate-500">
-                  {isVi
-                    ? 'Nếu bạn là nhân sự hoặc quản trị viên, vui lòng liên hệ Chủ Studio để được gửi lời mời truy cập.'
-                    : 'If you are a staff member, please ask your Studio Owner to invite your account.'}
-                </p>
-                <Link
-                  href="/"
-                  className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors shadow-sm"
-                >
-                  <span>{isVi ? 'Về trang chủ Studio' : 'Go to Studio Home'}</span>
-                  <ArrowRight size={15} weight="bold" />
-                </Link>
-              </div>
-            ) : (
-              <Link
-                href="/register?type=studio"
-                className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors shadow-sm"
-              >
-                <Plus size={16} weight="bold" />
-                <span>{isVi ? 'Tạo Studio mới ngay' : 'Create a New Studio'}</span>
-              </Link>
-            )}
-          </div>
         ) : (
           <div className="w-full max-w-2xl space-y-4">
             {/* Side-by-side or 2-column Grid matching STUVIN "Where do you want to go?" */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                hostWorkspaces.length > 0 ? 'sm:grid-cols-2' : 'max-w-md mx-auto'
+              }`}
+            >
               {/* 1. Host Dashboard Cards */}
               {hostWorkspaces.map((item) => (
                 <button
@@ -270,35 +237,33 @@ export default function WorkspaceSelectorClient() {
                 </button>
               ))}
 
-              {/* 2. Customer Dashboard Card (Unified across all studios customer enrolled in) */}
-              {hasCustomer && (
-                <button
-                  onClick={handleSelectCustomerDashboard}
-                  disabled={navigatingId === 'customer-dashboard'}
-                  className="group relative flex items-center justify-between p-5 rounded-2xl border border-slate-200 bg-white hover:border-indigo-400 hover:shadow-md text-left transition-all duration-150 shadow-xs cursor-pointer"
-                >
-                  <div className="flex items-center gap-4 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-purple-50 border border-purple-100 flex items-center justify-center shrink-0 text-purple-600 group-hover:scale-105 transition-transform">
-                      <User size={24} weight="duotone" />
+              {/* 2. Unified Customer Dashboard Card — always available for every authenticated STUVIN account */}
+              <button
+                onClick={handleSelectCustomerDashboard}
+                disabled={navigatingId === 'customer-dashboard'}
+                className="group relative flex items-center justify-between p-5 rounded-2xl border border-slate-200 bg-white hover:border-indigo-400 hover:shadow-md text-left transition-all duration-150 shadow-xs cursor-pointer"
+              >
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="w-12 h-12 rounded-xl bg-purple-50 border border-purple-100 flex items-center justify-center shrink-0 text-purple-600 group-hover:scale-105 transition-transform">
+                    <User size={24} weight="duotone" />
+                  </div>
+                  <div className="min-w-0 pr-2">
+                    <div className="font-bold text-slate-900 group-hover:text-purple-600 transition-colors truncate text-base">
+                      {userEmail || userName || (isVi ? 'Tài khoản học viên' : 'Customer Account')}
                     </div>
-                    <div className="min-w-0 pr-2">
-                      <div className="font-bold text-slate-900 group-hover:text-purple-600 transition-colors truncate text-base">
-                        {userEmail || userName || (isVi ? 'Tài khoản học viên' : 'Customer Account')}
-                      </div>
-                      <div className="text-xs text-slate-500 font-medium mt-0.5">
-                        {isVi ? 'Cổng học viên' : 'Customer dashboard'}
-                      </div>
+                    <div className="text-xs text-slate-500 font-medium mt-0.5">
+                      {isVi ? 'Cổng học viên' : 'Customer dashboard'}
                     </div>
                   </div>
-                  <div className="w-8 h-8 rounded-lg bg-slate-50 group-hover:bg-purple-600 text-slate-400 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
-                    {navigatingId === 'customer-dashboard' ? (
-                      <SpinnerGap size={16} className="animate-spin text-purple-600 group-hover:text-white" />
-                    ) : (
-                      <ArrowRight size={16} weight="bold" />
-                    )}
-                  </div>
-                </button>
-              )}
+                </div>
+                <div className="w-8 h-8 rounded-lg bg-slate-50 group-hover:bg-purple-600 text-slate-400 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
+                  {navigatingId === 'customer-dashboard' ? (
+                    <SpinnerGap size={16} className="animate-spin text-purple-600 group-hover:text-white" />
+                  ) : (
+                    <ArrowRight size={16} weight="bold" />
+                  )}
+                </div>
+              </button>
             </div>
 
             {/* Bottom Actions */}
@@ -324,9 +289,13 @@ export default function WorkspaceSelectorClient() {
                 >
                   <Plus size={14} weight="bold" />
                   <span>
-                    {isVi
-                      ? 'Bạn muốn mở thêm Studio mới? Đăng ký tại đây'
-                      : 'Want to open a new studio? Register here'}
+                    {hostWorkspaces.length === 0
+                      ? isVi
+                        ? 'Bạn muốn mở Studio mới? Đăng ký tại đây'
+                        : 'Want to open a studio? Register here'
+                      : isVi
+                        ? 'Bạn muốn mở thêm Studio mới? Đăng ký tại đây'
+                        : 'Want to open a new studio? Register here'}
                   </span>
                 </Link>
               )}

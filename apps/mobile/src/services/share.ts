@@ -41,8 +41,8 @@ export class ShareService {
     try {
       const result = await Share.share({
         title: isEn ? `Train with me at ${studio}` : `Mời bạn bè cùng tập tại ${studio}`,
-        message: Platform.OS === 'android' ? `${message}\n${params.referralLink}` : message,
-        url: params.referralLink,
+        message,
+        ...(Platform.OS === 'ios' ? { url: params.referralLink } : {}),
       })
 
       return result.action === Share.sharedAction

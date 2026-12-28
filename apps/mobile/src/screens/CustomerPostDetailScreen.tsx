@@ -3,6 +3,8 @@ import {
   View,
   Text,
   FlatList,
+  KeyboardAvoidingView,
+  Platform,
   TextInput,
   StyleSheet,
   useColorScheme,
@@ -149,13 +151,18 @@ export function CustomerPostDetailScreen({
     ...comment.replies,
   ]);
   return (
-    <FlatList
+    <KeyboardAvoidingView
       style={[
         styles.container,
         { backgroundColor: dark ? "#0f172a" : "#f8fafc" },
       ]}
-      contentContainerStyle={styles.content}
-      data={comments}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    >
+      <FlatList
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        data={comments}
       keyExtractor={(comment) => comment.id}
       ListHeaderComponent={
         <>
@@ -266,9 +273,9 @@ export function CustomerPostDetailScreen({
             disabled={pending || !draft.trim()}
             onPress={() => mutate("COMMENT")}
             accessibilityRole="button"
-            style={styles.backButton}
+            style={[styles.backButton, { opacity: pending || !draft.trim() ? 0.5 : 1 }]}
           >
-            <Text style={styles.backText}>
+            <Text style={[styles.backText, { color: dark ? "#818cf8" : "#4f46e5" }]}>
               {pending ? l("Đang lưu…", "Saving…") : l("Gửi bình luận", "Post comment")}
             </Text>
           </Pressable>
@@ -328,7 +335,8 @@ export function CustomerPostDetailScreen({
           </Text>
         </View>
       )}
-    />
+      />
+    </KeyboardAvoidingView>
   );
 }
 

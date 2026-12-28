@@ -57,9 +57,13 @@ describe('Community Access Tiers Dedicated Route & Parity (Phase 4.0)', () => {
     })
 
     it('isRouteActive correctly marks active state for /community and /community/tiers', () => {
-      const communityNav = NAV_ITEMS_V2.find((item) => item.id === 'community')!
-      const tiersChild = communityNav.children?.find((c) => c.id === 'community-tiers')!
-      const postsChild = communityNav.children?.find((c) => c.id === 'community-posts')!
+      const communityNav = NAV_ITEMS_V2.find((item) => item.id === 'community')
+      expect(communityNav).toBeDefined()
+      const tiersChild = communityNav?.children?.find((c) => c.id === 'community-tiers')
+      const postsChild = communityNav?.children?.find((c) => c.id === 'community-posts')
+      expect(tiersChild).toBeDefined()
+      expect(postsChild).toBeDefined()
+      if (!communityNav || !tiersChild || !postsChild) return
 
       // When visiting /community/tiers:
       expect(isRouteActive('/community/tiers', tiersChild)).toBe(true)

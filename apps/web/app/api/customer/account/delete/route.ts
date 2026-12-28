@@ -28,7 +28,7 @@ export async function POST(_request: NextRequest) {
     })
 
     const activeMemberships = await prisma.membership.findMany({
-      where: { userId },
+      where: { userId, deletedAt: null },
       include: {
         organization: {
           select: { id: true, name: true, slug: true },
@@ -50,23 +50,30 @@ export async function POST(_request: NextRequest) {
       )
     }
 
-    // No open accounts: disable/delete user
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        disabledAt: new Date(),
-        disabledReason: 'Customer self-service account deletion',
-      },
+    // No open accounts: disable user and revoke all active sessions atomically
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          disabledAt: new Date(),
+          disabledReason: 'Customer self-service account deletion',
+        },
+      })
+      await tx.session.deleteMany({ where: { userId } })
+      await tx.adminSession.deleteMany({ where: { userId } })
     })
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       message: 'Account deleted successfully',
     })
+    response.cookies.delete('better-auth.session_token')
+    response.cookies.delete('__Secure-better-auth.session_token')
+    return response
   } catch (error: unknown) {
     console.error('[API Account Delete] Error:', error)
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Internal server error' },
+      { error: 'Internal server error' },
       { status: 500 },
     )
   }

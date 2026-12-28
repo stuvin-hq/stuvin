@@ -22,14 +22,21 @@ import {
   useColorScheme,
 } from 'react-native'
 import { mobileApiClient } from '../services/api'
+import { authService } from '../services/auth'
+import { tenantService } from '../services/tenant'
 import { createOperationId, executeIdempotentMutation } from '../services/idempotency'
-import { SegmentedControl } from '../components/SegmentedControl'
 import { StuvinIcon } from '../components/StuvinIcon'
 import { type AppScreen, type RouteParams } from '../navigation/routes'
 import { useLanguage } from '../i18n'
 
 export interface PaymentCheckoutModalProps {
   offeringId?: string | undefined
+  offeringPriceId?: string | undefined
+  expectedOfferingVersion?: number | undefined
+  offeringType?: string | undefined
+  customerProfileId?: string | undefined
+  organizationId?: string | undefined
+  currency?: string | undefined
   amount?: number | undefined
   purpose?: string | undefined
   serviceName?: string | undefined
@@ -37,11 +44,27 @@ export interface PaymentCheckoutModalProps {
   onClose: () => void
 }
 
-type PaymentMethod = 'VIETQR' | 'VNPAY' | 'STRIPE'
 type PaymentStatus = 'IDLE' | 'CHECKING' | 'PENDING' | 'SUCCESS' | 'FAILED'
+
+function generateUuidV4(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    const v = c === 'x' ? r : (r & 0x3) | 0x8
+    return v.toString(16)
+  })
+}
 
 export function PaymentCheckoutModal({
   offeringId,
+  offeringPriceId,
+  expectedOfferingVersion,
+  offeringType,
+  customerProfileId,
+  organizationId,
+  currency,
   amount,
   purpose,
   serviceName,
@@ -51,8 +74,8 @@ export function PaymentCheckoutModal({
   const isDarkMode = useColorScheme() === 'dark'
   const { l, t, dateLocale } = useLanguage()
   const resolvedPurpose = purpose || l('Thanh toán gói hội viên', 'Membership payment')
+  const displayCurrency = currency || 'VND'
 
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('VIETQR')
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('IDLE')
   const [checkout, setCheckout] = useState<{
     invoiceId: string
@@ -65,48 +88,108 @@ export function PaymentCheckoutModal({
   const [failedQr, setFailedQr] = useState<string | null>(null)
   const bankQr = (() => {
     if (!checkout?.qrUrl || !checkout.bankInfo || checkout.currency !== 'VND' || paymentStatus !== 'PENDING'
-      || !Number.isSafeInteger(checkout.totalAmount) || checkout.totalAmount <= 0) return null
+      || !Number.isFinite(checkout.totalAmount) || checkout.totalAmount <= 0) return null
     try {
       const url = new URL(checkout.qrUrl), bank = checkout.bankInfo
+      const expectedAmount = String(Math.round(checkout.totalAmount))
       return url.protocol === 'https:' && url.hostname === 'img.vietqr.io' && !url.port && !url.username && !url.password && !url.hash
         && url.pathname === `/image/${encodeURIComponent(bank.bankCode.trim())}-${encodeURIComponent(bank.bankAccount.trim())}-compact2.png`
         && url.searchParams.getAll('amount').length === 1 && url.searchParams.getAll('addInfo').length === 1
-        && url.searchParams.get('amount') === String(checkout.totalAmount) && url.searchParams.get('addInfo') === checkout.paymentCode
+        && url.searchParams.get('amount') === expectedAmount && url.searchParams.get('addInfo') === checkout.paymentCode
         ? checkout.qrUrl : null
     } catch { return null }
   })()
 
   async function handleVerifyPayment() {
-    if (paymentMethod === 'STRIPE' || paymentMethod === 'VNPAY') {
-      Alert.alert(
-        l('Chưa Khả Dụng', 'Unavailable'),
-        l('Phương thức thanh toán này hiện chưa khả dụng trên ứng dụng.', 'This payment method is not yet available in the mobile app.'),
-      )
-      return
-    }
-
     setPaymentStatus('CHECKING')
     try {
       if (!checkout) {
         if (!offeringId) throw new Error(l('Chưa chọn gói hội viên.', 'No membership package selected.'))
-        const opId = createOperationId(`checkout_${offeringId}`)
+
+        const resolvedType = offeringType
+        let resolvedPriceId = offeringPriceId
+        let resolvedVersion = expectedOfferingVersion
+        let resolvedOrgId = organizationId || tenantService.getActiveTenant()?.id
+        let resolvedCustomerProfileId = customerProfileId
+
+        // Hydrate CREDIT_PACK purchase metadata from server catalog only if CREDIT_PACK fields are incomplete
+        if (resolvedType === 'CREDIT_PACK' && (!resolvedPriceId || !resolvedVersion || !resolvedCustomerProfileId)) {
+          const catalogRes = await mobileApiClient.portal.memberships(
+            resolvedOrgId ? { organizationId: resolvedOrgId } : undefined,
+          )
+          const match = (catalogRes.catalog as Array<{
+            id?: string
+            type?: string
+            offeringPriceId?: string
+            version?: number
+            organizationId?: string
+          }>).find((item) => item.id === offeringId)
+          if (match) {
+            resolvedPriceId = resolvedPriceId || match.offeringPriceId
+            resolvedVersion = resolvedVersion ?? match.version
+            resolvedOrgId = resolvedOrgId || match.organizationId
+          }
+          if (!resolvedCustomerProfileId && catalogRes.purchaseScope?.customerProfileId) {
+            resolvedCustomerProfileId = catalogRes.purchaseScope.customerProfileId
+            resolvedOrgId = resolvedOrgId || catalogRes.purchaseScope.organizationId
+          }
+        }
+
+        const isCreditPack = resolvedType === 'CREDIT_PACK'
+        const viewerUserId = authService.getCurrentUser()?.id
+        const opId = isCreditPack ? generateUuidV4() : createOperationId(`checkout_${offeringId}`)
+
+        if (isCreditPack && (!resolvedCustomerProfileId || !resolvedPriceId || !resolvedVersion || !resolvedOrgId || !viewerUserId)) {
+          throw new Error(
+            l(
+              'Thiếu thông tin xác thực gói buổi tập. Vui lòng tải lại danh sách gói và thử lại.',
+              'Missing class pack verification details. Please reload memberships and try again.',
+            ),
+          )
+        }
+
         const res = await executeIdempotentMutation(opId, (key) =>
-          mobileApiClient.portal.buyMembership(offeringId, { idempotencyKey: key }),
+          mobileApiClient.portal.buyMembership(offeringId, {
+            idempotencyKey: key,
+            ...(isCreditPack &&
+            resolvedOrgId &&
+            viewerUserId &&
+            resolvedCustomerProfileId &&
+            resolvedPriceId &&
+            typeof resolvedVersion === 'number'
+              ? {
+                  organizationId: resolvedOrgId,
+                  customerProfileId: resolvedCustomerProfileId,
+                  offeringPriceId: resolvedPriceId,
+                  expectedOfferingVersion: resolvedVersion,
+                  expectedScope: {
+                    organizationId: resolvedOrgId,
+                    viewerUserId,
+                  },
+                }
+              : {}),
+          }),
         )
-        if (!res?.success || !res.invoiceId) throw new Error(l('Không thể tạo hóa đơn.', 'Unable to create invoice.'))
+
+        if (!res || res.success === false || !res.invoiceId) {
+          throw new Error(l('Không thể tạo hóa đơn.', 'Unable to create invoice.'))
+        }
+
+        const parsedTotal = typeof res.totalAmount === 'number' ? res.totalAmount : Number(res.totalAmount)
         setCheckout({
           invoiceId: res.invoiceId,
           paymentCode: res.paymentCode,
           qrUrl: res.qrUrl,
-          totalAmount: res.totalAmount,
-          currency: res.currency,
+          totalAmount: Number.isFinite(parsedTotal) ? parsedTotal : 0,
+          currency: res.currency || displayCurrency,
           bankInfo: res.bankInfo,
         })
-        if (res.status === 'PAID') {
+
+        if (res.status === 'PAID' || res.status === 'COMPLETED') {
           setPaymentStatus('SUCCESS')
           Alert.alert(
             l('Đơn hàng đã hoàn tất', 'Order completed'),
-            l('Hóa đơn đã được xác nhận thanh toán.', 'Payment has been confirmed.'),
+            res.message || l('Hóa đơn đã được xác nhận thanh toán.', 'Payment has been confirmed.'),
             [
               { text: l('Xem thẻ hội viên', 'View memberships'), onPress: () => { onClose(); onNavigate('Memberships') } },
               { text: t('close'), onPress: onClose },
@@ -182,7 +265,7 @@ export function PaymentCheckoutModal({
             </Text>
           </View>
 
-          <Pressable onPress={onClose} style={styles.closeBtn}>
+          <Pressable onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={t('close')}>
             <Text style={styles.closeText}>✕</Text>
           </Pressable>
         </View>
@@ -205,136 +288,92 @@ export function PaymentCheckoutModal({
           <Text style={[styles.amountValue, { color: '#16a34a' }]}>
             {checkout
               ? `${checkout.totalAmount.toLocaleString(dateLocale)} ${checkout.currency}`
-              : amount != null ? `${amount.toLocaleString(dateLocale)} đ` : '—'}
+              : amount != null && Number.isFinite(Number(amount))
+                ? `${Number(amount).toLocaleString(dateLocale)} ${displayCurrency}`
+                : '—'}
           </Text>
         </View>
 
-        {/* Payment Method Selector */}
-        <SegmentedControl<PaymentMethod>
-          options={[
-            { id: 'VIETQR', label: 'VietQR' },
-            { id: 'VNPAY', label: 'VNPay' },
-            { id: 'STRIPE', label: l('Thẻ Quốc Tế', 'Card') },
-          ]}
-          selectedId={paymentMethod}
-          onSelect={setPaymentMethod}
-        />
-
         <ScrollView style={styles.scrollBody} showsVerticalScrollIndicator={false}>
-          {paymentMethod === 'VIETQR' &&
-            (checkout?.qrUrl && checkout.bankInfo ? (
-              <View style={styles.qrSection}>
-                {/* Dynamic QR */}
-                <View style={styles.qrWrapper}>
-                  {bankQr && bankQr !== failedQr ? <Image source={{ uri: bankQr }} cachePolicy="none" contentFit="contain" accessible accessibilityLabel={l('Mã VietQR thanh toán', 'VietQR payment code')}
-                    style={{ width: 190, height: 190, backgroundColor: '#fff' }} onError={() => setFailedQr(bankQr)} />
-                    : <Text style={{ color: isDarkMode ? '#f8fafc' : '#0f172a', fontSize: 16 }}>
-                      {l('Chưa hiển thị mã thanh toán. Kiểm tra trạng thái hóa đơn hoặc liên hệ studio.', 'Payment QR could not be displayed. Check invoice status or contact the studio.')}
-                    </Text>}
+          {checkout?.qrUrl && checkout.bankInfo ? (
+            <View style={styles.qrSection}>
+              {/* Dynamic VietQR */}
+              <View style={styles.qrWrapper}>
+                {bankQr && bankQr !== failedQr ? <Image source={{ uri: bankQr }} cachePolicy="none" contentFit="contain" accessible accessibilityLabel={l('Mã VietQR thanh toán', 'VietQR payment code')}
+                  style={{ width: 190, height: 190, backgroundColor: '#fff' }} onError={() => setFailedQr(bankQr)} />
+                  : <Text style={{ color: isDarkMode ? '#f8fafc' : '#0f172a', fontSize: 16 }}>
+                    {l('Chưa hiển thị mã thanh toán. Kiểm tra trạng thái hóa đơn hoặc liên hệ studio.', 'Payment QR could not be displayed. Check invoice status or contact the studio.')}
+                  </Text>}
+              </View>
+
+              {/* Bank Details */}
+              <View
+                style={[
+                  styles.bankDetailsBox,
+                  {
+                    backgroundColor: isDarkMode ? '#0f172a' : '#f8fafc',
+                    borderColor: isDarkMode ? '#334155' : '#e2e8f0',
+                  },
+                ]}
+              >
+                <View style={styles.bankRow}>
+                  <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
+                    {l('Ngân hàng:', 'Bank:')}
+                  </Text>
+                  <Text style={[styles.bankVal, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
+                    {checkout.bankInfo.bankCode}
+                  </Text>
                 </View>
 
-                {/* Bank Details */}
-                <View
-                  style={[
-                    styles.bankDetailsBox,
-                    {
-                      backgroundColor: isDarkMode ? '#0f172a' : '#f8fafc',
-                      borderColor: isDarkMode ? '#334155' : '#e2e8f0',
-                    },
-                  ]}
-                >
-                  <View style={styles.bankRow}>
-                    <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                      {l('Ngân hàng:', 'Bank:')}
-                    </Text>
-                    <Text style={[styles.bankVal, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-                      {checkout.bankInfo.bankCode}
-                    </Text>
-                  </View>
-
-                  <View style={styles.bankRow}>
-                    <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                      {l('Số tài khoản:', 'Account number:')}
-                    </Text>
-                    <Text style={[styles.bankVal, { color: '#4f46e5', fontWeight: '800' }]}>
-                      {checkout.bankInfo.bankAccount}
-                    </Text>
-                  </View>
-
-                  <View style={styles.bankRow}>
-                    <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                      {l('Tên thụ hưởng:', 'Account holder:')}
-                    </Text>
-                    <Text style={[styles.bankVal, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-                      {checkout.bankInfo.accountName || 'Studio'}
-                    </Text>
-                  </View>
-
-                  <View style={[styles.bankRow, { borderBottomWidth: 0 }]}>
-                    <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                      {l('Nội dung CK:', 'Transfer note:')}
-                    </Text>
-                    <Text style={[styles.bankVal, { color: '#e11d48', fontWeight: '800' }]}>
-                      {checkout.paymentCode}
-                    </Text>
-                  </View>
+                <View style={styles.bankRow}>
+                  <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
+                    {l('Số tài khoản:', 'Account number:')}
+                  </Text>
+                  <Text selectable style={[styles.bankVal, { color: '#4f46e5', fontWeight: '800' }]}>
+                    {checkout.bankInfo.bankAccount}
+                  </Text>
                 </View>
 
-                <Text style={[styles.instructionText, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                  {l(
-                    'Quét mã QR để thanh toán đúng số tiền và nội dung trên hóa đơn. Sau đó kiểm tra trạng thái thanh toán tại đây.',
-                    'Scan the QR code to pay the exact amount and transfer note, then tap below to check payment status.',
-                  )}
-                </Text>
-              </View>
-            ) : (
-              <View style={[styles.altPaymentBox, { marginTop: 24 }]}>
-                <View style={{ marginBottom: 10 }}>
-                  <StuvinIcon name="WarningCircle" size={32} color="#f59e0b" />
+                <View style={styles.bankRow}>
+                  <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
+                    {l('Tên thụ hưởng:', 'Account holder:')}
+                  </Text>
+                  <Text style={[styles.bankVal, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
+                    {checkout.bankInfo.accountName || 'Studio'}
+                  </Text>
                 </View>
-                <Text style={[styles.altTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-                  {checkout
-                    ? l('Chưa có VietQR cho hóa đơn', 'VietQR not available for this invoice')
-                    : l('Tạo hóa đơn để nhận mã thanh toán', 'Create invoice to get payment code')}
-                </Text>
-                <Text style={[styles.altDesc, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                  {checkout
-                    ? l('Studio chưa thiết lập thông tin nhận chuyển khoản. Vui lòng liên hệ lễ tân.', 'This studio has not set up bank transfer details yet. Please contact the front desk.')
-                    : l('Giá và mã chuyển khoản sẽ được xác nhận từ server trước khi thanh toán.', 'Amount and transfer reference are verified by the server before payment.')}
-                </Text>
-              </View>
-            ))}
 
-          {paymentMethod === 'VNPAY' && (
-            <View style={styles.altPaymentBox}>
-              <View style={{ marginBottom: 12 }}>
-                <StuvinIcon name="CreditCard" size={36} color="#4f46e5" />
+                <View style={[styles.bankRow, { borderBottomWidth: 0 }]}>
+                  <Text style={[styles.bankLabel, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
+                    {l('Nội dung CK:', 'Transfer note:')}
+                  </Text>
+                  <Text selectable style={[styles.bankVal, { color: '#e11d48', fontWeight: '800' }]}>
+                    {checkout.paymentCode}
+                  </Text>
+                </View>
               </View>
-              <Text style={[styles.altTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-                {l('Cổng Thanh Toán VNPay (Chưa khả dụng)', 'VNPay Gateway (Unavailable)')}
-              </Text>
-              <Text style={[styles.altDesc, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
+
+              <Text style={[styles.instructionText, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
                 {l(
-                  'Phương thức thanh toán qua VNPAY đang được tích hợp và chưa khả dụng trên ứng dụng di động.',
-                  'VNPay checkout is not yet available in the mobile app.',
+                  'Quét mã QR để thanh toán đúng số tiền và nội dung trên hóa đơn. Sau đó kiểm tra trạng thái thanh toán tại đây.',
+                  'Scan the QR code to pay the exact amount and transfer note, then tap below to check payment status.',
                 )}
               </Text>
             </View>
-          )}
-
-          {paymentMethod === 'STRIPE' && (
-            <View style={styles.altPaymentBox}>
-              <View style={{ marginBottom: 12 }}>
-                <StuvinIcon name="Lock" size={36} color="#4f46e5" />
+          ) : (
+            <View style={[styles.altPaymentBox, { marginTop: 16 }]}>
+              <View style={{ marginBottom: 10 }}>
+                <StuvinIcon name="QrCode" size={32} color="#4f46e5" />
               </View>
               <Text style={[styles.altTitle, { color: isDarkMode ? '#f8fafc' : '#0f172a' }]}>
-                {l('Thanh Toán Thẻ Quốc Tế (Chưa khả dụng)', 'International Card (Unavailable)')}
+                {checkout
+                  ? l('Chưa có VietQR cho hóa đơn', 'VietQR not available for this invoice')
+                  : l('Thanh toán chuyển khoản VietQR', 'VietQR Bank Transfer')}
               </Text>
               <Text style={[styles.altDesc, { color: isDarkMode ? '#94a3b8' : '#64748b' }]}>
-                {l(
-                  'Cổng thanh toán thẻ quốc tế Stripe Connect đang trong giai đoạn cấu hình và chưa khả dụng trên ứng dụng.',
-                  'International card checkout via Stripe is not yet available in the mobile app.',
-                )}
+                {checkout
+                  ? l('Studio chưa thiết lập thông tin nhận chuyển khoản. Vui lòng liên hệ lễ tân.', 'This studio has not set up bank transfer details yet. Please contact the front desk.')
+                  : l('Giá và mã chuyển khoản sẽ được xác nhận từ server trước khi thanh toán.', 'Amount and transfer reference are verified by the server before payment.')}
               </Text>
             </View>
           )}
@@ -344,21 +383,12 @@ export function PaymentCheckoutModal({
         <View style={styles.footer}>
           <Pressable
             onPress={handleVerifyPayment}
-            disabled={
-              paymentStatus === 'CHECKING' ||
-              paymentMethod === 'VNPAY' ||
-              paymentMethod === 'STRIPE' ||
-              paymentStatus === 'SUCCESS'
-            }
+            disabled={paymentStatus === 'CHECKING' || paymentStatus === 'SUCCESS'}
             style={({ pressed }) => [
               styles.verifyBtn,
               {
                 opacity:
-                  pressed ||
-                  paymentStatus === 'CHECKING' ||
-                  paymentMethod === 'VNPAY' ||
-                  paymentMethod === 'STRIPE' ||
-                  paymentStatus === 'SUCCESS'
+                  pressed || paymentStatus === 'CHECKING' || paymentStatus === 'SUCCESS'
                     ? 0.5
                     : 1,
               },

@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   VnptEinvoiceAdapter,
@@ -57,6 +58,7 @@ describe('VnptEinvoiceAdapter (Production Fail-Closed)', () => {
   })
 
   it('calls VNPT PublishService SOAP endpoint when configured and parses OK response', async () => {
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '203.113.131.1', family: 4 }] as never)
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,

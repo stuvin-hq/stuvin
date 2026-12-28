@@ -18,13 +18,15 @@ export async function POST(req: NextRequest): Promise<Response> {
 
     const userId = session.user.id
     const body = await req.json().catch(() => ({}))
-    const { firstName, lastName, locale: reqLocale, hostId, ref } = body as {
+    const { firstName, lastName, phone, locale: reqLocale, hostId, ref } = body as {
       firstName?: string
       lastName?: string
+      phone?: string
       locale?: string
       hostId?: string
       ref?: string
     }
+    const normalizedPhone = typeof phone === 'string' && phone.trim().length > 0 ? phone.trim().slice(0, 40) : null
     const emailLocale = typeof reqLocale === 'string' && reqLocale.toLowerCase().startsWith('en') ? 'en' : 'vi'
     const normalizedHostId = typeof hostId === 'string' ? hostId.trim() : ''
     const normalizedRef = typeof ref === 'string' ? ref.trim().toUpperCase() : ''
@@ -186,8 +188,14 @@ export async function POST(req: NextRequest): Promise<Response> {
               userId,
               fullName,
               email: session.user.email || null,
+              ...(normalizedPhone ? { phone: normalizedPhone } : {}),
               status: 'ACTIVE',
             },
+          })
+        } else if (normalizedPhone && !customerProfile.phone) {
+          customerProfile = await prisma.customerProfile.update({
+            where: { id: customerProfile.id },
+            data: { phone: normalizedPhone },
           })
         }
 

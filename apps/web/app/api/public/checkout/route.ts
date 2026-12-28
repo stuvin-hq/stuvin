@@ -33,6 +33,37 @@ function generatePaymentCode(): string {
   return result
 }
 
+function resolveTrustedStudioOrigin(request: NextRequest, orgSlug: string): string {
+  const appDomain = (process.env.APP_DOMAIN || process.env.NEXT_PUBLIC_APP_DOMAIN || '').trim().toLowerCase()
+  const host = (request.headers.get('host') || '').trim().toLowerCase()
+  const hostWithoutPort = host.split(':')[0] ?? ''
+  const isProd = process.env.NODE_ENV === 'production'
+  const proto = isProd ? 'https' : (request.nextUrl.protocol ? request.nextUrl.protocol.replace(':', '') : 'http')
+
+  if (
+    host &&
+    !/[\s,/@\\?#]/.test(host) &&
+    (hostWithoutPort === 'localhost' ||
+      hostWithoutPort.endsWith('.localhost') ||
+      (appDomain && (hostWithoutPort === appDomain || hostWithoutPort.endsWith(`.${appDomain}`))))
+  ) {
+    return `${proto}://${host}`
+  }
+
+  if (appDomain && appDomain !== 'localhost') {
+    return `https://${orgSlug}.${appDomain}`
+  }
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim()
+  if (configured) {
+    try {
+      return new URL(configured).origin
+    } catch {
+      // fall through
+    }
+  }
+  return isProd ? `https://${orgSlug}.stuvin.com` : `http://${orgSlug}.localhost:4000`
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
@@ -59,22 +90,6 @@ export async function POST(request: NextRequest) {
     const fullName = `${firstName.trim()} ${lastName.trim()}`
     const cleanPhone = phone ? phone.trim() : null
     const cleanIdempotencyKey = idempotencyKey ? String(idempotencyKey).trim() : null
-    if (cleanIdempotencyKey) {
-      const existingInvoice = await platformPrisma.invoice.findFirst({
-        where: {
-          sourceKey: `checkout:${cleanIdempotencyKey}`,
-        },
-      })
-      if (existingInvoice) {
-        const parsedSpots = parseInt(String(spotsCount), 10)
-        if (parsedSpots > 1) {
-          return NextResponse.json(
-            { error: 'Khóa idempotency đã được sử dụng với thông tin đặt chỗ khác' },
-            { status: 409 },
-          )
-        }
-      }
-    }
 
     const parsedSpots = parseInt(String(spotsCount), 10)
     if (isNaN(parsedSpots) || parsedSpots <= 0) {
@@ -83,6 +98,33 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       )
     }
+
+    // 1. Fetch Session (Platform DB discovery for public entry point)
+    const session = await platformPrisma.classSession.findFirst({
+      where: { id: sessionId, deletedAt: null },
+    })
+
+    if (!session) {
+      return NextResponse.json({ error: 'Class session not found' }, { status: 404 })
+    }
+
+    // Tenant-scoped idempotency conflict check when caller retries with >1 spots
+    if (cleanIdempotencyKey && parsedSpots > 1) {
+      const existingInvoice = await platformPrisma.invoice.findFirst({
+        where: {
+          organizationId: session.organizationId,
+          sourceKey: `checkout:${cleanIdempotencyKey}`,
+        },
+        select: { id: true },
+      })
+      if (existingInvoice) {
+        return NextResponse.json(
+          { error: 'Khóa idempotency đã được sử dụng với thông tin đặt chỗ khác' },
+          { status: 409 },
+        )
+      }
+    }
+
     if (parsedSpots > 1) {
       return NextResponse.json(
         {
@@ -94,15 +136,6 @@ export async function POST(request: NextRequest) {
     }
     const numSpots = 1
     const statusSigningKey = checkoutStatusSigningKey()
-
-    // 1. Fetch Session (Platform DB discovery for public entry point)
-    const session = await platformPrisma.classSession.findFirst({
-      where: { id: sessionId, deletedAt: null },
-    })
-
-    if (!session) {
-      return NextResponse.json({ error: 'Class session not found' }, { status: 404 })
-    }
 
     // 2. Tenant Subdomain Context Guard
     const tenantCtx = await getTenantContext()
@@ -583,7 +616,7 @@ export async function POST(request: NextRequest) {
     let stripeCheckoutUrl: string | null = null
     let stripeSessionId: string | null = null
     if (paymentMethod === 'STRIPE' && Number(invoice.amount) > 0 && projection.invoice.status === 'PENDING') {
-      const origin = request.headers.get('origin') || new URL(request.url).origin
+      const origin = resolveTrustedStudioOrigin(request, enrolledOrg.slug)
       try {
         const stripeCheckout = await createPublicStripeCheckoutSession({
           organizationId: enrolledOrg.id,

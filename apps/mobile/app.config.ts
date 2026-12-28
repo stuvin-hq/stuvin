@@ -19,8 +19,11 @@ interface ExpoConfigContext {
   config?: Record<string, unknown>
 }
 
-export default function createExpoConfig(_ctx?: ExpoConfigContext) {
-  const expo = baseConfig.expo
+export default function createExpoConfig({ config }: ExpoConfigContext = {}) {
+  const expo = {
+    ...baseConfig.expo,
+    ...(config ?? {}),
+  } as typeof baseConfig.expo
   const brandName = process.env.STUVIN_BRAND_NAME?.trim() || expo.name
   const brandSlug = process.env.STUVIN_BRAND_SLUG?.trim() || expo.slug
   const bundleIdentifier = process.env.STUVIN_BRAND_BUNDLE_ID?.trim() || expo.ios.bundleIdentifier
@@ -29,6 +32,8 @@ export default function createExpoConfig(_ctx?: ExpoConfigContext) {
   const primaryColor = process.env.STUVIN_BRAND_PRIMARY_COLOR?.trim() || '#6366F1'
   const splashBg = process.env.STUVIN_BRAND_SPLASH_BG?.trim() || expo.splash.backgroundColor
   const lockedTenantSlug = process.env.STUVIN_LOCKED_TENANT_SLUG?.trim() || null
+  const googleServicesFile =
+    process.env.GOOGLE_SERVICES_JSON?.trim() || expo.android.googleServicesFile
   const easProjectId =
     process.env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim() ||
     (expo as { extra?: { eas?: { projectId?: string } } }).extra?.eas?.projectId ||
@@ -50,6 +55,7 @@ export default function createExpoConfig(_ctx?: ExpoConfigContext) {
     android: {
       ...expo.android,
       package: androidPackage,
+      googleServicesFile,
       adaptiveIcon: {
         ...expo.android.adaptiveIcon,
         backgroundColor: splashBg,

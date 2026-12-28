@@ -7,6 +7,8 @@
  * 3. Never fabricates fake/draft issued invoice numbers when credentials are missing
  */
 
+import dns from 'node:dns/promises'
+import net from 'node:net'
 import type {
   CreateEInvoiceInput,
   IssuedEInvoiceResult,
@@ -53,6 +55,79 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;')
 }
 
+/**
+ * Safely escapes CDATA payloads by splitting any embedded `]]>` sequence.
+ */
+function escapeCdata(value: string): string {
+  return value.replace(/\]\]>/g, ']]]]><![CDATA[>')
+}
+
+function isBlockedInternalIp(rawIp: string): boolean {
+  let clean = rawIp.trim().toLowerCase()
+  if (clean.startsWith('[') && clean.endsWith(']')) clean = clean.slice(1, -1)
+  if (clean.startsWith('::ffff:')) clean = clean.slice(7)
+  if (net.isIPv4(clean)) {
+    const [a = 0, b = 0] = clean.split('.').map(Number)
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      a >= 224
+    )
+  }
+  if (net.isIPv6(clean)) {
+    return (
+      clean === '::' ||
+      clean === '::1' ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe8') ||
+      clean.startsWith('fe9') ||
+      clean.startsWith('fea') ||
+      clean.startsWith('feb') ||
+      clean.startsWith('ff')
+    )
+  }
+  return true
+}
+
+async function assertSafeVnptEndpoint(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl)
+  if (parsed.protocol !== 'https:') {
+    throw new EInvoiceProviderError('VNPT API URL bắt buộc sử dụng HTTPS.')
+  }
+  if (parsed.username || parsed.password) {
+    throw new EInvoiceProviderError('VNPT API URL không được chứa thông tin đăng nhập trực tiếp.')
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal' ||
+    host === 'host.docker.internal'
+  ) {
+    throw new EInvoiceProviderError('VNPT API URL không hợp lệ (host nội bộ bị chặn).')
+  }
+  if (net.isIP(host)) {
+    if (isBlockedInternalIp(host)) {
+      throw new EInvoiceProviderError('VNPT API URL không hợp lệ (địa chỉ IP nội bộ bị chặn).')
+    }
+    return parsed
+  }
+  const records = await dns.lookup(host, { all: true, verbatim: true })
+  if (records.length === 0 || records.some((r) => isBlockedInternalIp(r.address))) {
+    throw new EInvoiceProviderError('VNPT API URL phân giải tới địa chỉ nội bộ không hợp lệ.')
+  }
+  return parsed
+}
+
 export class VnptEinvoiceAdapter {
   constructor(private readonly config: VnptConfig) {}
 
@@ -78,7 +153,7 @@ export class VnptEinvoiceAdapter {
         (it) => `
         <Product>
           <Code>${escapeXml(it.itemCode || `ITM-${it.lineNumber}`)}</Code>
-          <ProdName><![CDATA[${it.itemName}]]></ProdName>
+          <ProdName><![CDATA[${escapeCdata(it.itemName)}]]></ProdName>
           <ProdUnit>${escapeXml(it.unit)}</ProdUnit>
           <ProdQuantity>${it.quantity}</ProdQuantity>
           <ProdPrice>${it.unitPrice}</ProdPrice>
@@ -96,8 +171,8 @@ export class VnptEinvoiceAdapter {
     <key>${escapeXml(fkey)}</key>
     <Invoice>
       <CusCode>${escapeXml(buyer.taxCode || `CUST-${buyer.email}`)}</CusCode>
-      <CusName><![CDATA[${buyer.legalName || buyer.fullName}]]></CusName>
-      <CusAddress><![CDATA[${buyer.address || ''}]]></CusAddress>
+      <CusName><![CDATA[${escapeCdata(buyer.legalName || buyer.fullName)}]]></CusName>
+      <CusAddress><![CDATA[${escapeCdata(buyer.address || '')}]]></CusAddress>
       <CusPhone>${escapeXml(buyer.phone || '')}</CusPhone>
       <CusTaxCode>${escapeXml(buyer.taxCode || '')}</CusTaxCode>
       <CusEmail>${escapeXml(buyer.email)}</CusEmail>
@@ -107,7 +182,7 @@ export class VnptEinvoiceAdapter {
       <Total>${totalBeforeVat}</Total>
       <VATAmount>${totalVat}</VATAmount>
       <Amount>${totalPayment}</Amount>
-      <AmountInWords><![CDATA[${convertVndToWords(totalPayment)}]]></AmountInWords>
+      <AmountInWords><![CDATA[${escapeCdata(convertVndToWords(totalPayment))}]]></AmountInWords>
       <SellerTaxCode>${escapeXml(seller.taxCode)}</SellerTaxCode>
       <Products>${itemsXml}
       </Products>
@@ -124,15 +199,20 @@ export class VnptEinvoiceAdapter {
       throw new EInvoiceUnavailableError()
     }
 
+    const endpoint = this.config.apiUrl.trim().replace(/\/+$/, '')
+    const soapUrl = endpoint.endsWith('.asmx') ? endpoint : `${endpoint}/PublishService.asmx`
+    await assertSafeVnptEndpoint(soapUrl)
+
     const fkey = `STUVIN_${input.organizationId.slice(0, 8)}_${input.invoiceId}`
     const invoiceXml = this.formatVnptPayload(input, fkey)
+    // XML-escape invoiceXml inside <xmlInvData> instead of illegal nested <![CDATA[...]]>
     const soapEnvelope = `<?xml version="1.0" encoding="utf-8"?>
 <soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">
   <soap12:Body>
     <ImportAndPublishInv xmlns="http://tempuri.org/">
       <Account>${escapeXml(this.config.account)}</Account>
       <ACpass>${escapeXml(this.config.accountPassword)}</ACpass>
-      <xmlInvData><![CDATA[${invoiceXml}]]></xmlInvData>
+      <xmlInvData>${escapeXml(invoiceXml)}</xmlInvData>
       <username>${escapeXml(this.config.username || this.config.account)}</username>
       <password>${escapeXml(this.config.password || this.config.accountPassword)}</password>
       <pattern>${escapeXml(this.config.pattern)}</pattern>
@@ -142,11 +222,9 @@ export class VnptEinvoiceAdapter {
   </soap12:Body>
 </soap12:Envelope>`
 
-    const endpoint = this.config.apiUrl.trim().replace(/\/+$/, '')
-    const soapUrl = endpoint.endsWith('.asmx') ? endpoint : `${endpoint}/PublishService.asmx`
-
     const res = await fetch(soapUrl, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/soap+xml; charset=utf-8',
       },

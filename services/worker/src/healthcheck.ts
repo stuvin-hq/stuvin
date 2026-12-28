@@ -6,10 +6,15 @@ async function checkDependencies(): Promise<void> {
   if (process.env.NODE_ENV === 'production' && !process.env.PLATFORM_DATABASE_URL) {
     throw new Error('Platform PostgreSQL URL is missing')
   }
-  const databaseUrl = process.env.PLATFORM_DATABASE_URL || process.env.DATABASE_URL
+  const rawDatabaseUrl = process.env.PLATFORM_DATABASE_URL || process.env.DATABASE_URL
   const redisUrl = process.env.REDIS_URL
-  if (!databaseUrl) throw new Error('PostgreSQL URL is missing')
+  if (!rawDatabaseUrl) throw new Error('PostgreSQL URL is missing')
   if (!redisUrl) throw new Error('Redis URL is missing')
+
+  // Force connection_limit=1 so 30s health probes never consume a full Prisma pool
+  const parsedDbUrl = new URL(rawDatabaseUrl)
+  parsedDbUrl.searchParams.set('connection_limit', '1')
+  const databaseUrl = parsedDbUrl.toString()
 
   const parsedRedisUrl = new URL(redisUrl)
   if (!['redis:', 'rediss:'].includes(parsedRedisUrl.protocol) || !parsedRedisUrl.hostname) {

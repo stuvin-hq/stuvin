@@ -37,18 +37,20 @@ if [[ "${CONFIRM_ROLLBACK:-no}" != "yes" ]]; then
   exit 1
 fi
 
-echo -e "\n${BLUE}[1/3] Terminating active PostgreSQL connections...${NC}"
-# Connect to DB and terminate backend connections if needed
-
-echo -e "\n${BLUE}[2/3] Restoring from compressed backup...${NC}"
-if command -v gunzip &>/dev/null && command -v psql &>/dev/null; then
-  gunzip -c "$RESTORE_FILE" | psql "$DATABASE_URL"
-  echo -e "${GREEN}[OK] Database restored successfully.${NC}"
-else
-  echo -e "${YELLOW}[INFO] Gunzip / psql not found locally. Execute cloud point-in-time restore.${NC}"
+echo -e "\n${BLUE}[1/2] Delegating verified restore (SHA-256 + single-transaction + RLS verify) to scripts/db-restore.sh...${NC}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ ! -x "${SCRIPT_DIR}/db-restore.sh" ]]; then
+  echo -e "${RED}[ERROR] Required restore script missing or not executable: ${SCRIPT_DIR}/db-restore.sh${NC}" >&2
+  exit 1
+fi
+if ! command -v gunzip &>/dev/null || ! command -v psql &>/dev/null; then
+  echo -e "${RED}[ERROR] Both gunzip and psql are required to execute database rollback.${NC}" >&2
+  exit 1
 fi
 
-echo -e "\n${BLUE}[3/3] Re-verifying Prisma Client schema synchronization...${NC}"
+"${SCRIPT_DIR}/db-restore.sh" "$RESTORE_FILE"
+
+echo -e "\n${BLUE}[2/2] Re-verifying Prisma Client schema synchronization...${NC}"
 pnpm --filter @stuvin/db prisma generate
 echo -e "${GREEN}======================================================${NC}"
 echo -e "${GREEN}  Rollback Complete & Verified!                       ${NC}"

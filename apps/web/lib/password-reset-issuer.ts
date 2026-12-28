@@ -194,9 +194,16 @@ export class PasswordResetIssuer {
         }
         const user = await tx.user.findUnique({
           where: { id: pointer.id },
-          select: { id: true, email: true, name: true, disabledAt: true },
+          select: { id: true, email: true, name: true, disabledAt: true, isSuperAdmin: true },
         });
         if (!user || user.disabledAt) return { outcome: "NOT_FOUND" };
+        // Studio staff/customer reset flows must never target Platform Super Admin accounts
+        if (
+          (subject.kind === "CUSTOMER" || subject.kind === "STAFF" || subject.kind === "TEACHER") &&
+          user.isSuperAdmin
+        ) {
+          return { outcome: "NOT_FOUND" };
+        }
         const email = user.email.trim().toLowerCase();
         if (
           subject.kind === "PUBLIC" &&

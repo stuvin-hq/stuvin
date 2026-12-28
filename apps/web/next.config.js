@@ -23,6 +23,22 @@ const nextConfig = {
     return config
   },
   async headers() {
+    const defaultCsp = [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com https://embed.tawk.to https://*.tawk.to https://connect.facebook.net https://analytics.tiktok.com https://challenges.cloudflare.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.tawk.to",
+      "font-src 'self' data: https://fonts.gstatic.com https://*.tawk.to",
+      "img-src 'self' data: blob: https:",
+      "media-src 'self' blob: https:",
+      "connect-src 'self' https: wss:",
+      "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://*.tawk.to https://challenges.cloudflare.com https://www.youtube.com https://player.vimeo.com",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'self'",
+    ].join('; ')
+
+    const embedCsp = defaultCsp.replace("frame-ancestors 'self'", 'frame-ancestors *')
+
     return [
       {
         source: '/(.*)',
@@ -30,6 +46,14 @@ const nextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains; preload' },
+        ],
+      },
+      {
+        source: '/((?!embed(?:/|$)|webchat/embed(?:/|$)).*)',
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Content-Security-Policy', value: defaultCsp },
         ],
       },
       {
@@ -42,7 +66,14 @@ const nextConfig = {
       {
         source: '/embed/:path*',
         headers: [
-          { key: 'Content-Security-Policy', value: 'frame-ancestors *' },
+          { key: 'Content-Security-Policy', value: embedCsp },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
+        source: '/webchat/embed/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: embedCsp },
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         ],
       },

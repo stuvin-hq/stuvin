@@ -142,7 +142,7 @@ export function getRoleDisplayLabel(role: ResolvedWorkspaceRole): string {
 
 export async function resolveUserWorkspaces(userId: string): Promise<ResolvedWorkspace[]> {
   const db = getPlatformDb()
-  const [userWorkspaces, memberships] = await Promise.all([
+  const [userWorkspaces, memberships, customerPortalRows, customerProfileRows] = await Promise.all([
     db.userWorkspace.findMany({
       where: {
         userId,
@@ -191,17 +191,57 @@ export async function resolveUserWorkspaces(userId: string): Promise<ResolvedWor
         createdAt: 'asc',
       },
     }),
+    db.customerPortalAccess?.findMany
+      ? db.customerPortalAccess.findMany({
+          where: {
+            userId,
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+          select: {
+            id: true,
+            organizationId: true,
+          },
+          orderBy: {
+            createdAt: 'asc',
+          },
+          take: 25,
+        })
+      : Promise.resolve([]),
+    db.customerProfile?.findMany
+      ? db.customerProfile.findMany({
+          where: {
+            userId,
+            deletedAt: null,
+          },
+          select: {
+            id: true,
+            organizationId: true,
+          },
+          orderBy: {
+            createdAt: 'asc',
+          },
+          take: 25,
+        })
+      : Promise.resolve([]),
   ])
 
   const results: ResolvedWorkspace[] = []
-  const seenOrgIds = new Set<string>()
+  const seenStudioOrgIds = new Set<string>()
+  const seenCustomerOrgIds = new Set<string>()
+  let hasCustomerWorkspace = false
 
   for (const uw of userWorkspaces) {
     const role = uw.role as ResolvedWorkspaceRole
     const org = uw.workspace.organization
     const slug = org?.slug || uw.workspace.slug || 'studio'
     const name = org?.name || uw.workspace.name
-    if (org?.id) seenOrgIds.add(org.id)
+    if (role === 'CUSTOMER') {
+      hasCustomerWorkspace = true
+      if (org?.id) seenCustomerOrgIds.add(org.id)
+    } else if (org?.id) {
+      seenStudioOrgIds.add(org.id)
+    }
 
     results.push({
       id: uw.id,
@@ -220,8 +260,8 @@ export async function resolveUserWorkspaces(userId: string): Promise<ResolvedWor
   }
 
   for (const mem of memberships) {
-    if (!mem.organization || seenOrgIds.has(mem.organization.id)) continue
-    seenOrgIds.add(mem.organization.id)
+    if (!mem.organization || seenStudioOrgIds.has(mem.organization.id)) continue
+    seenStudioOrgIds.add(mem.organization.id)
     const rawRole = mem.role as string
     const role: ResolvedWorkspaceRole =
       rawRole === 'OWNER' || rawRole === 'ADMIN' || rawRole === 'MANAGER'
@@ -234,6 +274,10 @@ export async function resolveUserWorkspaces(userId: string): Promise<ResolvedWor
         ? 'STAFF'
         : 'CUSTOMER'
     const org = mem.organization
+    if (role === 'CUSTOMER') {
+      hasCustomerWorkspace = true
+      seenCustomerOrgIds.add(org.id)
+    }
 
     results.push({
       id: mem.id,
@@ -249,6 +293,52 @@ export async function resolveUserWorkspaces(userId: string): Promise<ResolvedWor
       logo: org.logo,
       status: 'ACTIVE',
     })
+  }
+
+  // Also synthesize CUSTOMER workspace entries from canonical CustomerPortalAccess / CustomerProfile
+  // records so enrolled students/customers always resolve a CUSTOMER role even without legacy UserWorkspace rows.
+  if (!hasCustomerWorkspace) {
+    const candidateOrgIds = Array.from(
+      new Set(
+        [...customerPortalRows, ...customerProfileRows]
+          .map((entry) => entry.organizationId)
+          .filter((id): id is string => Boolean(id) && !seenCustomerOrgIds.has(id)),
+      ),
+    )
+
+    if (candidateOrgIds.length > 0 && db.organization?.findMany) {
+      const customerOrgs = await db.organization.findMany({
+        where: {
+          id: { in: candidateOrgIds },
+          deletedAt: null,
+        },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          logo: true,
+        },
+      })
+
+      for (const org of customerOrgs) {
+        if (seenCustomerOrgIds.has(org.id)) continue
+        seenCustomerOrgIds.add(org.id)
+        results.push({
+          id: `customer_${org.id}`,
+          workspaceId: `customer_${org.id}`,
+          name: org.name,
+          slug: org.slug,
+          type: 'CUSTOMER',
+          role: 'CUSTOMER',
+          roleLabel: getRoleDisplayLabel('CUSTOMER'),
+          destination: getDestinationForRole('CUSTOMER'),
+          organizationId: org.id,
+          organizationName: org.name,
+          logo: org.logo ?? null,
+          status: 'ACTIVE',
+        })
+      }
+    }
   }
 
   return results

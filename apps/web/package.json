@@ -47,14 +47,14 @@
     "@stuvin/team": "workspace:*",
     "@stuvin/ui": "workspace:*",
     "@tanstack/react-query": "^5.101.4",
-    "better-auth": "1.7.7",
+    "better-auth": "1.7.32",
     "next": "16.4.6",
     "next-intl": "^4.13.6",
     "next-themes": "^0.4.6",
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "sanitize-html": "^2.18.0",
+    "sanitize-html": "^2.19.0",
     "zod": "^3.23.0"
   },
   "devDependencies": {

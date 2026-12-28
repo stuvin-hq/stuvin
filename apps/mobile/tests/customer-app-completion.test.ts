@@ -177,8 +177,8 @@ describe('STUVIN Native Customer App Completion Suite (Waves N0 - N7)', () => {
     const client = createApiClient({ baseUrl: 'http://localhost:4000' })
     const capturedHeaders: Record<string, string>[] = []
 
-    globalThis.fetch = vi.fn(async (_url, opts: any) => {
-      capturedHeaders.push(opts.headers)
+    globalThis.fetch = vi.fn(async (_url: string | URL | Request, opts?: RequestInit) => {
+      capturedHeaders.push((opts?.headers as Record<string, string>) ?? {})
       return new Response(
         JSON.stringify({
           success: true,
@@ -187,7 +187,7 @@ describe('STUVIN Native Customer App Completion Suite (Waves N0 - N7)', () => {
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
-    }) as any
+    }) as typeof globalThis.fetch
 
     const res = await client.portal.bookClass('cls_schedule_01', {
       idempotencyKey: 'idem_book_cls_01',
@@ -208,7 +208,7 @@ describe('STUVIN Native Customer App Completion Suite (Waves N0 - N7)', () => {
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
-    }) as any
+    }) as typeof globalThis.fetch
 
     const res = await client.portal.cancelBooking('bk_101', {
       idempotencyKey: 'idem_cancel_bk_101',
@@ -231,7 +231,7 @@ describe('STUVIN Native Customer App Completion Suite (Waves N0 - N7)', () => {
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
-    }) as any
+    }) as typeof globalThis.fetch
 
     const res = await client.portal.freezeMembership({
       entitlementId: 'ent_01',
@@ -253,7 +253,7 @@ describe('STUVIN Native Customer App Completion Suite (Waves N0 - N7)', () => {
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
-    }) as any
+    }) as typeof globalThis.fetch
 
     const res = await client.portal.buyMembership('off_pack_10', {
       idempotencyKey: 'idem_buy_pack_10',
@@ -308,7 +308,7 @@ describe('STUVIN Native Customer App Completion Suite (Waves N0 - N7)', () => {
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
-    }) as any
+    }) as typeof globalThis.fetch
 
     const res = await client.portal.getProducts()
     expect(res.success).toBe(true)
@@ -332,7 +332,7 @@ describe('STUVIN Native Customer App Completion Suite (Waves N0 - N7)', () => {
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
-    }) as any
+    }) as typeof globalThis.fetch
 
     const res = await client.portal.getGiftCards('GC-PILOT-500K')
     expect(res.success).toBe(true)

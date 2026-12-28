@@ -6,8 +6,10 @@
  */
 
 import { prisma } from '../src/index'
+import { assertDemoSeedSafe } from '../src/demo-seed-guard'
 
 async function main() {
+  assertDemoSeedSafe()
   const orgId = 'org_pilot_studio_01'
 
   console.log('--- Cleaning legacy repetitive test schedules ---')

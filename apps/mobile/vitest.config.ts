@@ -17,6 +17,10 @@ export default defineConfig({
       'expo-constants': path.resolve(__dirname, './tests/mocks/expo-constants.ts'),
       'expo-network': path.resolve(__dirname, './tests/mocks/expo-network.ts'),
       'expo-image': path.resolve(__dirname, './tests/mocks/expo-image.ts'),
+      'react-native-safe-area-context': path.resolve(
+        __dirname,
+        './tests/mocks/react-native-safe-area-context.ts',
+      ),
     },
   },
 })

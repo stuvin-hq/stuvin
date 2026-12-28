@@ -396,8 +396,14 @@ export class S3R2MediaStorageAdapter implements MediaStoragePort {
         ? `https://${config.accountId}.r2.cloudflarestorage.com`
         : undefined)
 
+    if (!config.signingSecret || !config.signingSecret.trim()) {
+      throw new StorageConfigurationError(
+        'S3/R2 storage adapter requires a non-empty signingSecret.',
+      )
+    }
+
     this.bucketName = config.bucketName
-    this.signingSecret = config.signingSecret || 'stuvin_production_media_secret'
+    this.signingSecret = config.signingSecret.trim()
 
     if (endpoint) {
       this.s3Client = new S3Client({
@@ -568,7 +574,7 @@ export class S3R2MediaStorageAdapter implements MediaStoragePort {
         )
       }
 
-      // 2. Fetch object bytes to compute SHA-256 and perform magic byte sniffing
+      // 2. Stream object bytes to compute SHA-256 and sniff header magic bytes in O(1) memory
       const getRes = await this.s3Client.send(
         new GetObjectCommand({
           Bucket: this.bucketName,
@@ -580,23 +586,45 @@ export class S3R2MediaStorageAdapter implements MediaStoragePort {
         throw new IntegrityVerificationError('Failed to read object stream from storage.')
       }
 
-      const byteChunks: Uint8Array[] = []
+      const hash = crypto.createHash('sha256')
+      const headerChunks: Uint8Array[] = []
+      let headerBytes = 0
+      let totalStreamBytes = 0
+      const HEADER_SNIFF_LIMIT = 4096
+
       // @ts-expect-error async iterator over body stream
       for await (const chunk of getRes.Body) {
-        byteChunks.push(chunk)
+        const buf = chunk instanceof Uint8Array ? chunk : Buffer.from(chunk)
+        totalStreamBytes += buf.byteLength
+        if (totalStreamBytes > params.expectedSizeBytes) {
+          throw new FileSizeBytesExceededError(
+            `Server-observed stream size (${totalStreamBytes} bytes) exceeds expected size (${params.expectedSizeBytes} bytes).`,
+          )
+        }
+        hash.update(buf)
+        if (headerBytes < HEADER_SNIFF_LIMIT) {
+          const take = buf.subarray(0, HEADER_SNIFF_LIMIT - headerBytes)
+          headerChunks.push(take)
+          headerBytes += take.byteLength
+        }
       }
-      const fullBuffer = Buffer.concat(byteChunks)
 
-      // Verify SHA-256
-      const observedChecksum = crypto.createHash('sha256').update(fullBuffer).digest('hex')
+      if (totalStreamBytes !== params.expectedSizeBytes) {
+        throw new FileSizeBytesExceededError(
+          `Server-observed stream size (${totalStreamBytes} bytes) does not match expected size (${params.expectedSizeBytes} bytes).`,
+        )
+      }
+
+      const observedChecksum = hash.digest('hex')
       if (observedChecksum.toLowerCase() !== params.expectedChecksumSha256.toLowerCase()) {
         throw new ChecksumMismatchError(
           `Server-observed SHA-256 (${observedChecksum}) does not match expected checksum (${params.expectedChecksumSha256}).`,
         )
       }
 
-      // Content Sniffing
-      assertContentIntegrity(params.expectedMimeType, fullBuffer)
+      // Content Sniffing on leading header bytes (avoids buffering large video files into RAM)
+      const headerBuffer = Buffer.concat(headerChunks)
+      assertContentIntegrity(params.expectedMimeType, headerBuffer)
 
       return {
         storageKey: params.storageKey,
@@ -606,7 +634,6 @@ export class S3R2MediaStorageAdapter implements MediaStoragePort {
         etag: head.ETag ? head.ETag.replace(/"/g, '') : undefined,
         versionId: head.VersionId ?? undefined,
         lastModified: head.LastModified ?? undefined,
-        buffer: fullBuffer,
       }
     } catch (err) {
       if (
@@ -660,6 +687,7 @@ export class S3R2MediaStorageAdapter implements MediaStoragePort {
   }
 
   async getStreamBuffer(storageKey: string): Promise<Buffer | null> {
+    const MAX_IN_MEMORY_STREAM_BYTES = 50 * 1024 * 1024 // 50 MB hard cap to prevent OOM
     try {
       const getRes = await this.s3Client.send(
         new GetObjectCommand({
@@ -667,12 +695,26 @@ export class S3R2MediaStorageAdapter implements MediaStoragePort {
           Key: storageKey,
         }),
       )
+      const contentLength = Number(getRes.ContentLength ?? 0)
+      if (contentLength > MAX_IN_MEMORY_STREAM_BYTES) {
+        throw new FileSizeBytesExceededError(
+          `Media object (${contentLength} bytes) exceeds in-memory stream buffer cap (${MAX_IN_MEMORY_STREAM_BYTES} bytes).`,
+        )
+      }
       const byteChunks: Uint8Array[] = []
+      let total = 0
       for await (const chunk of getRes.Body as AsyncIterable<Uint8Array>) {
+        total += chunk.byteLength
+        if (total > MAX_IN_MEMORY_STREAM_BYTES) {
+          throw new FileSizeBytesExceededError(
+            `Media stream exceeded in-memory cap (${MAX_IN_MEMORY_STREAM_BYTES} bytes).`,
+          )
+        }
         byteChunks.push(chunk)
       }
       return Buffer.concat(byteChunks)
-    } catch {
+    } catch (err) {
+      if (err instanceof FileSizeBytesExceededError) throw err
       return null
     }
   }
@@ -710,9 +752,11 @@ export class S3R2MediaStorageAdapter implements MediaStoragePort {
 export function createMediaStorageAdapter(options?: {
   forceLocal?: boolean | undefined
 }): MediaStoragePort {
-  const isE2E = process.env.E2E_TEST === 'true' || process.env.NEXT_PUBLIC_E2E === 'true'
-  const isProduction = process.env.NODE_ENV === 'production' && !isE2E
-  const isTest = process.env.NODE_ENV === 'test' || isE2E
+  // Never allow client-exposed NEXT_PUBLIC_E2E to bypass production fail-closed storage guards
+  const isLocalE2E =
+    process.env.E2E_TEST === 'true' && process.env.ALLOW_LOCAL_DATABASE === 'true'
+  const isProduction = process.env.NODE_ENV === 'production' && !isLocalE2E
+  const isTest = process.env.NODE_ENV === 'test' || isLocalE2E
 
   if (isProduction) {
     // When NODE_ENV=production (and not in E2E testing), LocalMock is strictly forbidden, even if MEDIA_STORAGE_DRIVER=local

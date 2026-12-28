@@ -11,7 +11,9 @@ export const customerPackagePurchases = new CustomerPackagePurchaseService()
 export async function customerPurchaseAuthority(request: NextRequest, organizationId: string, write: boolean): Promise<CustomerPurchaseContext> {
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user.id || !session.session.id) throw new PortalDomainError('Unauthorized', 'UNAUTHORIZED', 401)
-  if (write && !hasSameRequestOrigin(request)) throw new PortalDomainError('Yêu cầu phải xuất phát từ STUVIN.', 'PURCHASE_ORIGIN_REQUIRED', 403)
+  if (write && !hasSameRequestOrigin(request) && request.headers.get('origin') !== 'stuvin://') {
+    throw new PortalDomainError('Yêu cầu phải xuất phát từ STUVIN.', 'PURCHASE_ORIGIN_REQUIRED', 403)
+  }
   if (request.headers.get(STUDIO_SCOPE_HEADERS.organization) !== organizationId || request.headers.get(STUDIO_SCOPE_HEADERS.viewer) !== session.user.id)
     throw new PortalDomainError('Studio hoặc tài khoản đã thay đổi. Vui lòng tải lại.', 'PURCHASE_CONTEXT_CHANGED', 409)
   return { organizationId, userId: session.user.id, sessionId: session.session.id, permissions: [] }

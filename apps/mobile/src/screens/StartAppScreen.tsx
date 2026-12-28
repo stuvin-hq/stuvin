@@ -21,6 +21,11 @@ import {
 } from 'react-native'
 import { useLanguage } from '../i18n'
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const START_HERO_IMAGE = require('../../assets/start-hero-subtle.png')
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const STUVIN_LOGO_ICON = require('../../assets/logo-icon.png')
+
 export interface StartAppScreenProps {
   onNavigateToLogin: () => void
   onNavigateToSignUp: () => void
@@ -40,7 +45,7 @@ export function StartAppScreen({
       {/* 100% Full-Bleed Edge-to-Edge Background with Hero Mesh Glow */}
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, width: screenWidth, height: screenHeight }}>
         <Image
-          source={require('../../assets/start-hero-subtle.png')}
+          source={START_HERO_IMAGE}
           style={{ width: screenWidth, height: screenHeight }}
           resizeMode="cover"
         />
@@ -66,7 +71,7 @@ export function StartAppScreen({
       <View style={styles.heroCenter}>
         <View style={styles.logoContainer}>
           <Image
-            source={require('../../assets/logo-icon.png')}
+            source={STUVIN_LOGO_ICON}
             style={styles.brandLogo}
             resizeMode="contain"
           />

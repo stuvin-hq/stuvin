@@ -42,7 +42,8 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     },
     ref,
   ) => {
-    const inputId = id || React.useId()
+    const generatedId = React.useId()
+    const inputId = id || generatedId
     const state = errorText ? 'error' : validationState
 
     const borderStyle =
@@ -123,7 +124,8 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
     },
     ref,
   ) => {
-    const textareaId = id || React.useId()
+    const generatedId = React.useId()
+    const textareaId = id || generatedId
     const state = errorText ? 'error' : validationState
 
     const borderStyle =
@@ -186,7 +188,8 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
     },
     ref,
   ) => {
-    const selectId = id || React.useId()
+    const generatedId = React.useId()
+    const selectId = id || generatedId
     const state = errorText ? 'error' : validationState
 
     return (
@@ -240,7 +243,8 @@ export interface CheckboxProps extends Omit<React.InputHTMLAttributes<HTMLInputE
 
 export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
   ({ label, description, className = '', disabled, id, ...props }, ref) => {
-    const checkId = id || React.useId()
+    const generatedId = React.useId()
+    const checkId = id || generatedId
 
     return (
       <div className="flex items-start gap-2.5 font-inter select-none">
@@ -276,7 +280,8 @@ export interface RadioProps extends Omit<React.InputHTMLAttributes<HTMLInputElem
 
 export const Radio = React.forwardRef<HTMLInputElement, RadioProps>(
   ({ label, description, className = '', disabled, id, ...props }, ref) => {
-    const radioId = id || React.useId()
+    const generatedId = React.useId()
+    const radioId = id || generatedId
 
     return (
       <div className="flex items-start gap-2.5 font-inter select-none">
@@ -324,7 +329,8 @@ export function Switch({
   id,
   className = '',
 }: SwitchProps) {
-  const switchId = id || React.useId()
+  const generatedId = React.useId()
+  const switchId = id || generatedId
 
   return (
     <div className={`flex items-center justify-between gap-3 font-inter select-none ${className}`}>
